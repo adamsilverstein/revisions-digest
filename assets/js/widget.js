@@ -106,7 +106,11 @@
 			.catch(function (error) {
 				hideLoading();
 				showError(
-					error.message || 'An error occurred while fetching data.'
+					error.message ||
+						__(
+							'An error occurred while fetching data.',
+							'revisions-digest'
+						)
 				);
 			});
 	}
@@ -149,7 +153,14 @@
 
 		if (!response.changes || response.changes.length === 0) {
 			resultsContainer.innerHTML =
-				'<p class="revisions-digest-empty">There have been no content changes in this period.</p>';
+				'<p class="revisions-digest-empty">' +
+				escapeHtml(
+					__(
+						'There have been no content changes in this period.',
+						'revisions-digest'
+					)
+				) +
+				'</p>';
 			return;
 		}
 
@@ -172,7 +183,9 @@
 				html +=
 					' <a href="' +
 					escapeHtml(change.edit_url) +
-					'" class="revisions-digest-edit-link">Edit</a>';
+					'" class="revisions-digest-edit-link">' +
+					escapeHtml(__('Edit', 'revisions-digest')) +
+					'</a>';
 			}
 			html += '</h3>';
 
@@ -207,19 +220,28 @@
 			html += '</summary>';
 
 			if (change.title_rendered) {
-				html += '<h4>Title</h4>';
+				html +=
+					'<h4>' +
+					escapeHtml(__('Title', 'revisions-digest')) +
+					'</h4>';
 				html +=
 					'<table class="diff">' + change.title_rendered + '</table>';
 			}
 			if (change.excerpt_rendered) {
-				html += '<h4>Excerpt</h4>';
+				html +=
+					'<h4>' +
+					escapeHtml(__('Excerpt', 'revisions-digest')) +
+					'</h4>';
 				html +=
 					'<table class="diff">' +
 					change.excerpt_rendered +
 					'</table>';
 			}
 			if (change.rendered) {
-				html += '<h4>Content</h4>';
+				html +=
+					'<h4>' +
+					escapeHtml(__('Content', 'revisions-digest')) +
+					'</h4>';
 				html += '<table class="diff">' + change.rendered + '</table>';
 			}
 
@@ -244,10 +266,21 @@
 			return names[0];
 		}
 		if (names.length === 2) {
-			return names[0] + ' and ' + names[1];
+			return sprintf(
+				/* translators: 1: first author name, 2: second author name */
+				__('%1$s and %2$s', 'revisions-digest'),
+				names[0],
+				names[1]
+			);
 		}
-		return (
-			names.slice(0, -1).join(', ') + ', and ' + names[names.length - 1]
+		return sprintf(
+			/* translators: 1: comma-separated list of author names, 2: last author name */
+			__('%1$s, and %2$s', 'revisions-digest'),
+			names
+				.slice(0, -1)
+				/* translators: separator between author names in a list */
+				.join(__(',', 'revisions-digest')),
+			names[names.length - 1]
 		);
 	}
 
