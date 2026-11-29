@@ -955,7 +955,8 @@ function resolve_webhook_host( string $host ) {
  *
  * The checks that need no DNS run first (scheme, credentials, IPv6 literals,
  * port), so a host that fails to resolve is only reported as 'unresolved'
- * when the URL is otherwise acceptable. The host is resolved once.
+ * when the URL is otherwise acceptable. A host that resolves is then held
+ * to the plugin's link-local check and to core's own URL validation.
  *
  * @since 1.0.0
  *
@@ -997,32 +998,14 @@ function get_webhook_url_status( string $url ): string {
 		return 'unresolved';
 	}
 
-	return webhook_ip_is_blocked( $ip, $host, $url ) ? 'unsafe' : 'safe';
-}
-
-/**
- * Whether a resolved webhook address is one requests must not be sent to.
- *
- * Covers the ranges the running WordPress version refuses, plus link-local
- * (169.254.0.0/16, which holds the cloud metadata endpoints) for versions
- * whose core does not. The core `http_request_host_is_external` filter can
- * allow a host.
- *
- * @since 1.0.0
- *
- * @param string $ip   The IPv4 address the host resolved to.
- * @param string $host The webhook host.
- * @param string $url  The webhook URL.
- * @return bool Whether the address is blocked.
- */
-function webhook_ip_is_blocked( string $ip, string $host, string $url ): bool {
-	// An IP literal is validated without a DNS lookup.
-	if ( ! webhook_ip_is_link_local( $ip ) && false !== wp_http_validate_url( 'http://' . $ip . '/' ) ) {
-		return false;
+	/** This filter is documented in wp-includes/http.php */
+	if ( webhook_ip_is_link_local( $ip ) && ! apply_filters( 'http_request_host_is_external', false, $host, $url ) ) {
+		return 'unsafe';
 	}
 
-	/** This filter is documented in wp-includes/http.php */
-	return ! apply_filters( 'http_request_host_is_external', false, $host, $url );
+	// Delivery puts the URL through the same core check, so a URL that
+	// fails it here would be refused on every run.
+	return false === wp_http_validate_url( $url ) ? 'unsafe' : 'safe';
 }
 
 /**
