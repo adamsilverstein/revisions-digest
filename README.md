@@ -68,6 +68,14 @@ Custom code that shows a digest to a user should pass it through `Digest::filter
 
 The **Recent Changes** widget lists each changed post with a link to view it and a link to edit it. Edited entries show how many lines were added and removed, eg. "3 lines added 1 line removed", so the size of a change is visible before you expand the entry to see the diff. A side with no lines is left out, and new or removed content shows no counts. The **Today**, **This Week** and **This Month** buttons switch the period without reloading the page. **View all changes** opens the Content Changes screen for the period the widget shows.
 
+The widget shows the 20 most recent changes. When there are more, a note at the bottom says how many are not shown, eg. "Up to 12 more changes are not shown." Change the limit with the `revisions_digest_widget_limit` filter, up to 100 (`-1` also means 100). This limit only applies to the widget: emails, the RSS feed, the REST API, WP-CLI and webhooks are not cut to 20. Every channel is still subject to the per-query limit described in [How a digest is built](#how-a-digest-is-built).
+
+#### Marking changes reviewed
+
+Each entry has a **Mark reviewed** button. Reviewed entries are hidden, and a **Show N reviewed changes** checkbox brings them back, each with a **Mark not reviewed** button. The marks are per user and per site, so marking an entry reviewed does not hide it for anyone else.
+
+A mark applies to the change as it was when you marked it. A later edit to the post brings the entry back, so a post edited again after you reviewed it is never hidden. Marks older than two months are removed the next time you mark something, since no digest period reaches back that far. Only the widget hides reviewed entries: email, RSS, WP-CLI and webhooks list every change, and the REST API flags them (see below). Hidden entries still count toward the widget's limit of 20.
+
 ### Content Changes screen
 
 **Dashboard → Content Changes** shows the whole digest on one page, with room for the diffs.
@@ -80,16 +88,9 @@ The **Recent Changes** widget lists each changed post with a link to view it and
 - Ten changes per page, with first, previous, next and last page buttons. Change the number with the `revisions_digest_screen_per_page` filter (1 to 100).
 - The filters are kept in the URL (`period`, `content_type`, `changed_by`, `group_by`, `split`, `paged`), so a view can be bookmarked or shared, and the browser's back button steps back through them.
 - The result count and page are announced to screen readers when the results load, and focus moves to the results heading when you change page.
+- Each change has a **Mark reviewed** button, the same mark as in the widget (see [Marking changes reviewed](#marking-changes-reviewed)). The screen lists reviewed changes too; only the button's label shows the mark.
 
 The screen uses the same capability check as the widget, and reads its data from the [REST API](#rest-api). It needs JavaScript.
-
-The widget shows the 20 most recent changes. When there are more, a note at the bottom says how many are not shown, eg. "Up to 12 more changes are not shown." Change the limit with the `revisions_digest_widget_limit` filter, up to 100 (`-1` also means 100). This limit only applies to the widget: emails, the RSS feed, the REST API, WP-CLI and webhooks are not cut to 20. Every channel is still subject to the per-query limit described in [How a digest is built](#how-a-digest-is-built).
-
-#### Marking changes reviewed
-
-Each entry has a **Mark reviewed** button. Reviewed entries are hidden, and a **Show N reviewed changes** checkbox brings them back, each with a **Mark not reviewed** button. The marks are per user and per site, so marking an entry reviewed does not hide it for anyone else.
-
-A mark applies to the change as it was when you marked it. A later edit to the post brings the entry back, so a post edited again after you reviewed it is never hidden. Marks older than two months are removed the next time you mark something, since no digest period reaches back that far. Only the widget hides reviewed entries: email, RSS, WP-CLI and webhooks list every change, and the REST API flags them (see below). Hidden entries still count toward the widget's limit of 20.
 
 ### Email
 

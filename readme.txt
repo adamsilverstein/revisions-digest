@@ -134,7 +134,7 @@ For each edited, published post without a password, the title and the changed li
 * Show block-aware diffs: changed text without block markup, attribute changes in words, and added, removed and moved blocks. Classic content keeps the line diff. Turn it off with the `revisions_digest_block_diffs` filter.
 * Add `diff_format` to REST API changes.
 * Register the digest with the Abilities API as `revisions-digest/get-digest` on WordPress 6.9 or later.
-* Mark entries in the dashboard widget as reviewed to hide them. Marks are per user, and a later edit brings the entry back. The REST API flags reviewed changes and adds a route to set the mark.
+* Mark entries in the dashboard widget as reviewed to hide them, or mark them from the Content Changes screen. Marks are per user, and a later edit brings the entry back. The REST API flags reviewed changes and adds a route to set the mark.
 
 = 1.1.0 =
 
