@@ -170,6 +170,23 @@
 			}
 			html += '</h3>';
 
+			if (change.lines_added || change.lines_removed) {
+				const added = change.lines_added || 0;
+				const removed = change.lines_removed || 0;
+				html += '<p class="revisions-digest-diffstat">';
+				html +=
+					'<span class="revisions-digest-added">' +
+					added +
+					(added === 1 ? ' addition' : ' additions') +
+					'</span> ';
+				html +=
+					'<span class="revisions-digest-removed">' +
+					removed +
+					(removed === 1 ? ' deletion' : ' deletions') +
+					'</span>';
+				html += '</p>';
+			}
+
 			// Authors and collapsible diff
 			const authorNames = change.authors.map(function (author) {
 				return author.display_name;

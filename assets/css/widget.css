@@ -101,6 +101,21 @@
 	font-size: 13px;
 }
 
+.revisions-digest-widget .activity-block .revisions-digest-diffstat {
+	margin: 0 0 4px;
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.revisions-digest-diffstat .revisions-digest-added {
+	color: #007017;
+	margin-right: 8px;
+}
+
+.revisions-digest-diffstat .revisions-digest-removed {
+	color: #b32d2e;
+}
+
 /* Collapsible details */
 .revisions-digest-details {
 	margin-top: 8px;

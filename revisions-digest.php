@@ -226,6 +226,27 @@ function render_widget_content( array $changes ): void {
 				esc_html__( 'Edit', 'revisions-digest' )
 			);
 
+			$diffstat = get_change_diffstat( $change );
+			if ( $diffstat['added'] > 0 || $diffstat['removed'] > 0 ) {
+				printf(
+					'<p class="revisions-digest-diffstat"><span class="revisions-digest-added">%1$s</span> <span class="revisions-digest-removed">%2$s</span></p>',
+					esc_html(
+						sprintf(
+							/* translators: %s: number of lines added */
+							_n( '%s addition', '%s additions', $diffstat['added'], 'revisions-digest' ),
+							number_format_i18n( $diffstat['added'] )
+						)
+					),
+					esc_html(
+						sprintf(
+							/* translators: %s: number of lines removed */
+							_n( '%s deletion', '%s deletions', $diffstat['removed'], 'revisions-digest' ),
+							number_format_i18n( $diffstat['removed'] )
+						)
+					)
+				);
+			}
+
 			$authors = array_filter(
 				array_map(
 					function ( int $user_id ) {
@@ -288,6 +309,26 @@ function render_widget_content( array $changes ): void {
 	if ( current_user_can( 'edit_posts' ) ) {
 		render_subscription_section();
 	}
+}
+
+/**
+ * Count the lines added and removed across a change's rendered diffs.
+ *
+ * @param array<mixed> $change A change entry from the digest.
+ * @return array{added: int, removed: int} Line counts.
+ */
+function get_change_diffstat( array $change ): array {
+	$rendered = '';
+	foreach ( [ 'rendered', 'title_rendered', 'excerpt_rendered' ] as $field ) {
+		if ( isset( $change[ $field ] ) && is_string( $change[ $field ] ) ) {
+			$rendered .= $change[ $field ];
+		}
+	}
+
+	return [
+		'added'   => substr_count( $rendered, 'diff-addedline' ),
+		'removed' => substr_count( $rendered, 'diff-deletedline' ),
+	];
 }
 
 /**
