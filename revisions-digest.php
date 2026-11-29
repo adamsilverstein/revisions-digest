@@ -118,6 +118,8 @@ function enqueue_dashboard_assets( string $hook_suffix ): void {
 		true
 	);
 
+	wp_set_script_translations( 'revisions-digest-widget', 'revisions-digest' );
+
 	wp_localize_script(
 		'revisions-digest-widget',
 		'revisionsDigestData',

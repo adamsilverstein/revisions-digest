@@ -6,6 +6,7 @@ use RevisionsDigest\Digest;
 use WP_REST_Request;
 use WP_REST_Server;
 
+use function RevisionsDigest\enqueue_dashboard_assets;
 use function RevisionsDigest\get_change_revision_url;
 use function RevisionsDigest\render_widget_content;
 
@@ -253,5 +254,48 @@ class Test_Revision_Link extends TestCase {
 
 		$this->assertSame( '', $this->entry_for( $this->get_rest_changes(), $page_id )['revision_url'] );
 		$this->assertStringNotContainsString( 'revision.php', $this->render_widget() );
+	}
+
+	/**
+	 * The JS renderer translates its "Edit" and "Revisions" labels, so the
+	 * widget script needs wp-i18n and its translations loaded.
+	 */
+	public function test_widget_script_loads_translations(): void {
+		enqueue_dashboard_assets( 'index.php' );
+
+		$script = wp_scripts()->registered['revisions-digest-widget'] ?? null;
+
+		$this->assertInstanceOf( \_WP_Dependency::class, $script );
+		$this->assertContains( 'wp-i18n', $script->deps );
+		$this->assertSame( 'revisions-digest', $script->textdomain );
+
+		wp_dequeue_script( 'revisions-digest-widget' );
+		wp_deregister_script( 'revisions-digest-widget' );
+	}
+
+	/**
+	 * The JS renderer's labels go through wp.i18n rather than being hardcoded English.
+	 *
+	 * @dataProvider data_widget_script_labels
+	 *
+	 * @param string $label The label.
+	 */
+	public function test_widget_script_translates_link_labels( string $label ): void {
+		$source = (string) file_get_contents( dirname( __DIR__ ) . '/assets/js/widget.js' );
+
+		$this->assertMatchesRegularExpression( "/__\\(\\s*'" . $label . "',\\s*'revisions-digest'\\s*\\)/", $source );
+		$this->assertStringNotContainsString( '>' . $label . '</a>', $source );
+	}
+
+	/**
+	 * Data provider for the link labels the JS renderer prints.
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public static function data_widget_script_labels(): array {
+		return [
+			'edit'      => [ 'Edit' ],
+			'revisions' => [ 'Revisions' ],
+		];
 	}
 }

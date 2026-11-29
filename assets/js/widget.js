@@ -7,6 +7,7 @@
 (function () {
 	'use strict';
 
+	const { __ } = wp.i18n;
 	const STORAGE_KEY = 'revisions_digest_period';
 	let widget = null;
 	let resultsContainer = null;
@@ -166,13 +167,17 @@
 				html +=
 					' <a href="' +
 					escapeHtml(change.edit_url) +
-					'" class="revisions-digest-edit-link">Edit</a>';
+					'" class="revisions-digest-edit-link">' +
+					escapeHtml(__('Edit', 'revisions-digest')) +
+					'</a>';
 			}
 			if (change.revision_url) {
 				html +=
 					' <a href="' +
 					escapeHtml(change.revision_url) +
-					'" class="revisions-digest-edit-link revisions-digest-revision-link">Revisions</a>';
+					'" class="revisions-digest-edit-link revisions-digest-revision-link">' +
+					escapeHtml(__('Revisions', 'revisions-digest')) +
+					'</a>';
 			}
 			html += '</h3>';
 
