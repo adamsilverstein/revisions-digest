@@ -66,7 +66,7 @@ class Digest {
 	 *
 	 * @since 1.0.0
 	 */
-	const CACHE_SCHEMA = 3;
+	const CACHE_SCHEMA = 4;
 
 	/**
 	 * Post meta key holding the lowest revision ID that is safe to diff for a
