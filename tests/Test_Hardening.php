@@ -1207,4 +1207,32 @@ class Test_Hardening extends TestCase {
 		$this->assertSame( [ 'https://one.example.test/hook' ], $first );
 		$this->assertSame( $first, $second );
 	}
+
+	/**
+	 * The cache key has to follow the filtered post types, or a filter
+	 * change is served a digest cached for different post types.
+	 */
+	public function test_cache_key_follows_the_filtered_post_types(): void {
+		Digest::flush_cache();
+
+		$post = self::post_factory(
+			[
+				'post_type' => 'post',
+				'post_date' => gmdate( 'Y-m-d H:i:s', strtotime( '-1 day' ) ),
+			]
+		);
+
+		$pages_key = ( new Digest() )->get_cache_key();
+		$this->assertNotContains( $post->ID, wp_list_pluck( ( new Digest() )->get_changes(), 'post_id' ) );
+
+		add_filter( 'revisions_digest_post_types', static fn(): array => [ 'post' ] );
+
+		$posts_key = ( new Digest() )->get_cache_key();
+		$ids       = wp_list_pluck( ( new Digest() )->get_changes(), 'post_id' );
+
+		remove_all_filters( 'revisions_digest_post_types' );
+
+		$this->assertNotSame( $pages_key, $posts_key );
+		$this->assertContains( $post->ID, $ids, 'The digest cached for pages must not be served.' );
+	}
 }
