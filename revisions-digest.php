@@ -594,7 +594,9 @@ function add_email_subscription( array $data ) {
 		'user_id'    => $user_id,
 	];
 
-	update_option( 'revisions_digest_subscriptions', $subscriptions );
+	if ( ! update_option( 'revisions_digest_subscriptions', $subscriptions ) ) {
+		return new WP_Error( 'save_failed', __( 'The subscription could not be saved.', 'revisions-digest' ) );
+	}
 
 	return $id;
 }
@@ -847,6 +849,41 @@ function delete_user_subscriptions( int $user_id ): void {
 	release_expiring_lock( 'revisions_digest_test_user_' . $user_id );
 }
 add_action( 'deleted_user', __NAMESPACE__ . '\delete_user_subscriptions' );
+
+/**
+ * Store a user's current address on the subscriptions that follow it.
+ *
+ * Runs when a profile is saved, so the stored address of a subscription whose
+ * owner does not manage the site never falls behind the address its digests
+ * go to. Without this, the old address would come back if the owner later
+ * became an administrator.
+ *
+ * @since 1.0.0
+ *
+ * @param int $user_id The user ID.
+ * @return void
+ */
+function sync_user_subscription_addresses( int $user_id ): void {
+	$user = get_userdata( $user_id );
+	if ( ! $user instanceof WP_User || user_can( $user, 'manage_options' ) ) {
+		return;
+	}
+
+	$subscriptions = get_email_subscriptions();
+	$changed       = false;
+
+	foreach ( get_user_subscription_ids( $user_id ) as $id ) {
+		if ( is_array( $subscriptions[ $id ] ) && ( $subscriptions[ $id ]['email'] ?? '' ) !== $user->user_email ) {
+			$subscriptions[ $id ]['email'] = $user->user_email;
+			$changed                       = true;
+		}
+	}
+
+	if ( $changed ) {
+		update_option( 'revisions_digest_subscriptions', $subscriptions );
+	}
+}
+add_action( 'profile_update', __NAMESPACE__ . '\sync_user_subscription_addresses' );
 add_action( 'remove_user_from_blog', __NAMESPACE__ . '\delete_user_subscriptions' );
 
 /**
@@ -1601,7 +1638,10 @@ add_action(
 		}
 
 		// Return what was stored, not what was submitted.
-		$stored = get_subscription( $result ) ?? [];
+		$stored = get_subscription( $result );
+		if ( null === $stored ) {
+			wp_send_json_error( [ 'message' => __( 'The subscription could not be saved.', 'revisions-digest' ) ] );
+		}
 
 		wp_send_json_success(
 			[
@@ -1885,9 +1925,18 @@ function claim_test_email_slot( string $subscription_id, int $user_id ): int {
  *
  * @param string $subscription_id The subscription ID.
  * @param int    $user_id         The ID of the user sending the test.
+ * @param int    $claimed_at      The Unix timestamp the slot was claimed at.
  * @return void
  */
-function release_test_email_slot( string $subscription_id, int $user_id ): void {
+function release_test_email_slot( string $subscription_id, int $user_id, int $claimed_at ): void {
+	/*
+	 * Once the wait is over the locks have expired and another request may hold
+	 * them, so they are no longer this request's to release.
+	 */
+	if ( time() >= $claimed_at + get_test_email_throttle( $subscription_id, $user_id ) ) {
+		return;
+	}
+
 	foreach ( get_test_email_lock_keys( $subscription_id, $user_id ) as $key ) {
 		release_expiring_lock( $key );
 	}
@@ -1915,7 +1964,8 @@ add_action(
 			wp_send_json_error( [ 'message' => __( 'Subscription not found.', 'revisions-digest' ) ] );
 		}
 
-		$wait = claim_test_email_slot( $id, get_current_user_id() );
+		$claimed_at = time();
+		$wait       = claim_test_email_slot( $id, get_current_user_id() );
 		if ( $wait > 0 ) {
 			wp_send_json_error(
 				[
@@ -1948,7 +1998,7 @@ add_action(
 		}
 
 		// Nothing was sent, so do not make the user wait before trying again.
-		release_test_email_slot( $id, get_current_user_id() );
+		release_test_email_slot( $id, get_current_user_id(), $claimed_at );
 
 		wp_send_json_error( [ 'message' => __( 'Failed to send test email.', 'revisions-digest' ) ] );
 	}

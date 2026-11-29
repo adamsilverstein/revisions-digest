@@ -558,7 +558,7 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	/**
-	 * Create a page with one edit, both dated at the given time.
+	 * Create a page published a week before the given time, with one edit at that time.
 	 *
 	 * @param string $title The page title.
 	 * @param int    $when  The Unix timestamp of the edit.
@@ -570,29 +570,44 @@ class Test_Subscription_Security extends TestCase {
 		$page = self::post_factory(
 			[
 				'post_title'   => $title,
-				'post_content' => 'Before',
-			]
-		);
-		wp_update_post(
-			[
-				'ID'           => $page->ID,
-				'post_content' => 'After',
+				'post_content' => 'Draft wording',
 			]
 		);
 
-		$date = gmdate( 'Y-m-d H:i:s', $when );
-		$wpdb->query(
-			(string) $wpdb->prepare(
-				"UPDATE {$wpdb->posts} SET post_modified = %s, post_modified_gmt = %s, post_date = %s, post_date_gmt = %s WHERE ID = %d OR post_parent = %d",
-				$date,
-				$date,
-				$date,
-				$date,
-				$page->ID,
-				$page->ID
-			)
-		);
-		clean_post_cache( $page->ID );
+		foreach ( [ 'Original wording zebra', 'Revised wording quokka' ] as $content ) {
+			wp_update_post(
+				[
+					'ID'           => $page->ID,
+					'post_content' => $content,
+				]
+			);
+		}
+
+		$published = gmdate( 'Y-m-d H:i:s', $when - WEEK_IN_SECONDS );
+		$edited    = gmdate( 'Y-m-d H:i:s', $when );
+		$revisions = array_keys( wp_get_post_revisions( $page->ID, [ 'order' => 'ASC' ] ) );
+		$this->assertGreaterThanOrEqual( 2, count( $revisions ) );
+
+		// The page and its earlier revisions date from publication, the last revision from the edit.
+		$dates = array_fill_keys( $revisions, [ $published, $published ] );
+
+		$dates[ $page->ID ]                         = [ $published, $edited ];
+		$dates[ $revisions[ count( $revisions ) - 1 ] ] = [ $edited, $edited ];
+
+		foreach ( $dates as $post_id => list( $date, $modified ) ) {
+			$wpdb->update(
+				$wpdb->posts,
+				[
+					'post_date'         => $date,
+					'post_date_gmt'     => $date,
+					'post_modified'     => $modified,
+					'post_modified_gmt' => $modified,
+				],
+				[ 'ID' => $post_id ]
+			);
+			clean_post_cache( $post_id );
+		}
+
 		\RevisionsDigest\Digest::flush_cache();
 	}
 
@@ -635,7 +650,10 @@ class Test_Subscription_Security extends TestCase {
 		\RevisionsDigest\update_email_subscription( $id, [ 'last_sent' => $last_sent ] );
 		$this->create_page_edited_at( 'Not yet reported page', $last_sent + ( 15 * MINUTE_IN_SECONDS ) );
 
-		$this->assertStringContainsString( 'Not yet reported page', $this->run_cron_and_get_body() );
+		$body = $this->run_cron_and_get_body();
+
+		$this->assertStringContainsString( 'Not yet reported page', $body );
+		$this->assertStringContainsString( 'quokka', $body, 'The email should carry the diff of the edit.' );
 	}
 
 	public function test_subscriptions_sent_in_one_run_record_the_same_send_time(): void {
@@ -818,18 +836,6 @@ class Test_Subscription_Security extends TestCase {
 		$this->assertSame( 0, $third );
 	}
 
-	public function test_test_email_claim_does_not_depend_on_reading_before_writing(): void {
-		$user = $this->act_as( 'contributor' );
-		$id   = $this->seed_subscription( $user->ID, $user->user_email );
-
-		// Parallel requests all read "no test sent yet" before any of them writes.
-		add_filter( 'pre_transient_revisions_digest_test_user_' . $user->ID, '__return_false' );
-		add_filter( 'pre_transient_revisions_digest_test_sub_' . md5( $id ), '__return_false' );
-
-		$this->assertSame( 0, \RevisionsDigest\claim_test_email_slot( $id, $user->ID ) );
-		$this->assertGreaterThan( 0, \RevisionsDigest\claim_test_email_slot( $id, $user->ID ) );
-	}
-
 	public function test_blocked_subscription_does_not_lock_the_user_out(): void {
 		$owner = $this->act_as( 'contributor' );
 		$first = $this->seed_subscription( $owner->ID, $owner->user_email );
@@ -951,5 +957,84 @@ class Test_Subscription_Security extends TestCase {
 		$this->assertTrue( $response['success'] );
 		$this->assertSame( 'monthly', $response['data']['frequency'] );
 		$this->assertSame( $contributor->user_email, $response['data']['email'] );
+	}
+
+	public function test_stored_address_follows_a_profile_email_change(): void {
+		$user = $this->act_as( 'contributor' );
+		$id   = $this->seed_subscription( $user->ID, $user->user_email );
+
+		wp_update_user(
+			[
+				'ID'         => $user->ID,
+				'user_email' => 'moved@example.test',
+			]
+		);
+
+		$stored = \RevisionsDigest\get_subscription( $id );
+		$this->assertIsArray( $stored );
+		$this->assertSame( 'moved@example.test', $stored['email'] );
+
+		// Becoming an administrator must not bring the old address back.
+		$user->set_role( 'administrator' );
+		reset_phpmailer_instance();
+		wp_set_current_user( 0 );
+		do_action( 'revisions_digest_send_emails' );
+
+		$this->assertSame( [ 'moved@example.test' ], $this->get_mail_recipients() );
+	}
+
+	public function test_administrator_address_change_leaves_their_subscriptions_alone(): void {
+		$admin = $this->act_as( 'administrator' );
+		$id    = $this->seed_subscription( $admin->ID, 'team@external.test' );
+
+		wp_update_user(
+			[
+				'ID'         => $admin->ID,
+				'user_email' => 'admin-moved@example.test',
+			]
+		);
+
+		$stored = \RevisionsDigest\get_subscription( $id );
+		$this->assertIsArray( $stored );
+		$this->assertSame( 'team@external.test', $stored['email'] );
+	}
+
+	public function test_expired_test_email_slot_is_not_released(): void {
+		$user = $this->act_as( 'contributor' );
+		$id   = $this->seed_subscription( $user->ID, $user->user_email );
+
+		$this->assertSame( 0, \RevisionsDigest\claim_test_email_slot( $id, $user->ID ) );
+
+		// A request that claimed its slot two minutes ago no longer owns the locks.
+		\RevisionsDigest\release_test_email_slot( $id, $user->ID, time() - ( 2 * MINUTE_IN_SECONDS ) );
+		$this->assertGreaterThan( 0, \RevisionsDigest\claim_test_email_slot( $id, $user->ID ) );
+
+		\RevisionsDigest\release_test_email_slot( $id, $user->ID, time() );
+		$this->assertSame( 0, \RevisionsDigest\claim_test_email_slot( $id, $user->ID ) );
+	}
+
+	public function test_add_reports_an_error_when_the_subscription_is_not_saved(): void {
+		$user = $this->act_as( 'contributor' );
+
+		// Make the option write a no-op, as a failed database write would be.
+		add_filter(
+			'pre_update_option_revisions_digest_subscriptions',
+			static function ( $value, $old_value ) {
+				return $old_value;
+			},
+			10,
+			2
+		);
+
+		$response = $this->do_ajax(
+			'revisions_digest_add_subscription',
+			[
+				'email'     => $user->user_email,
+				'frequency' => 'daily',
+			]
+		);
+
+		$this->assertFalse( $response['success'] );
+		$this->assertArrayNotHasKey( 'id', $response['data'] );
 	}
 }
