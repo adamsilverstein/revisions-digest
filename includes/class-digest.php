@@ -195,9 +195,16 @@ class Digest {
 				require_once ABSPATH . WPINC . '/wp-diff.php';
 			}
 
-			// The earliest revision is the baseline the diff starts from, so its
-			// author made no change in the period.
-			$authors = array_values( array_unique( array_map( 'intval', wp_list_pluck( array_slice( $revisions, 0, -1 ), 'post_author' ) ) ) );
+			// A revision from before the period is only the baseline the diff
+			// starts from, so its author made no change in the period. Without
+			// one, every revision is an edit made in the period.
+			$editing_revisions = $revisions;
+			$baseline          = end( $editing_revisions );
+			if ( $baseline->post_modified < gmdate( 'Y-m-d H:i:s', $timeframe ) ) {
+				array_pop( $editing_revisions );
+			}
+
+			$authors = array_values( array_unique( array_map( 'intval', wp_list_pluck( $editing_revisions, 'post_author' ) ) ) );
 			$bounds  = $this->get_bound_revisions( $revisions );
 			$diff    = $this->get_diff( $bounds['latest'], $bounds['earliest'] );
 
