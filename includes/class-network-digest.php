@@ -282,6 +282,7 @@ class Network_Digest {
 			[
 				'key'     => $digest->get_cache_key(),
 				'version' => self::get_cache_version(),
+				'schema'  => Digest::CACHE_SCHEMA,
 				'period'  => $period,
 			],
 			false
@@ -316,6 +317,7 @@ class Network_Digest {
 			|| ! is_string( $pointer['key'] ?? null )
 			|| ! is_string( $pointer['period'] ?? null )
 			|| ( $pointer['version'] ?? null ) !== self::get_cache_version()
+			|| ( $pointer['schema'] ?? null ) !== Digest::CACHE_SCHEMA
 			|| get_configured_period() !== $pointer['period']
 		) {
 			return null;

@@ -235,6 +235,20 @@ class Test_Network_Digest extends TestCase {
 		$this->assertStringContainsString( 'This Month', Network_Digest::render_site( Network_Digest::get_site_summary( $site_id ) ) );
 	}
 
+	public function test_summary_goes_back_to_pending_when_the_cache_schema_changes(): void {
+		[ $site_id ] = $this->create_site_with_change( 'Upgraded' );
+		$this->build( $site_id );
+
+		// A pointer recorded by an older plugin version, whose payload shape may differ.
+		switch_to_blog( $site_id );
+		$pointer           = get_option( Network_Digest::CACHE_POINTER_OPTION );
+		$pointer['schema'] = Digest::CACHE_SCHEMA - 1;
+		update_option( Network_Digest::CACHE_POINTER_OPTION, $pointer, false );
+		restore_current_blog();
+
+		$this->assertSame( Network_Digest::STATUS_PENDING, Network_Digest::get_site_summary( $site_id )['status'] );
+	}
+
 	public function test_summary_goes_back_to_pending_when_the_sites_period_changes(): void {
 		[ $site_id ] = $this->create_site_with_change( 'Repointed' );
 		$this->build( $site_id );
