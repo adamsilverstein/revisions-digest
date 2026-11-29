@@ -345,8 +345,10 @@ class Digest {
 				'fields'      => 'ids',
 				'post_type'   => $this->get_post_types(),
 				'post_status' => 'publish',
-				'orderby'     => 'modified',
-				'order'       => 'DESC',
+				'orderby'     => [
+					'modified' => 'DESC',
+					'ID'       => 'DESC',
+				],
 				'date_query'  => [
 					'after'  => gmdate( 'Y-m-d H:i:s', $timeframe ),
 					'column' => 'post_modified',
@@ -391,8 +393,10 @@ class Digest {
 				'fields'      => 'ids',
 				'post_type'   => $this->get_post_types(),
 				'post_status' => 'trash',
-				'orderby'     => 'modified',
-				'order'       => 'DESC',
+				'orderby'     => [
+					'modified' => 'DESC',
+					'ID'       => 'DESC',
+				],
 				'date_query'  => [
 					'after'  => gmdate( 'Y-m-d H:i:s', $timeframe ),
 					'column' => 'post_modified',
