@@ -687,33 +687,20 @@ class Digest {
 		 */
 		global $wpdb;
 
-		// WP_Query has no argument for excluding posts by name.
-		$exclude_autosaves = static function ( string $where ) use ( $wpdb, $post_id ): string {
-			return $where . $wpdb->prepare( ' AND post_name NOT LIKE %s', '%' . $wpdb->esc_like( $post_id . '-autosave' ) . '%' );
-		};
-
-		add_filter( 'posts_where', $exclude_autosaves );
-		$ids = get_posts(
-			[
-				'post_type'              => 'revision',
-				'post_status'            => 'inherit',
-				'post_parent'            => $post_id,
-				'fields'                 => 'ids',
-				'posts_per_page'         => 1,
-				'orderby'                => 'ID',
-				'order'                  => 'DESC',
-				'suppress_filters'       => false,
-				'no_found_rows'          => true,
-				'cache_results'          => false,
-				'update_post_meta_cache' => false,
-				'update_post_term_cache' => false,
-			]
+		// Queried directly so no query filter can hide revisions and lower the
+		// floor. Uncached because it only runs when a floor is being set.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$newest = $wpdb->get_var(
+			// The table name is interpolated because the %i placeholder needs
+			// WordPress 6.2 and the plugin supports 6.0.
+			$wpdb->prepare(
+				"SELECT MAX(ID) FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = 'revision' AND post_status = 'inherit' AND post_name NOT LIKE %s",
+				$post_id,
+				'%' . $wpdb->esc_like( $post_id . '-autosave' ) . '%'
+			)
 		);
-		remove_filter( 'posts_where', $exclude_autosaves );
 
-		$newest = reset( $ids );
-
-		return is_numeric( $newest ) ? (int) $newest : 0;
+		return (int) $newest;
 	}
 
 	/**

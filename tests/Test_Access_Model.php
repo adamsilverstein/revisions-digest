@@ -516,6 +516,45 @@ class Test_Access_Model extends TestCase {
 		$this->assertSame( $newest, $this->public_revision( $post_id ) );
 	}
 
+	public function test_query_filters_cannot_hide_revisions_from_the_floor(): void {
+		$post_id = $this->create_post_with_history();
+		$newest  = max( array_keys( wp_get_post_revisions( $post_id ) ) );
+		$this->assertSame( $newest - 1, $this->public_revision( $post_id ) );
+
+		wp_update_post(
+			[
+				'ID'          => $post_id,
+				'post_status' => 'draft',
+			]
+		);
+
+		// As a plugin that restricts every query would: nothing matches.
+		$hide_everything = static function ( \WP_Query $query ): void {
+			$query->set( 'post__in', [ 0 ] );
+			$query->set( 'suppress_filters', false );
+		};
+		$match_nothing   = static function ( string $where ): string {
+			return $where . ' AND 1 = 0';
+		};
+		add_action( 'pre_get_posts', $hide_everything );
+		add_filter( 'posts_where', $match_nothing );
+		$this->assertSame( [], get_posts( [ 'post_type' => 'page' ] ), 'The filters should empty an ordinary query.' );
+
+		wp_update_post(
+			[
+				'ID'           => $post_id,
+				'post_status'  => 'publish',
+				'post_content' => 'PUBLISHEDTHREE text',
+			]
+		);
+
+		remove_action( 'pre_get_posts', $hide_everything );
+		remove_filter( 'posts_where', $match_nothing );
+
+		// Every earlier revision is still below the floor.
+		$this->assertGreaterThan( $newest, $this->public_revision( $post_id ) );
+	}
+
 	public function test_after_save_handler_ignores_malformed_arguments(): void {
 		$post_id = $this->create_post_with_history();
 		$floor   = $this->public_revision( $post_id );
