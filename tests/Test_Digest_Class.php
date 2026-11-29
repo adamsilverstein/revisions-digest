@@ -128,9 +128,10 @@ class Test_Digest_Class extends TestCase {
 	 * @param string $new_content   Content of the newer revision.
 	 * @param int    $old_timestamp Timestamp for the old revision.
 	 * @param int    $new_timestamp Timestamp for the new revision.
+	 * @param array<string, string> $new_fields Other post fields to change in the newer revision.
 	 * @return \WP_Post The page.
 	 */
-	private function create_page_with_revisions( string $old_content, string $new_content, int $old_timestamp, int $new_timestamp ): \WP_Post {
+	private function create_page_with_revisions( string $old_content, string $new_content, int $old_timestamp, int $new_timestamp, array $new_fields = [] ): \WP_Post {
 		// Create with old content first.
 		$page = self::post_factory( [
 			'post_content'  => $old_content,
@@ -141,10 +142,13 @@ class Test_Digest_Class extends TestCase {
 		wp_save_post_revision( $page->ID );
 
 		// Update to new content.
-		wp_update_post( [
-			'ID'           => $page->ID,
-			'post_content' => $new_content,
-		] );
+		wp_update_post( array_merge(
+			$new_fields,
+			[
+				'ID'           => $page->ID,
+				'post_content' => $new_content,
+			]
+		) );
 		wp_save_post_revision( $page->ID );
 
 		// Fix the page dates: it was created at the old timestamp and last
@@ -861,5 +865,64 @@ class Test_Digest_Class extends TestCase {
 
 		$this->assertStringContainsString( 'Changed by Ada Editor<', $widget );
 		$this->assertStringNotContainsString( 'Bob Baseline', $widget );
+	}
+
+	/**
+	 * Data provider: fields changed besides the content, and the expected wording.
+	 *
+	 * @return array<string, array{array<string, string>, string}>
+	 */
+	public function data_title_and_excerpt_changes(): array {
+		return [
+			'title only'        => [
+				[ 'post_title' => 'A new title' ],
+				'Ada Editor changed the title 2 days ago',
+			],
+			'excerpt only'      => [
+				[ 'post_excerpt' => 'A new excerpt' ],
+				'Ada Editor changed the excerpt 2 days ago',
+			],
+			'title and excerpt' => [
+				[
+					'post_title'   => 'A new title',
+					'post_excerpt' => 'A new excerpt',
+				],
+				'Ada Editor changed the title and excerpt 2 days ago',
+			],
+		];
+	}
+
+	/**
+	 * A change that leaves the content alone is described by what did change.
+	 *
+	 * @group digest
+	 * @dataProvider data_title_and_excerpt_changes
+	 *
+	 * @param array<string, string> $new_fields Fields changed in the newer revision.
+	 * @param string                $expected   Expected description.
+	 */
+	public function test_description_for_change_outside_content( array $new_fields, string $expected ): void {
+		wp_set_current_user( self::factory()->user->create( [ 'display_name' => 'Ada Editor' ] ) );
+		$this->create_page_with_revisions( 'Same text', 'Same text', strtotime( '-10 days' ), strtotime( '-2 days' ), $new_fields );
+
+		$grouped = ( new Digest( Digest::PERIOD_WEEK ) )->get_grouped_changes();
+
+		$this->assertCount( 1, $grouped );
+		$this->assertSame( $expected, reset( $grouped )['description'] );
+	}
+
+	/**
+	 * A title change alongside a content change keeps the size wording.
+	 *
+	 * @group digest
+	 */
+	public function test_description_for_title_and_content_change(): void {
+		wp_set_current_user( self::factory()->user->create( [ 'display_name' => 'Ada Editor' ] ) );
+		$this->create_page_with_revisions( 'Old text', 'New text', strtotime( '-10 days' ), strtotime( '-2 days' ), [ 'post_title' => 'A new title' ] );
+
+		$grouped = ( new Digest( Digest::PERIOD_WEEK ) )->get_grouped_changes();
+
+		$this->assertCount( 1, $grouped );
+		$this->assertSame( 'Ada Editor made small changes 2 days ago', reset( $grouped )['description'] );
 	}
 }

@@ -767,7 +767,12 @@ class Digest {
 
 		$total_changes = $this->count_changed_lines( $change['diff'] );
 
-		if ( $total_changes < 5 ) {
+		// With the content untouched, say which other field changed.
+		$field_text = 0 === $total_changes ? $this->get_field_change_text( $change ) : '';
+
+		if ( '' !== $field_text ) {
+			$text = $field_text;
+		} elseif ( $total_changes < 5 ) {
 			/* translators: 1: Author name or list of names, 2: Relative time, eg. "today" or "3 days ago". */
 			$text = __( '%1$s made small changes %2$s', 'revisions-digest' );
 		} elseif ( $total_changes < 20 ) {
@@ -782,6 +787,37 @@ class Digest {
 		}
 
 		return sprintf( $text, $author_list, $time_desc );
+	}
+
+	/**
+	 * Get the sentence for a change to the title or excerpt only.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param array $change Change data.
+	 * @return string Translated sentence with author and time placeholders, or an empty
+	 *                string when neither field changed.
+	 */
+	private function get_field_change_text( array $change ): string {
+		$title_changed   = '' !== ( $change['title_rendered'] ?? '' );
+		$excerpt_changed = '' !== ( $change['excerpt_rendered'] ?? '' );
+
+		if ( $title_changed && $excerpt_changed ) {
+			/* translators: 1: Author name or list of names, 2: Relative time, eg. "today" or "3 days ago". */
+			return __( '%1$s changed the title and excerpt %2$s', 'revisions-digest' );
+		}
+
+		if ( $title_changed ) {
+			/* translators: 1: Author name or list of names, 2: Relative time, eg. "today" or "3 days ago". */
+			return __( '%1$s changed the title %2$s', 'revisions-digest' );
+		}
+
+		if ( $excerpt_changed ) {
+			/* translators: 1: Author name or list of names, 2: Relative time, eg. "today" or "3 days ago". */
+			return __( '%1$s changed the excerpt %2$s', 'revisions-digest' );
+		}
+
+		return '';
 	}
 
 	/**
