@@ -53,11 +53,16 @@ const VERSION = '1.0.0';
 // Include the Digest helper class.
 require_once __DIR__ . '/includes/class-digest.php';
 
-// Include the formatter for REST API change items.
+// Include the formatter shared by the REST API and the Abilities API.
 require_once __DIR__ . '/includes/class-change-formatter.php';
 
 // Include the REST controller class.
 require_once __DIR__ . '/includes/class-rest-controller.php';
+
+// Include and register the Abilities API integration.
+require_once __DIR__ . '/includes/class-abilities.php';
+
+Abilities::init();
 
 // Include and register the WP-CLI command.
 require_once __DIR__ . '/includes/class-cli-command.php';
