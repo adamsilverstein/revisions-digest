@@ -180,6 +180,9 @@ add_action( 'deleted_post', [ Digest::class, 'flush_cache' ] );
 add_action( 'transition_post_status', [ Digest::class, 'track_status_change' ], 10, 3 );
 add_action( 'wp_after_insert_post', [ Digest::class, 'track_public_state' ], 10, 4 );
 
+// Keep the pre-edit state of posts created without a revision, so their first edit can be diffed.
+add_action( 'post_updated', [ Digest::class, 'save_baseline_revision' ], 5, 3 );
+
 // Enqueue dashboard assets.
 add_action( 'admin_enqueue_scripts', __NAMESPACE__ . '\enqueue_dashboard_assets' );
 

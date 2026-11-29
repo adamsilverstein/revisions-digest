@@ -811,6 +811,66 @@ class Digest {
 	}
 
 	/**
+	 * Save the published state of a post as a revision before its first edit.
+	 *
+	 * WordPress writes no revision when a post is created already published,
+	 * as WP-CLI, the REST API and importers do, so the first edit would leave
+	 * a single revision with nothing to diff against and be missing from the
+	 * digest. Runs before core saves the revision for the edit.
+	 *
+	 * The arguments are checked rather than typed because other code fires
+	 * post_updated too, not always with what core passes.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param mixed $post_id     The post ID. The ID of `$post_after` is used.
+	 * @param mixed $post_after  The post after the update.
+	 * @param mixed $post_before The post before the update.
+	 * @return void
+	 */
+	public static function save_baseline_revision( $post_id, $post_after, $post_before ): void {
+		if ( ! $post_after instanceof WP_Post || ! $post_before instanceof WP_Post || $post_after->ID !== $post_before->ID ) {
+			return;
+		}
+
+		if ( 'publish' !== $post_before->post_status || '' !== $post_before->post_password ) {
+			return;
+		}
+
+		if ( ! in_array( $post_before->post_type, self::get_post_types(), true ) || ! wp_revisions_enabled( $post_before ) ) {
+			return;
+		}
+
+		if ( self::NOT_PUBLIC === self::get_public_revision_floor( $post_before->ID ) ) {
+			return;
+		}
+
+		// Core saves no revision for this update either, so neither is needed.
+		if ( self::revision_matches_post( $post_before, $post_after ) ) {
+			return;
+		}
+
+		if ( self::get_newest_revision_id( $post_before->ID ) > 0 ) {
+			return;
+		}
+
+		// Credit the baseline to whoever wrote the post, not the current editor.
+		$author     = (int) $post_before->post_author;
+		$parent     = $post_before->ID;
+		$set_author = static function ( array $data ) use ( $author, $parent ): array {
+			if ( 'revision' === $data['post_type'] && $parent === (int) $data['post_parent'] ) {
+				$data['post_author'] = $author;
+			}
+
+			return $data;
+		};
+
+		add_filter( 'wp_insert_post_data', $set_author );
+		_wp_put_post_revision( $post_before );
+		remove_filter( 'wp_insert_post_data', $set_author );
+	}
+
+	/**
 	 * Follow a post into and out of the published state.
 	 *
 	 * Leaving it marks the post as not public, so nothing stale is trusted
