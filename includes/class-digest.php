@@ -790,19 +790,26 @@ class Digest {
 		 */
 		$edits         = $diff->getDiff();
 		$total_changes = 0;
+		$deleted       = 0;
+		$added         = 0;
 
 		foreach ( $edits as $edit ) {
-			// Copy ops carry the unchanged lines, so they do not count.
+			// A copy op carries unchanged lines and ends a run of changes.
 			if ( $edit instanceof Text_Diff_Op_copy ) {
+				$total_changes += max( $deleted, $added );
+				$deleted        = 0;
+				$added          = 0;
 				continue;
 			}
 
-			// One side is false for add and delete ops.
-			$total_changes += max(
-				is_array( $edit->orig ) ? count( $edit->orig ) : 0,
-				is_array( $edit->final ) ? count( $edit->final ) : 0
-			);
+			// Some engines report a rewritten run as separate delete and add
+			// ops, so add up each side of the run before comparing them. One
+			// side is false for add and delete ops.
+			$deleted += is_array( $edit->orig ) ? count( $edit->orig ) : 0;
+			$added   += is_array( $edit->final ) ? count( $edit->final ) : 0;
 		}
+
+		$total_changes += max( $deleted, $added );
 
 		if ( $total_changes < 5 ) {
 			return 'small changes';

@@ -561,4 +561,40 @@ class Test_Digest_Class extends TestCase {
 		$this->assertCount( 1, $grouped );
 		$this->assertStringContainsString( 'made ' . $expected, reset( $grouped )['description'] );
 	}
+
+	/**
+	 * A rewritten run counts once when the diff engine reports it as separate
+	 * delete and add ops, as the xdiff engine does.
+	 *
+	 * @group digest
+	 */
+	public function test_change_size_counts_split_delete_and_add_ops_once(): void {
+		require_once ABSPATH . WPINC . '/wp-diff.php';
+
+		$diff = new \Text_Diff( 'auto', [ [], [] ] );
+
+		// Three rewritten lines between unchanged ones, then two more further down.
+		$diff->_edits = [
+			new \Text_Diff_Op_copy( [ 'same' ] ),
+			new \Text_Diff_Op_delete( [ 'old 1' ] ),
+			new \Text_Diff_Op_delete( [ 'old 2' ] ),
+			new \Text_Diff_Op_delete( [ 'old 3' ] ),
+			new \Text_Diff_Op_add( [ 'new 1' ] ),
+			new \Text_Diff_Op_add( [ 'new 2' ] ),
+			new \Text_Diff_Op_add( [ 'new 3' ] ),
+			new \Text_Diff_Op_copy( [ 'same' ] ),
+			new \Text_Diff_Op_add( [ 'new 4' ] ),
+		];
+
+		$describe = \Closure::bind(
+			function () use ( $diff ): string {
+				return $this->get_change_size_description( $diff );
+			},
+			new Digest(),
+			Digest::class
+		);
+
+		// Four changed lines. Counting the deletes and adds separately gives seven.
+		$this->assertSame( 'small changes', $describe() );
+	}
 }
