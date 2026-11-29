@@ -821,12 +821,49 @@ function webhook_due( int $last_sent, string $period ): bool {
  * Sanitize the webhook URLs setting.
  *
  * Accepts a newline/comma separated string (or array) and keeps only
- * valid http(s) URLs.
+ * http(s) URLs that the HTTP API considers safe to request, which excludes
+ * loopback, private and link-local hosts.
  *
  * @param mixed $value The submitted value.
  * @return string[] Sanitized list of webhook URLs.
  */
 function sanitize_webhook_urls_setting( $value ): array {
+	$urls = parse_webhook_urls( $value );
+	$safe = [];
+	foreach ( $urls as $url ) {
+		if ( false !== wp_http_validate_url( $url ) ) {
+			$safe[] = $url;
+		}
+	}
+
+	if (
+		count( $safe ) < count( $urls )
+		&& function_exists( 'add_settings_error' )
+		&& ! get_settings_errors( 'revisions_digest_webhook_urls' )
+	) {
+		add_settings_error(
+			'revisions_digest_webhook_urls',
+			'revisions_digest_webhook_urls_rejected',
+			__( 'One or more webhook URLs were not saved because they do not point to a reachable public host.', 'revisions-digest' )
+		);
+	}
+
+	return $safe;
+}
+
+/**
+ * Parse a webhook URL list without resolving the hosts.
+ *
+ * Used when reading the stored setting, where a DNS lookup per URL is not
+ * wanted. Delivery goes through wp_safe_remote_post(), which refuses unsafe
+ * hosts at request time.
+ *
+ * @since 1.0.0
+ *
+ * @param mixed $value A newline/comma separated string, or an array.
+ * @return string[] List of http(s) URLs.
+ */
+function parse_webhook_urls( $value ): array {
 	if ( is_string( $value ) ) {
 		$value = preg_split( '/[\r\n,]+/', $value );
 		if ( false === $value ) {
@@ -915,7 +952,7 @@ function build_webhook_payload( array $changes ): array {
  * @return void
  */
 function send_digest_webhooks(): void {
-	$urls = sanitize_webhook_urls_setting( get_option( 'revisions_digest_webhook_urls', [] ) );
+	$urls = parse_webhook_urls( get_option( 'revisions_digest_webhook_urls', [] ) );
 	if ( empty( $urls ) ) {
 		return;
 	}
@@ -929,12 +966,16 @@ function send_digest_webhooks(): void {
 	$body    = (string) wp_json_encode( $payload );
 
 	foreach ( $urls as $url ) {
-		$response = wp_remote_post(
+		// The safe variant refuses loopback, private and link-local hosts, and
+		// redirects are not followed so a public URL cannot bounce the request
+		// to an internal one.
+		$response = wp_safe_remote_post(
 			$url,
 			[
-				'timeout' => 10,
-				'headers' => [ 'Content-Type' => 'application/json' ],
-				'body'    => $body,
+				'timeout'     => 10,
+				'redirection' => 0,
+				'headers'     => [ 'Content-Type' => 'application/json' ],
+				'body'        => $body,
 			]
 		);
 
@@ -1555,7 +1596,7 @@ function sanitize_watch_setting( $value ): array {
  * Render the webhook URLs setting field.
  */
 function render_webhook_urls_setting(): void {
-	$urls = sanitize_webhook_urls_setting( get_option( 'revisions_digest_webhook_urls', [] ) );
+	$urls = parse_webhook_urls( get_option( 'revisions_digest_webhook_urls', [] ) );
 	?>
 	<label style="display:block; margin-bottom:6px;">
 		<?php esc_html_e( 'Webhook URLs', 'revisions-digest' ); ?><br />
