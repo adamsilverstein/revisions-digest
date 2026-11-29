@@ -410,8 +410,11 @@ class Digest {
 			get_option( 'revisions_digest_post_types', [ 'page' ] )
 		);
 
-		// WP_Query treats an empty list as "post", so fall back to the default.
-		return is_array( $post_types ) && $post_types ? $post_types : [ 'page' ];
+		// A filter may return a single slug. WP_Query treats an empty list as
+		// "post", so fall back to the default when nothing usable is left.
+		$post_types = array_values( array_filter( (array) $post_types ) );
+
+		return $post_types ? $post_types : [ 'page' ];
 	}
 
 	/**
