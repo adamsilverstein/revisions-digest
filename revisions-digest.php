@@ -943,13 +943,24 @@ function webhook_due( int $last_sent, string $period ): bool {
 }
 
 /**
- * Object cache group for webhook URL checks, kept for the current request only.
+ * Results of webhook URL checks made during the current request.
+ *
+ * The settings sanitize callback runs twice for a new option, and each check
+ * can block on DNS. Held in memory only, so nothing outlives the request.
  *
  * @since 1.0.0
+ *
+ * @return \ArrayObject<string, string> Statuses keyed by URL.
  */
-const WEBHOOK_STATUS_CACHE_GROUP = 'revisions_digest_webhook_status';
+function webhook_status_memo(): \ArrayObject {
+	static $memo = null;
 
-wp_cache_add_non_persistent_groups( WEBHOOK_STATUS_CACHE_GROUP );
+	if ( ! $memo instanceof \ArrayObject ) {
+		$memo = new \ArrayObject();
+	}
+
+	return $memo;
+}
 
 /**
  * Sanitize the webhook URLs setting.
@@ -958,7 +969,8 @@ wp_cache_add_non_persistent_groups( WEBHOOK_STATUS_CACHE_GROUP );
  * http(s) URLs. URLs whose host is a loopback, private or link-local address
  * are dropped. A URL whose host cannot be resolved right now is kept, since
  * a DNS outage while saving must not delete a working webhook; delivery
- * checks the host again. URLs that are already stored are kept as they are.
+ * checks the host again. For a URL that is already stored the host is not
+ * looked up again.
  *
  * @param mixed $value The submitted value.
  * @return string[] Sanitized list of webhook URLs.
@@ -968,22 +980,22 @@ function sanitize_webhook_urls_setting( $value ): array {
 	$rejected   = false;
 	$unresolved = false;
 
-	// Every save of Settings > Reading re-submits the whole list, and each
-	// check can block on DNS, so only new or changed URLs are checked.
-	// Delivery refuses an unsafe URL whether or not it was checked here.
+	// Every save of Settings > Reading re-submits the whole list, and a host
+	// lookup can block, so only new or changed URLs get one. A stored URL
+	// still gets the checks that need no lookup, and delivery refuses an
+	// unsafe URL either way.
 	$stored = parse_webhook_urls( get_option( 'revisions_digest_webhook_urls', [] ) );
+	$memo   = webhook_status_memo();
 
 	foreach ( parse_webhook_urls( $value ) as $url ) {
 		if ( in_array( $url, $stored, true ) ) {
-			$kept[] = $url;
-			continue;
-		}
+			$status = get_webhook_url_status( $url, false );
+		} else {
+			if ( ! isset( $memo[ $url ] ) ) {
+				$memo[ $url ] = get_webhook_url_status( $url );
+			}
 
-		// Kept for the request only: this callback runs twice for a new option.
-		$status = wp_cache_get( md5( $url ), WEBHOOK_STATUS_CACHE_GROUP );
-		if ( ! is_string( $status ) ) {
-			$status = get_webhook_url_status( $url );
-			wp_cache_set( md5( $url ), $status, WEBHOOK_STATUS_CACHE_GROUP );
+			$status = $memo[ $url ];
 		}
 
 		if ( 'unsafe' === $status ) {
@@ -1064,10 +1076,12 @@ function resolve_webhook_host( string $host ) {
  *
  * @since 1.0.0
  *
- * @param string $url An http(s) URL.
+ * @param string $url     An http(s) URL.
+ * @param bool   $resolve Whether to look the host up. When false, a URL that passes
+ *                        the checks that need no lookup is reported as 'safe'.
  * @return string 'safe', 'unsafe', or 'unresolved' when the host lookup failed.
  */
-function get_webhook_url_status( string $url ): string {
+function get_webhook_url_status( string $url, bool $resolve = true ): string {
 	$parts = wp_parse_url( $url );
 	if ( ! is_array( $parts ) || empty( $parts['host'] ) || ! in_array( strtolower( $parts['scheme'] ?? '' ), [ 'http', 'https' ], true ) ) {
 		return 'unsafe';
@@ -1094,6 +1108,11 @@ function get_webhook_url_status( string $url ): string {
 
 	// The HTTP API does not restrict requests to the site's own host.
 	if ( $same_host ) {
+		return 'safe';
+	}
+
+	// An IP literal costs no lookup, so it is always checked in full.
+	if ( ! $resolve && false === filter_var( $host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 ) ) {
 		return 'safe';
 	}
 

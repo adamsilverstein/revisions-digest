@@ -24,6 +24,13 @@ class Test_Hardening extends TestCase {
 		self::$editor_id = $factory->user->create( [ 'role' => 'editor' ] );
 	}
 
+	public function set_up(): void {
+		parent::set_up();
+
+		// The webhook URL check remembers results for the request.
+		\RevisionsDigest\webhook_status_memo()->exchangeArray( [] );
+	}
+
 	/**
 	 * Dispatch a digest REST request as an editor.
 	 *
@@ -1146,17 +1153,17 @@ class Test_Hardening extends TestCase {
 	/**
 	 * Record the hosts the plugin looks up while sanitizing webhook URLs.
 	 *
-	 * Each host resolves to a public address, so with core's own lookup of
-	 * the made-up hosts failing the URLs are kept as unresolved.
+	 * Each lookup fails, so the URLs are kept as unresolved and no real DNS
+	 * query is made.
 	 *
 	 * @param string[] $hosts Collects the hosts looked up.
 	 */
 	private function record_webhook_lookups( array &$hosts ): void {
 		add_filter(
 			'revisions_digest_pre_resolve_webhook_host',
-			static function ( $ip, string $host ) use ( &$hosts ): string {
+			static function ( $ip, string $host ) use ( &$hosts ): bool {
 				$hosts[] = $host;
-				return '93.184.216.34';
+				return false;
 			},
 			10,
 			2
@@ -1183,12 +1190,58 @@ class Test_Hardening extends TestCase {
 	}
 
 	public function test_changed_webhook_url_is_checked_again(): void {
-		update_option( 'revisions_digest_webhook_urls', [ 'https://93.184.216.34/hook' ] );
+		update_option( 'revisions_digest_webhook_urls', [ 'https://one.example.test/hook' ] );
 
-		$this->assertSame(
-			[ 'https://93.184.216.34/hook' ],
-			\RevisionsDigest\sanitize_webhook_urls_setting( "https://93.184.216.34/hook\nhttp://127.0.0.1/hook" )
+		$hosts = [];
+		$this->record_webhook_lookups( $hosts );
+
+		$result = \RevisionsDigest\sanitize_webhook_urls_setting( 'https://one.example.test/hook-v2' );
+
+		$this->assertSame( [ 'one.example.test' ], $hosts );
+		$this->assertSame( [ 'https://one.example.test/hook-v2' ], $result );
+	}
+
+	/**
+	 * Only the DNS-backed part is skipped for a stored URL. The checks that
+	 * need no lookup still run, so a stored URL that fails them is dropped.
+	 */
+	public function test_stored_webhook_url_still_gets_the_checks_that_need_no_lookup(): void {
+		update_option(
+			'revisions_digest_webhook_urls',
+			[
+				'http://192.168.1.10/hook',
+				'https://one.example.test:9999/hook',
+				'https://user:pass@one.example.test/hook',
+				'https://one.example.test/hook',
+			]
 		);
+
+		$hosts = [];
+		$this->record_webhook_lookups( $hosts );
+
+		$result = \RevisionsDigest\sanitize_webhook_urls_setting(
+			"http://192.168.1.10/hook\nhttps://one.example.test:9999/hook\nhttps://user:pass@one.example.test/hook\nhttps://one.example.test/hook"
+		);
+
+		$this->assertSame( [ 'https://one.example.test/hook' ], $result );
+		$this->assertSame( [], $hosts );
+	}
+
+	/**
+	 * The remembered result must not outlive the request, or a stale answer
+	 * would survive a DNS change.
+	 */
+	public function test_webhook_status_memo_is_not_kept_in_the_object_cache(): void {
+		delete_option( 'revisions_digest_webhook_urls' );
+
+		$hosts = [];
+		$this->record_webhook_lookups( $hosts );
+
+		\RevisionsDigest\sanitize_webhook_urls_setting( 'https://one.example.test/hook' );
+		\RevisionsDigest\webhook_status_memo()->exchangeArray( [] );
+		\RevisionsDigest\sanitize_webhook_urls_setting( 'https://one.example.test/hook' );
+
+		$this->assertSame( [ 'one.example.test', 'one.example.test' ], $hosts, 'A new request looks the host up again.' );
 	}
 
 	/**
