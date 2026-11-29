@@ -276,10 +276,14 @@
 		return sprintf(
 			/* translators: 1: comma-separated list of author names, 2: last author name */
 			__('%1$s, and %2$s', 'revisions-digest'),
-			names
-				.slice(0, -1)
-				/* translators: separator between author names in a list */
-				.join(__(',', 'revisions-digest')),
+			names.slice(0, -1).reduce(function (list, name) {
+				return sprintf(
+					/* translators: 1: author names so far, 2: next author name */
+					__('%1$s, %2$s', 'revisions-digest'),
+					list,
+					name
+				);
+			}),
 			names[names.length - 1]
 		);
 	}
