@@ -96,6 +96,26 @@ final class Block_Diff {
 	 *                     apply and the line diff should be used.
 	 */
 	public static function render( string $before, string $after ): ?string {
+		$result = self::build( $before, $after );
+
+		return null === $result ? null : $result['rendered'];
+	}
+
+	/**
+	 * Render the block diff and keep the text diffs behind it.
+	 *
+	 * The text diffs let callers count the lines shown, so line counts agree
+	 * with the rendered rows.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param string $before Earlier post content.
+	 * @param string $after  Later post content.
+	 * @return array{rendered: string, text_diffs: list<Text_Diff>}|null The rows (see
+	 *         {@see Block_Diff::render()}) and the text diff of each changed block,
+	 *         or null when the block diff does not apply.
+	 */
+	public static function build( string $before, string $after ): ?array {
 		$changes = self::compare( $before, $after );
 
 		if ( null === $changes ) {
@@ -110,12 +130,21 @@ final class Block_Diff {
 			]
 		);
 
-		$output = '';
+		$rendered   = '';
+		$text_diffs = [];
 		foreach ( $changes as $change ) {
-			$output .= self::render_change( $change, $renderer );
+			$text_diff = null;
+
+			// A moved block shows its first line as context, not as a change.
+			if ( 'moved' !== $change['type'] && $change['before'] !== $change['after'] ) {
+				$text_diff    = new Text_Diff( $change['before'], $change['after'] );
+				$text_diffs[] = $text_diff;
+			}
+
+			$rendered .= self::render_change( $change, $renderer, $text_diff );
 		}
 
-		return $output;
+		return compact( 'rendered', 'text_diffs' );
 	}
 
 	/**
@@ -187,12 +216,23 @@ final class Block_Diff {
 			}
 
 			$attrs = isset( $block['attrs'] ) && is_array( $block['attrs'] ) ? self::flatten_attributes( $block['attrs'] ) : [];
+
+			// Hash the flattened, stringified attributes in key order, so that
+			// key order and 3 vs "3" do not count as a change, the same as
+			// when the notes are written.
+			ksort( $attrs );
+			$hash  = md5( $name . "\0" . (string) wp_json_encode( $attrs ) . "\0" . trim( $html ) );
 			$attrs = array_merge( $attrs, self::get_markup_attributes( $html ) );
 			$lines = self::get_lines( $name, $html );
 			$label = self::get_block_title( $name );
 
 			if ( $parent_index >= 0 ) {
-				$label = $entries[ $parent_index ]['label'] . ' › ' . $label;
+				$label = sprintf(
+					/* translators: Label of a nested block. 1: Parent block label, eg. "Columns". 2: Block name, eg. "Paragraph". Swap them or change the separator for RTL languages. */
+					_x( '%1$s › %2$s', 'nested block label', 'revisions-digest' ),
+					$entries[ $parent_index ]['label'],
+					$label
+				);
 			}
 
 			$entries[] = [
@@ -200,7 +240,7 @@ final class Block_Diff {
 				'label'  => $label,
 				'attrs'  => $attrs,
 				'lines'  => $lines,
-				'hash'   => md5( $name . "\0" . (string) wp_json_encode( $block['attrs'] ?? [] ) . "\0" . trim( $html ) ),
+				'hash'   => $hash,
 				'words'  => self::get_words( $lines ),
 				'parent' => $parent_index,
 			];
@@ -390,8 +430,9 @@ final class Block_Diff {
 	 *
 	 * @param array[] $left  Earlier entries.
 	 * @param array[] $right Later entries.
-	 * @return array{same: array<int, int>, moved: array<int, int>, edited: array<int, int>}|null
+	 * @return array{same: array<int, int>, moved: array<int, int>, edited: array<int, int>, shifted: array<int, int>}|null
 	 *         Maps of left index to right index, or null when there are too many blocks to pair.
+	 *         `shifted` holds blocks edited and moved at once.
 	 * @phpstan-param list<array{name: string, label: string, attrs: array<string, string>, lines: list<string>, hash: string, words: array<string, true>, parent: int}> $left
 	 * @phpstan-param list<array{name: string, label: string, attrs: array<string, string>, lines: list<string>, hash: string, words: array<string, true>, parent: int}> $right
 	 */
@@ -521,7 +562,43 @@ final class Block_Diff {
 			}
 		}
 
-		return compact( 'same', 'moved', 'edited' );
+		// Blocks still unpaired may be one block that was edited and moved past
+		// an unchanged block, eg. an image whose alignment changed while the
+		// paragraphs around it were swapped.
+		$shifted    = [];
+		$left_rest  = array_values( array_diff( array_keys( $left ), array_keys( $same ), array_keys( $moved ), array_keys( $edited ) ) );
+		$right_rest = array_values( array_diff( array_keys( $right ), $same, $moved, $edited ) );
+
+		$left_types  = array_count_values( array_map( static fn( int $index ): string => $left[ $index ]['name'], $left_rest ) );
+		$right_types = array_count_values( array_map( static fn( int $index ): string => $right[ $index ]['name'], $right_rest ) );
+
+		foreach ( $left_rest as $left_index ) {
+			$name       = $left[ $left_index ]['name'];
+			$best       = null;
+			$best_score = -1.0;
+
+			foreach ( $right_rest as $right_index ) {
+				if ( in_array( $right_index, $shifted, true ) || $right[ $right_index ]['name'] !== $name ) {
+					continue;
+				}
+
+				$score = self::similarity( $left[ $left_index ]['words'], $right[ $right_index ]['words'] );
+				if ( $score > $best_score ) {
+					$best       = $right_index;
+					$best_score = $score;
+				}
+			}
+
+			// Blocks with text need similar text. Blocks without, such as
+			// images, can only be told apart by type, so need to be the only one.
+			$has_text = ! empty( $left[ $left_index ]['words'] );
+			$only_one = 1 === $left_types[ $name ] && 1 === ( $right_types[ $name ] ?? 0 );
+			if ( null !== $best && ( $has_text ? $best_score >= self::SIMILARITY_THRESHOLD : $only_one && empty( $right[ $best ]['words'] ) ) ) {
+				$shifted[ $left_index ] = $best;
+			}
+		}
+
+		return compact( 'same', 'moved', 'edited', 'shifted' );
 	}
 
 	/**
@@ -559,7 +636,7 @@ final class Block_Diff {
 	 * @return array[] See {@see Block_Diff::compare()}.
 	 * @phpstan-param list<array{name: string, label: string, attrs: array<string, string>, lines: list<string>, hash: string, words: array<string, true>, parent: int}> $left
 	 * @phpstan-param list<array{name: string, label: string, attrs: array<string, string>, lines: list<string>, hash: string, words: array<string, true>, parent: int}> $right
-	 * @phpstan-param array{same: array<int, int>, moved: array<int, int>, edited: array<int, int>} $pairs
+	 * @phpstan-param array{same: array<int, int>, moved: array<int, int>, edited: array<int, int>, shifted: array<int, int>} $pairs
 	 * @phpstan-return list<array{type: string, label: string, notes: list<string>, before: list<string>, after: list<string>}>
 	 */
 	private static function collect_changes( array $left, array $right, array $pairs ): array {
@@ -567,12 +644,13 @@ final class Block_Diff {
 		// the blocks around them were.
 		$partner_of_right = array_flip( $pairs['same'] + $pairs['edited'] );
 		$moved_right      = array_flip( $pairs['moved'] );
+		$shifted_right    = array_flip( $pairs['shifted'] );
 
 		// Removed blocks wait until the next later block whose partner comes
 		// after them, so they appear where they used to be.
 		$removed = [];
 		foreach ( $left as $index => $entry ) {
-			if ( ! isset( $pairs['same'][ $index ] ) && ! isset( $pairs['moved'][ $index ] ) && ! isset( $pairs['edited'][ $index ] ) ) {
+			if ( ! isset( $pairs['same'][ $index ] ) && ! isset( $pairs['moved'][ $index ] ) && ! isset( $pairs['edited'][ $index ] ) && ! isset( $pairs['shifted'][ $index ] ) ) {
 				$removed[ $index ] = $entry;
 			}
 		}
@@ -591,7 +669,7 @@ final class Block_Diff {
 				if ( null !== $target && isset( $changes[ 'l' . $target ] ) ) {
 					$changes[ 'l' . $target ]['before'] = array_merge( $changes[ 'l' . $target ]['before'], $entry['lines'] );
 				} else {
-					$changes[ 'l' . $index ] = self::make_change( 'removed', $entry['label'], [], $entry['lines'], [] );
+					$changes[ 'l' . $index ] = self::make_change( 'removed', $entry['label'], self::describe_media( $entry ), $entry['lines'], [] );
 				}
 				unset( $removed[ $index ] );
 			}
@@ -606,6 +684,14 @@ final class Block_Diff {
 				continue;
 			}
 
+			if ( isset( $shifted_right[ $index ] ) ) {
+				$old   = $left[ $shifted_right[ $index ] ];
+				$notes = array_merge( [ __( 'Moved.', 'revisions-digest' ) ], self::describe_attribute_changes( $old['attrs'], $entry['attrs'] ) );
+
+				$changes[ 'r' . $index ] = self::make_change( 'modified', $entry['label'], $notes, $old['lines'], $entry['lines'] );
+				continue;
+			}
+
 			$left_index = $partner_of_right[ $index ] ?? null;
 
 			if ( null === $left_index ) {
@@ -613,7 +699,7 @@ final class Block_Diff {
 				if ( null !== $target && isset( $changes[ 'r' . $target ] ) ) {
 					$changes[ 'r' . $target ]['after'] = array_merge( $changes[ 'r' . $target ]['after'], $entry['lines'] );
 				} else {
-					$changes[ 'r' . $index ] = self::make_change( 'added', $entry['label'], [], [], $entry['lines'] );
+					$changes[ 'r' . $index ] = self::make_change( 'added', $entry['label'], self::describe_media( $entry ), [], $entry['lines'] );
 				}
 				$added[ $index ] = $entry;
 				continue;
@@ -637,6 +723,34 @@ final class Block_Diff {
 		$flush_removed( PHP_INT_MAX );
 
 		return array_values( $changes );
+	}
+
+	/**
+	 * Describe the media and links of an added or removed block without text.
+	 *
+	 * Without this an added or removed image would show only its heading.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param array $entry Flattened entry.
+	 * @return string[]
+	 * @phpstan-param array{name: string, label: string, attrs: array<string, string>, lines: list<string>, hash: string, words: array<string, true>, parent: int} $entry
+	 * @phpstan-return list<string>
+	 */
+	private static function describe_media( array $entry ): array {
+		if ( ! empty( $entry['lines'] ) ) {
+			return [];
+		}
+
+		$notes = [];
+		foreach ( [ '@src', '@alt', '@href' ] as $path ) {
+			if ( isset( $entry['attrs'][ $path ] ) ) {
+				/* translators: 1: Attribute name, eg. "Source". 2: Value. */
+				$notes[] = sprintf( __( '%1$s: "%2$s".', 'revisions-digest' ), self::get_attribute_label( $path ), self::shorten( $entry['attrs'][ $path ] ) );
+			}
+		}
+
+		return $notes;
 	}
 
 	/**
@@ -782,11 +896,12 @@ final class Block_Diff {
 	 * @since 1.2.0
 	 *
 	 * @param array                       $change   Change record.
-	 * @param WP_Text_Diff_Renderer_Table $renderer Renderer for the text lines.
+	 * @param WP_Text_Diff_Renderer_Table $renderer  Renderer for the text lines.
+	 * @param Text_Diff|null              $text_diff Diff of the block's text lines, if they changed.
 	 * @return string
 	 * @phpstan-param array{type: string, label: string, notes: list<string>, before: list<string>, after: list<string>} $change
 	 */
-	private static function render_change( array $change, WP_Text_Diff_Renderer_Table $renderer ): string {
+	private static function render_change( array $change, WP_Text_Diff_Renderer_Table $renderer, ?Text_Diff $text_diff ): string {
 		switch ( $change['type'] ) {
 			case 'added':
 				/* translators: %s: Block name, eg. "Paragraph". */
@@ -806,7 +921,7 @@ final class Block_Diff {
 		}
 
 		$rows = sprintf(
-			"<tr class='revisions-digest-block-change revisions-digest-block-%1\$s'><td class='revisions-digest-block-heading'>%2\$s</td></tr>\n",
+			"<tr class='revisions-digest-block-change revisions-digest-block-%1\$s'><th scope='row' class='revisions-digest-block-heading'>%2\$s</th></tr>\n",
 			esc_attr( $change['type'] ),
 			esc_html( sprintf( $heading, $change['label'] ) )
 		);
@@ -817,13 +932,14 @@ final class Block_Diff {
 
 		if ( 'moved' === $change['type'] ) {
 			foreach ( $change['after'] as $line ) {
-				$rows .= '<tr>' . $renderer->contextLine( esc_html( self::shorten( $line ) ) ) . "</tr>\n";
+				// Encode like the renderer does, so visible "&lt;b&gt;" stays literal.
+				$rows .= '<tr>' . $renderer->contextLine( htmlspecialchars( self::shorten( $line ), ENT_QUOTES, 'UTF-8' ) ) . "</tr>\n";
 			}
 			return $rows;
 		}
 
-		if ( $change['before'] !== $change['after'] ) {
-			$rows .= $renderer->render( new Text_Diff( $change['before'], $change['after'] ) );
+		if ( null !== $text_diff ) {
+			$rows .= $renderer->render( $text_diff );
 		}
 
 		return $rows;

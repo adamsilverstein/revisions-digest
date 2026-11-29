@@ -120,6 +120,72 @@ class Test_Block_Diff extends TestCase {
 		$this->assertSame( [ 'Formatting changed.' ], $changes[0]['notes'] );
 	}
 
+	public function test_attribute_key_order_and_type_are_not_changes(): void {
+		$before = "<!-- wp:heading {\"level\":3,\"textAlign\":\"center\"} -->\n<h3 class=\"has-text-align-center\">Title</h3>\n<!-- /wp:heading -->";
+		$after  = "<!-- wp:heading {\"textAlign\":\"center\",\"level\":\"3\"} -->\n<h3 class=\"has-text-align-center\">Title</h3>\n<!-- /wp:heading -->";
+
+		$this->assertSame( [], Block_Diff::compare( $before, $after ) );
+	}
+
+	public function test_nested_attribute_key_order_is_not_a_change(): void {
+		$before = self::paragraph( 'Text', [ 'style' => [ 'color' => [ 'text' => '#000', 'background' => '#fff' ] ] ] );
+		$after  = self::paragraph( 'Text', [ 'style' => [ 'color' => [ 'background' => '#fff', 'text' => '#000' ] ] ] );
+
+		$this->assertSame( [], Block_Diff::compare( $before, $after ) );
+	}
+
+	public function test_block_edited_across_an_unchanged_block_is_paired(): void {
+		$before = self::join( self::paragraph( 'Alpha' ), self::image( 'https://example.org/a.jpg', [ 'align' => 'left' ] ), self::paragraph( 'Beta' ) );
+		$after  = self::join( self::paragraph( 'Beta' ), self::image( 'https://example.org/a.jpg', [ 'align' => 'center' ] ), self::paragraph( 'Alpha' ) );
+
+		$changes = Block_Diff::compare( $before, $after );
+		$images  = array_values( wp_list_filter( $changes, [ 'label' => 'Image' ] ) );
+
+		$this->assertCount( 1, $images );
+		$this->assertSame( 'modified', $images[0]['type'] );
+		$this->assertSame( [ 'Moved.', 'Alignment changed from "left" to "center".' ], $images[0]['notes'] );
+		$this->assertNotContains( 'removed', wp_list_pluck( $changes, 'type' ) );
+		$this->assertNotContains( 'added', wp_list_pluck( $changes, 'type' ) );
+	}
+
+	public function test_text_block_edited_and_moved_is_paired_when_similar(): void {
+		$before = self::join( self::paragraph( 'The quick brown fox jumps' ), self::paragraph( 'Two' ), self::paragraph( 'Three' ) );
+		$after  = self::join( self::paragraph( 'Two' ), self::paragraph( 'Three' ), self::paragraph( 'The quick brown fox leaps' ) );
+
+		$changes = Block_Diff::compare( $before, $after );
+
+		$this->assertCount( 1, $changes );
+		$this->assertSame( 'modified', $changes[0]['type'] );
+		$this->assertSame( [ 'Moved.' ], $changes[0]['notes'] );
+		$this->assertSame( [ 'The quick brown fox leaps' ], $changes[0]['after'] );
+	}
+
+	public function test_added_block_without_text_shows_its_source(): void {
+		$before = self::paragraph( 'Lead' );
+		$after  = self::join( self::paragraph( 'Lead' ), self::image( 'https://example.org/new.jpg' ) );
+
+		$changes = Block_Diff::compare( $before, $after );
+
+		$this->assertSame( 'added', $changes[0]['type'] );
+		$this->assertSame( [ 'Source: "https://example.org/new.jpg".' ], $changes[0]['notes'] );
+	}
+
+	public function test_moved_text_is_encoded_like_other_rows(): void {
+		$before = self::join( self::paragraph( 'Show &amp;lt;b&amp;gt; here' ), self::paragraph( 'Two' ), self::paragraph( 'Three' ) );
+		$after  = self::join( self::paragraph( 'Two' ), self::paragraph( 'Three' ), self::paragraph( 'Show &amp;lt;b&amp;gt; here' ) );
+
+		$rendered = Block_Diff::render( $before, $after );
+
+		$this->assertStringContainsString( 'Paragraph moved', $rendered );
+		$this->assertStringContainsString( 'Show &amp;lt;b&amp;gt; here', $rendered );
+	}
+
+	public function test_heading_is_a_row_header(): void {
+		$rendered = Block_Diff::render( self::paragraph( 'One' ), self::paragraph( 'Two' ) );
+
+		$this->assertStringContainsString( "<th scope='row' class='revisions-digest-block-heading'>Paragraph changed</th>", $rendered );
+	}
+
 	public function test_added_block_is_reported(): void {
 		$before = self::join( self::paragraph( 'One' ), self::paragraph( 'Three' ) );
 		$after  = self::join( self::paragraph( 'One' ), self::paragraph( 'Two' ), self::paragraph( 'Three' ) );
@@ -337,7 +403,21 @@ class Test_Block_Diff extends TestCase {
 		$this->assertStringNotContainsString( 'wp:image', $changes[0]['rendered'] );
 	}
 
-	public function test_line_counts_flow_through_with_block_diffs(): void {
+	public function test_line_counts_follow_the_block_diff(): void {
+		$this->create_edited_page(
+			self::join( self::paragraph( 'Alpha' ), self::image( 'https://example.org/a.jpg', [ 'align' => 'left' ] ), self::paragraph( 'Beta' ) ),
+			self::join( self::paragraph( 'Beta' ), self::image( 'https://example.org/a.jpg', [ 'align' => 'center' ] ), self::paragraph( 'Alpha' ) )
+		);
+
+		$changes = ( new Digest( Digest::PERIOD_WEEK ) )->get_changes();
+
+		// Only a move and an attribute change: no text lines shown, none counted.
+		$this->assertSame( 'blocks', $changes[0]['diff_format'] );
+		$this->assertSame( 0, $changes[0]['lines_added'] );
+		$this->assertSame( 0, $changes[0]['lines_removed'] );
+	}
+
+	public function test_line_counts_count_block_text_lines(): void {
 		$this->create_edited_page(
 			self::join( self::paragraph( 'Kept' ), self::paragraph( 'Old words' ) ),
 			self::join( self::paragraph( 'Kept' ), self::paragraph( 'New words' ), self::paragraph( 'Extra' ) )
@@ -345,9 +425,32 @@ class Test_Block_Diff extends TestCase {
 
 		$changes = ( new Digest( Digest::PERIOD_WEEK ) )->get_changes();
 
-		$this->assertSame( 'blocks', $changes[0]['diff_format'] );
-		$this->assertGreaterThan( 0, $changes[0]['lines_added'] );
-		$this->assertGreaterThan( 0, $changes[0]['lines_removed'] );
+		$this->assertSame( 2, $changes[0]['lines_added'] );
+		$this->assertSame( 1, $changes[0]['lines_removed'] );
+	}
+
+	public function test_block_diff_reaches_email_and_feed(): void {
+		$this->create_edited_page(
+			self::image( 'https://example.org/a.jpg', [ 'align' => 'left' ] ),
+			self::image( 'https://example.org/a.jpg', [ 'align' => 'right' ] )
+		);
+
+		$changes = ( new Digest( Digest::PERIOD_WEEK ) )->get_changes();
+		$email   = \RevisionsDigest\get_email_content( $changes );
+
+		$this->assertStringContainsString( 'Alignment changed from &quot;left&quot; to &quot;right&quot;.', $email );
+		$this->assertStringContainsString( 'revisions-digest-block-heading', $email );
+		$this->assertStringNotContainsString( 'wp:image', $email );
+
+		ob_start();
+		try {
+			\RevisionsDigest\render_feed();
+		} finally {
+			$feed = (string) ob_get_clean();
+		}
+
+		$this->assertStringContainsString( 'Alignment changed from &quot;left&quot; to &quot;right&quot;.', $feed );
+		$this->assertStringNotContainsString( 'wp:image', $feed );
 	}
 
 	public function test_filter_turns_block_diff_off(): void {
