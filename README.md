@@ -21,7 +21,7 @@ A WordPress plugin that builds digests of content changes from post revisions. I
 
 For the chosen period (day, week or month) a digest lists:
 
-- **Edited content** - published posts with revisions in the period, with a diff of the title, excerpt and content between the oldest and newest revision, and the authors of those revisions.
+- **Edited content** - published posts with revisions in the period, with a diff of the title, excerpt and content between the oldest and newest revision, and the authors of the revisions made in the period. The oldest revision is the "before" side of the diff, so its author is not credited, and an entry can have no named author.
 - **New content** - posts first published in the period.
 - **Removed content** - published posts moved to the trash in the period.
 
