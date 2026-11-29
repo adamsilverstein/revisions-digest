@@ -112,6 +112,7 @@ final class Change_Formatter {
 			'edit_url'         => get_edit_post_link( $post_id, 'raw' ),
 			'revision_url'     => '' === $revision_url ? null : $revision_url,
 			'rendered'         => $change['rendered'],
+			'diff_format'      => $change['diff_format'] ?? 'lines',
 			'title_rendered'   => $change['title_rendered'] ?? '',
 			'excerpt_rendered' => $change['excerpt_rendered'] ?? '',
 			'lines_added'      => $diffstat['added'],
@@ -183,6 +184,11 @@ final class Change_Formatter {
 				'rendered'         => [
 					'description' => __( 'Rendered diff of the post content.', 'revisions-digest' ),
 					'type'        => 'string',
+				],
+				'diff_format'      => [
+					'description' => __( 'How the content diff was made: "blocks" for the block diff, "lines" for the line diff of the raw content.', 'revisions-digest' ),
+					'type'        => 'string',
+					'enum'        => [ 'blocks', 'lines' ],
 				],
 				'title_rendered'   => [
 					'description' => __( 'Rendered diff of the post title.', 'revisions-digest' ),
