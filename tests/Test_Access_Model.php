@@ -616,6 +616,27 @@ class Test_Access_Model extends TestCase {
 		$this->assertSame( [ $own_post ], array_column( $filtered[ self::$users['author'] ], 'post_id' ) );
 	}
 
+	public function test_filter_for_user_does_not_pass_on_group_descriptions(): void {
+		$this->create_post_with_history();
+
+		// The shape get_grouped_changes() returns for a grouped digest.
+		$described = [];
+		foreach ( ( new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_USER ) )->get_changes() as $key => $group ) {
+			$described[ $key ] = [
+				'changes'     => $group,
+				'description' => 'Someone changed "Launch plan" today',
+			];
+		}
+		$this->assertNotEmpty( $described );
+
+		// A description is written for the whole group and can name hidden posts.
+		$this->assertSame( [], Digest::filter_for_user( $described, self::$users['contributor'] ) );
+		$this->assertStringNotContainsString(
+			'description',
+			(string) wp_json_encode( Digest::filter_for_user( $described, self::$users['editor'] ) )
+		);
+	}
+
 	public function test_view_capability_defaults_to_edit_posts_and_is_filterable(): void {
 		$this->assertSame( 'edit_posts', \RevisionsDigest\get_view_capability() );
 

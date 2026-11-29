@@ -201,6 +201,10 @@ class Digest {
 	 * list returned for post grouping and on the keyed groups returned for the
 	 * other groupings; groups left empty are dropped.
 	 *
+	 * Only entries and the groups holding them are kept. The descriptions added
+	 * by {@see Digest::get_grouped_changes()} are dropped, because they are
+	 * written for a whole group and can name posts the user may not see.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @param array<int|string, mixed> $changes Output of {@see Digest::get_changes()}.
