@@ -205,7 +205,7 @@ class Digest {
 		$args['fields']         = 'ids';
 		$args['posts_per_page'] = $this->get_max_posts();
 
-		$query = new WP_Query( $args );
+		$query = new WP_Query( array_merge( $args, $this->get_watch_query_args() ) );
 		$ids   = array_values( array_filter( $query->posts, 'is_int' ) );
 
 		$this->omitted_count += max( 0, (int) $query->found_posts - count( $ids ) );
@@ -533,6 +533,64 @@ class Digest {
 				}
 			)
 		);
+	}
+
+	/**
+	 * Get the query arguments that limit a digest query to the watch list.
+	 *
+	 * Applying the watch list in the query, not only afterwards, means the
+	 * query limit and the omitted count are about watched content.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @return array<string, mixed> WP_Query arguments, empty when nothing is watched.
+	 */
+	private function get_watch_query_args(): array {
+		$watch = $this->get_watch_config();
+
+		if ( empty( $watch['post_ids'] ) && empty( $watch['term_ids'] ) ) {
+			return [];
+		}
+
+		// Group the watched terms by taxonomy, skipping any that no longer exist.
+		$terms = [];
+		foreach ( $watch['term_ids'] as $term_id ) {
+			$term = get_term( $term_id );
+			if ( $term instanceof \WP_Term ) {
+				$terms[ $term->taxonomy ][] = $term->term_id;
+			}
+		}
+
+		if ( empty( $watch['post_ids'] ) ) {
+			if ( empty( $terms ) ) {
+				// Only missing terms are watched, so nothing can match.
+				return [ 'post__in' => [ 0 ] ];
+			}
+
+			$tax_query = [ 'relation' => 'OR' ];
+			foreach ( $terms as $taxonomy => $term_ids ) {
+				$tax_query[] = [
+					'taxonomy'         => $taxonomy,
+					'field'            => 'term_id',
+					'terms'            => $term_ids,
+					'include_children' => false,
+				];
+			}
+
+			return [ 'tax_query' => $tax_query ]; // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query
+		}
+
+		// WP_Query cannot match "one of these posts OR in one of these terms",
+		// so resolve the watched terms to post IDs and match on IDs alone.
+		$post_ids = $watch['post_ids'];
+		foreach ( $terms as $taxonomy => $term_ids ) {
+			$in_terms = get_objects_in_term( $term_ids, $taxonomy );
+			if ( is_array( $in_terms ) ) {
+				$post_ids = array_merge( $post_ids, array_map( 'intval', $in_terms ) );
+			}
+		}
+
+		return [ 'post__in' => array_values( array_unique( $post_ids ) ) ];
 	}
 
 	/**

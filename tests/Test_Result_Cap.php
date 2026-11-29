@@ -305,4 +305,77 @@ class Test_Result_Cap extends TestCase {
 
 		$this->assertStringContainsString( '"widgetLimit":"3"', $data );
 	}
+
+	/**
+	 * Watch the given posts and terms for the current test.
+	 *
+	 * @param int[] $post_ids Watched post IDs.
+	 * @param int[] $term_ids Watched term IDs.
+	 */
+	private function watch( array $post_ids, array $term_ids ): void {
+		update_option(
+			'revisions_digest_watch',
+			[
+				'post_ids' => $post_ids,
+				'term_ids' => $term_ids,
+			]
+		);
+		Digest::flush_cache();
+	}
+
+	public function test_watched_posts_past_the_limit_still_appear(): void {
+		$ids = $this->create_edited_pages( 7 );
+		$this->limit_to_five();
+		$this->watch( [ $ids[5], $ids[6] ], [] );
+
+		$digest = new Digest();
+
+		$this->assertSame( [ $ids[5], $ids[6] ], wp_list_pluck( $digest->get_changes(), 'post_id' ) );
+		$this->assertSame( 0, $digest->get_omitted_count() );
+	}
+
+	public function test_omitted_count_only_covers_watched_terms(): void {
+		$ids      = $this->create_edited_pages( 7 );
+		$category = self::factory()->category->create();
+		foreach ( [ $ids[1], $ids[3], $ids[6] ] as $id ) {
+			wp_set_object_terms( $id, [ $category ], 'category' );
+		}
+		add_filter(
+			'revisions_digest_max_posts',
+			static function (): int {
+				return 2;
+			}
+		);
+		$this->watch( [], [ $category ] );
+
+		$digest = new Digest();
+
+		$this->assertSame( [ $ids[1], $ids[3] ], wp_list_pluck( $digest->get_changes(), 'post_id' ) );
+		$this->assertSame( 1, $digest->get_omitted_count() );
+	}
+
+	public function test_watched_posts_and_terms_are_combined(): void {
+		$ids      = $this->create_edited_pages( 7 );
+		$category = self::factory()->category->create();
+		wp_set_object_terms( $ids[4], [ $category ], 'category' );
+		wp_set_object_terms( $ids[6], [ $category ], 'category' );
+		$this->limit_to_five();
+		$this->watch( [ $ids[5] ], [ $category ] );
+
+		$digest = new Digest();
+
+		$this->assertSame( [ $ids[4], $ids[5], $ids[6] ], wp_list_pluck( $digest->get_changes(), 'post_id' ) );
+		$this->assertSame( 0, $digest->get_omitted_count() );
+	}
+
+	public function test_watching_only_a_missing_term_matches_nothing(): void {
+		$this->create_edited_pages( 7 );
+		$this->limit_to_five();
+		$this->watch( [], [ 999999 ] );
+
+		$digest = new Digest();
+
+		$this->assertSame( [], $digest->get_changes() );
+		$this->assertSame( 0, $digest->get_omitted_count() );
+	}
 }
