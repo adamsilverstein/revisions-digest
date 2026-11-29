@@ -1761,6 +1761,8 @@ function render_feed(): void {
 	}
 
 	if ( ! headers_sent() ) {
+		// The feed differs per user, so it must not be stored by a page cache.
+		nocache_headers();
 		header( 'Content-Type: application/rss+xml; charset=' . get_bloginfo( 'charset' ) );
 	}
 
