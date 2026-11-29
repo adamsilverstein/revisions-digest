@@ -17,8 +17,8 @@
 	<arg name="parallel" value="8"/>
 	<arg name="extensions" value="php"/>
 
-	<!-- PHP Compatibility - require 7.1+ for void return types and nullable types -->
-	<config name="testVersion" value="7.1-"/>
+	<!-- PHP Compatibility - matches the "Requires PHP" plugin header -->
+	<config name="testVersion" value="7.4-"/>
 	<rule ref="PHPCompatibilityWP"/>
 
 	<!-- WordPress Coding Standards -->
@@ -42,7 +42,7 @@
 
 	<rule ref="WordPress.WP.DeprecatedFunctions">
 		<properties>
-			<property name="minimum_wp_version" value="4.8"/>
+			<property name="minimum_wp_version" value="6.0"/>
 		</properties>
 	</rule>
 

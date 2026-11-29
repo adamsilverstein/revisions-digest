@@ -16,7 +16,6 @@ vendor/
 .eslintrc.json
 .gitignore
 .stylelintrc.json
-.travis.yml
 CLAUDE.md
 composer.json
 composer.lock
