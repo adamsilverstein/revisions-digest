@@ -269,4 +269,31 @@ class Test_Hardening extends TestCase {
 		$this->assertSame( 'keep', get_option( 'unrelated_option' ) );
 		$this->assertSame( 'keep', get_transient( 'unrelated_transient' ) );
 	}
+
+	public function test_subscriptions_option_is_not_autoloaded(): void {
+		delete_option( 'revisions_digest_subscriptions' );
+
+		$id = \RevisionsDigest\add_email_subscription( [ 'email' => 'reader@example.org' ] );
+
+		$this->assertIsString( $id );
+		$this->assertArrayNotHasKey( 'revisions_digest_subscriptions', wp_load_alloptions( true ) );
+		$this->assertArrayHasKey( $id, \RevisionsDigest\get_email_subscriptions() );
+	}
+
+	public function test_existing_sensitive_options_stop_being_autoloaded(): void {
+		$options = [ 'revisions_digest_subscriptions', 'revisions_digest_webhook_urls' ];
+
+		foreach ( $options as $option ) {
+			delete_option( $option );
+			add_option( $option, [ 'stored' ], '', true );
+			$this->assertArrayHasKey( $option, wp_load_alloptions( true ) );
+		}
+
+		\RevisionsDigest\disable_sensitive_option_autoload();
+
+		foreach ( $options as $option ) {
+			$this->assertArrayNotHasKey( $option, wp_load_alloptions( true ) );
+			$this->assertSame( [ 'stored' ], get_option( $option ) );
+		}
+	}
 }

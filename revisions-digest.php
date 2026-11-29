@@ -500,6 +500,34 @@ function get_updated_posts( int $timeframe ): array {
 }
 
 /**
+ * Stop autoloading the options that hold subscriber emails and webhook URLs.
+ *
+ * Covers options created before they were written with autoload off, and the
+ * webhook URLs option, which the Settings API creates autoloaded.
+ *
+ * @since 1.0.0
+ */
+function disable_sensitive_option_autoload(): void {
+	// Added in WordPress 6.4.
+	if ( ! function_exists( 'wp_set_options_autoload' ) ) {
+		return;
+	}
+
+	$autoloaded = wp_load_alloptions();
+	$options    = [];
+	foreach ( [ 'revisions_digest_subscriptions', 'revisions_digest_webhook_urls' ] as $option ) {
+		if ( isset( $autoloaded[ $option ] ) ) {
+			$options[] = $option;
+		}
+	}
+
+	if ( $options ) {
+		wp_set_options_autoload( $options, false );
+	}
+}
+add_action( 'admin_init', __NAMESPACE__ . '\disable_sensitive_option_autoload' );
+
+/**
  * Get all email subscriptions.
  *
  * @return array Array of subscriptions keyed by subscription ID.
@@ -557,7 +585,7 @@ function add_email_subscription( array $data ) {
 		'user_id'    => $user_id,
 	];
 
-	update_option( 'revisions_digest_subscriptions', $subscriptions );
+	update_option( 'revisions_digest_subscriptions', $subscriptions, false );
 
 	return $id;
 }
@@ -599,7 +627,7 @@ function update_email_subscription( string $id, array $data ) {
 		$subscriptions[ $id ]['last_sent'] = intval( $data['last_sent'] );
 	}
 
-	update_option( 'revisions_digest_subscriptions', $subscriptions );
+	update_option( 'revisions_digest_subscriptions', $subscriptions, false );
 
 	return true;
 }
@@ -618,7 +646,7 @@ function delete_email_subscription( string $id ) {
 	}
 
 	unset( $subscriptions[ $id ] );
-	update_option( 'revisions_digest_subscriptions', $subscriptions );
+	update_option( 'revisions_digest_subscriptions', $subscriptions, false );
 
 	return true;
 }
