@@ -22,7 +22,7 @@ For the chosen period (day, week or month) a digest lists:
 
 = Ways to read a digest =
 
-* **Dashboard widget** - a Recent Changes widget with expandable diffs and Today, This Week and This Month views, for users who can edit the content in the digest.
+* **Dashboard widget** - a Recent Changes widget with expandable diffs, the number of lines added and removed for each edit, and Today, This Week and This Month views, for users who can edit the content in the digest.
 * **Email** - subscribe to a daily, weekly or monthly email from the widget, for all tracked content or only some content types, authors, posts or terms. Every email has an unsubscribe link.
 * **RSS feed** - an optional feed for logged in users who can edit the content in the digest.
 * **REST API** - `GET /wp-json/revisions-digest/v1/digest` for users who can edit the content in the digest.
@@ -100,6 +100,10 @@ Only to the webhook URLs you add yourself, and to the email addresses that subsc
 = 1.2.0 =
 
 * Each email subscription can choose its own scope: content types, authors, and watched posts and terms. Subscriptions with no scope keep using the site-wide settings.
+
+= 1.1.0 =
+
+* Show the number of lines added and removed for each edited entry in the dashboard widget, and add `lines_added` and `lines_removed` to the REST API response.
 
 = 1.0.0 =
 
