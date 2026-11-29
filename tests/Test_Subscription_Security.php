@@ -1190,4 +1190,36 @@ class Test_Subscription_Security extends TestCase {
 		\RevisionsDigest\enqueue_dashboard_assets( 'index.php' );
 		$this->assertFalse( wp_script_is( 'revisions-digest-subscriptions', 'enqueued' ) );
 	}
+
+	/**
+	 * @dataProvider data_paused_owners
+	 *
+	 * @param string $owner Which kind of owner the subscription has.
+	 */
+	public function test_send_test_is_refused_for_a_paused_subscription( string $owner ): void {
+		$demoted = self::factory()->user->create( [ 'role' => 'subscriber' ] );
+		$owners  = [
+			'none'    => 0,
+			'missing' => 999999,
+			'demoted' => $demoted,
+		];
+		$id      = $this->seed_subscription( $owners[ $owner ], 'paused@external.test' );
+
+		$this->act_as( 'administrator' );
+		$response = $this->do_ajax( 'revisions_digest_send_test_email', [ 'id' => $id ] );
+
+		$this->assertFalse( $response['success'] );
+		$this->assertSame( [], $this->get_mail_recipients() );
+	}
+
+	/**
+	 * @return array<string, array{0: string}>
+	 */
+	public function data_paused_owners(): array {
+		return [
+			'no owner'                   => [ 'none' ],
+			'owner does not exist'       => [ 'missing' ],
+			'owner cannot view the digest' => [ 'demoted' ],
+		];
+	}
 }

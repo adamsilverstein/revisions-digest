@@ -2510,6 +2510,11 @@ add_action(
 			wp_send_json_error( [ 'message' => __( 'Subscription not found.', 'revisions-digest' ) ] );
 		}
 
+		// A paused subscription sends nothing, test emails included.
+		if ( ! is_subscription_owner_valid( $subscription ) ) {
+			wp_send_json_error( [ 'message' => __( 'This subscription is paused because its owner cannot receive the digest.', 'revisions-digest' ) ] );
+		}
+
 		$claimed_at = time();
 		$wait       = claim_test_email_slot( $id, get_current_user_id() );
 		if ( $wait > 0 ) {
