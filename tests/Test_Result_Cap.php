@@ -296,6 +296,21 @@ class Test_Result_Cap extends TestCase {
 		$this->assertSame( 2, $data['omitted'] );
 	}
 
+	public function test_rest_schema_describes_total_and_omitted(): void {
+		global $wp_rest_server;
+		$wp_rest_server = new \WP_REST_Server();
+		do_action( 'rest_api_init' );
+
+		$data = $wp_rest_server->dispatch( new WP_REST_Request( 'OPTIONS', '/revisions-digest/v1/digest' ) )->get_data();
+		$this->assertIsArray( $data );
+
+		$properties = $data['schema']['properties'];
+
+		$this->assertSame( 'integer', $properties['total']['type'] );
+		$this->assertSame( 'integer', $properties['omitted']['type'] );
+		$this->assertSame( 0, $properties['omitted']['minimum'] );
+	}
+
 	/**
 	 * Limit the dashboard widget to three entries for the current test.
 	 */
