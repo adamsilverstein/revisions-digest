@@ -184,6 +184,8 @@ class REST_Controller extends WP_REST_Controller {
 				'split_view' => $split_view,
 				'changes'    => $response_data,
 				'count'      => count( $response_data ),
+				'total'      => $total,
+				'omitted'    => $digest->get_omitted_count(),
 				'authors'    => $period_authors,
 			],
 			200
@@ -497,6 +499,19 @@ class REST_Controller extends WP_REST_Controller {
 							],
 						],
 					],
+				],
+				'total'      => [
+					'description' => __( 'Number of changes across all pages of results.', 'revisions-digest' ),
+					'type'        => 'integer',
+					'context'     => [ 'view' ],
+					'readonly'    => true,
+				],
+				'omitted'    => [
+					'description' => __( 'Upper bound on the changes left out of the digest because a query reached its limit. Counted for the whole site.', 'revisions-digest' ),
+					'type'        => 'integer',
+					'minimum'     => 0,
+					'context'     => [ 'view' ],
+					'readonly'    => true,
 				],
 			],
 		];
