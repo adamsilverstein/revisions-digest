@@ -74,7 +74,7 @@ The **Recent Changes** widget lists each changed post with a link to view it and
 
 <img src=".wordpress-org/screenshot-3.png" alt="The Content Changes screen filtered to posts changed by one author, with a side-by-side diff of a post's title and content." width="640">
 
-- **Period**, **Content type** and **Author** narrow the list. The author choices are everyone with a change in the period that you can see.
+- **Period**, **Content type**, **Author** and **My content** narrow the list. See [My content](#my-content). The author choices are everyone with a change in the period that you can see.
 - **Group by** groups the changes by date, author or terms. Grouping by author files each change under its first named author, while the **Author** filter matches any of a change's authors, so a change filtered to one person can sit under another author's heading when several people edited it.
 - **Side by side** shows the before and after text in two columns, like the revisions screen. Turn it off for a single column. It is on by default on screens wider than 782px; narrower screens start with a single column. A [block diff](#block-diffs) of the content stays in one column, since it describes blocks rather than lines; the title and excerpt are still split.
 - Ten changes per page, with first, previous, next and last page buttons. Change the number with the `revisions_digest_screen_per_page` filter (1 to 100).
@@ -83,7 +83,7 @@ The **Recent Changes** widget lists each changed post with a link to view it and
 
 The screen uses the same capability check as the widget, and reads its data from the [REST API](#rest-api). It needs JavaScript.
 
-The **My content** toggle next to them limits the widget to changes other people made to posts you wrote, so you can see at a glance whether anyone touched your content. See [My content](#my-content) for what counts.
+The **My content** checkbox below them limits the widget to changes other people made to posts you wrote, so you can see at a glance whether anyone touched your content. The choice is kept as a WordPress user setting, so the widget opens on the same view next time, and **View all changes** carries it over to the Content Changes screen. See [My content](#my-content) for what counts.
 
 The widget shows the 20 most recent changes. When there are more, a note at the bottom says how many are not shown, eg. "Up to 12 more changes are not shown." Change the limit with the `revisions_digest_widget_limit` filter, up to 100 (`-1` also means 100). This limit only applies to the widget: emails, the RSS feed, the REST API, WP-CLI and webhooks are not cut to 20. Every channel is still subject to the per-query limit described in [How a digest is built](#how-a-digest-is-built).
 
@@ -135,11 +135,11 @@ The response holds `period`, `group_by`, `mine`, `split_view`, `count`, `total`,
 
 ### My content
 
-The widget toggle, the `mine` REST parameter and the subscription option all apply the same rule, for the current user (or the subscription's owner):
+The widget checkbox, the Content Changes filter, the `mine` REST parameter and ability input, and the subscription option all apply the same rule, for the current user (or the subscription's owner):
 
-- **Edited posts** are included when the user wrote the post and at least one of the people credited with the change is someone else. Edits only the user made are left out.
-- **Trashed posts** the user wrote are always included. WordPress does not record who trashed a post, and losing one is worth hearing about.
-- **Newly published posts** are left out. Their author is the user, so nobody else changed them.
+- **Edited posts** are included when the user wrote the post and at least one of the people credited with the change is someone else. Edits only the user made are left out. A revision saved with no logged-in user, eg. by cron or WP-CLI without `--user`, counts as someone else.
+- **Newly published posts** are included when someone else published them, eg. an editor publishing a post written for the user. Posts the user published, and scheduled posts published by cron, are left out. The plugin records the publisher in the `_revisions_digest_published_by` post meta.
+- **Trashed posts** are included unless the user trashed them. The plugin records who trashed a post in the `_revisions_digest_trashed_by` post meta, and forgets it when the post is restored. A post trashed before 1.2.0 has no record and is included, because losing a post is worth hearing about.
 
 "Wrote" means the post's author, found with WP_Query's `author` argument. Plugins that add co-authors usually extend that argument, so their co-authored posts count too. Use the `revisions_digest_my_content_query_args` filter to change what counts as a user's content, and `revisions_digest_my_content_change` to change which changes are included.
 

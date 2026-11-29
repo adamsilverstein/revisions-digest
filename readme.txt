@@ -96,7 +96,7 @@ Yes. Add post IDs or term IDs to the watch list under Settings > Reading and the
 
 = Can I see only changes other people made to my posts? =
 
-Yes. Turn on My content in the dashboard widget, or tick "Only changes other people made to my content" on an email subscription. It includes edits to posts you wrote when someone else was involved, and your posts that were trashed. Edits only you made, and posts you just published, are left out.
+Yes. Tick My content in the dashboard widget, or tick "Only changes other people made to my content" on an email subscription. It includes edits to posts you wrote when someone else was involved, your posts that someone else published or trashed, and your posts trashed before 1.2.0 (when who trashed them was not recorded). Edits only you made, and posts you published or trashed yourself, are left out. The Content Changes screen has the same filter.
 
 = Can an email subscription cover only some content? =
 
