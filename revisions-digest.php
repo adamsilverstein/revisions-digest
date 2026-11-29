@@ -168,6 +168,25 @@ function enqueue_dashboard_assets( string $hook_suffix ): void {
 }
 
 /**
+ * Get the URL of the revisions screen for a change.
+ *
+ * Only edits have a revision to open: added and removed entries carry the
+ * post itself rather than a revision.
+ *
+ * @param array<mixed> $change A change entry from the digest.
+ * @return string Revision screen URL, or an empty string when there is none
+ *                or the current user cannot edit the post.
+ */
+function get_change_revision_url( array $change ): string {
+	$latest = $change['latest'] ?? null;
+	if ( ! $latest instanceof \WP_Post || ! wp_is_post_revision( $latest ) ) {
+		return '';
+	}
+
+	return (string) get_edit_post_link( $latest->ID, 'raw' );
+}
+
+/**
  * Dashboard widget callback.
  *
  * @param mixed $no_idea  The object passed to the callback.
@@ -218,12 +237,19 @@ function render_widget_content( array $changes ): void {
 		foreach ( $changes as $change ) {
 			echo '<div class="activity-block">';
 
+			$revision_url = get_change_revision_url( $change );
+
 			printf(
-				'<h3><a href="%1$s">%2$s</a> <a href="%3$s" class="revisions-digest-edit-link">%4$s</a></h3>',
+				'<h3><a href="%1$s">%2$s</a> <a href="%3$s" class="revisions-digest-edit-link">%4$s</a>%5$s</h3>',
 				esc_url( get_permalink( $change['post_id'] ) ),
 				esc_html( get_the_title( $change['post_id'] ) ),
 				esc_url( get_edit_post_link( $change['post_id'] ) ),
-				esc_html__( 'Edit', 'revisions-digest' )
+				esc_html__( 'Edit', 'revisions-digest' ),
+				'' !== $revision_url ? sprintf(
+					' <a href="%1$s" class="revisions-digest-edit-link revisions-digest-revision-link">%2$s</a>',
+					esc_url( $revision_url ),
+					esc_html__( 'Revisions', 'revisions-digest' )
+				) : ''
 			);
 
 			$authors = array_filter(

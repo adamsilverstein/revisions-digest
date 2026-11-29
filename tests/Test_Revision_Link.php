@@ -1,0 +1,118 @@
+<?php
+
+namespace RevisionsDigest\Tests;
+
+use RevisionsDigest\Digest;
+use WP_REST_Request;
+use WP_REST_Server;
+
+use function RevisionsDigest\get_change_revision_url;
+use function RevisionsDigest\render_widget_content;
+
+/**
+ * Link from a digest entry to the revisions screen.
+ *
+ * @group revision-link
+ */
+class Test_Revision_Link extends TestCase {
+
+	public function set_up(): void {
+		parent::set_up();
+		Digest::flush_cache();
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
+	}
+
+	/**
+	 * Create a page edited within the last week.
+	 *
+	 * @return int Page ID.
+	 */
+	private function create_changed_page(): int {
+		$page = self::post_factory(
+			[
+				'post_content'  => 'Original',
+				'post_date'     => gmdate( 'Y-m-d H:i:s', strtotime( '-2 months' ) ),
+				'post_modified' => gmdate( 'Y-m-d H:i:s', strtotime( '-4 days' ) ),
+			]
+		);
+
+		wp_save_post_revision( $page->ID );
+		wp_update_post(
+			[
+				'ID'           => $page->ID,
+				'post_content' => 'Updated',
+			]
+		);
+
+		return $page->ID;
+	}
+
+	/**
+	 * Find the digest entry for a post.
+	 *
+	 * @param array<mixed> $changes Digest changes.
+	 * @param int          $post_id Post ID.
+	 * @return array<mixed> The entry.
+	 */
+	private function entry_for( array $changes, int $post_id ): array {
+		foreach ( $changes as $change ) {
+			if ( (int) $change['post_id'] === $post_id ) {
+				return $change;
+			}
+		}
+
+		$this->fail( 'No digest entry for post ' . $post_id );
+	}
+
+	public function test_modified_entry_links_to_its_latest_revision(): void {
+		$page_id = $this->create_changed_page();
+		$latest  = array_key_first( wp_get_post_revisions( $page_id ) );
+		$entry   = $this->entry_for( ( new Digest() )->get_changes(), $page_id );
+
+		$this->assertSame( admin_url( 'revision.php?revision=' . $latest ), get_change_revision_url( $entry ) );
+	}
+
+	public function test_added_entry_has_no_revision_link(): void {
+		$page  = self::post_factory( [ 'post_date' => gmdate( 'Y-m-d H:i:s', strtotime( '-2 days' ) ) ] );
+		$entry = $this->entry_for( ( new Digest() )->get_changes(), $page->ID );
+
+		$this->assertSame( 'added', $entry['type'] );
+		$this->assertSame( '', get_change_revision_url( $entry ) );
+	}
+
+	public function test_no_revision_link_without_edit_permission(): void {
+		$page_id = $this->create_changed_page();
+		$changes = ( new Digest() )->get_changes();
+
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'subscriber' ] ) );
+
+		$this->assertSame( '', get_change_revision_url( $this->entry_for( $changes, $page_id ) ) );
+	}
+
+	public function test_widget_renders_revision_link(): void {
+		$page_id = $this->create_changed_page();
+		$latest  = array_key_first( wp_get_post_revisions( $page_id ) );
+
+		ob_start();
+		render_widget_content( ( new Digest() )->get_changes() );
+		$output = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'revision.php?revision=' . $latest . '" class="revisions-digest-edit-link revisions-digest-revision-link">Revisions</a>', $output );
+	}
+
+	public function test_rest_response_includes_revision_url(): void {
+		global $wp_rest_server;
+		$wp_rest_server = new WP_REST_Server();
+		do_action( 'rest_api_init' );
+
+		$page_id = $this->create_changed_page();
+		$latest  = array_key_first( wp_get_post_revisions( $page_id ) );
+
+		$data  = $wp_rest_server->dispatch( new WP_REST_Request( 'GET', '/revisions-digest/v1/digest' ) )->get_data();
+		$entry = $this->entry_for( $data['changes'], $page_id );
+
+		$this->assertSame( admin_url( 'revision.php?revision=' . $latest ), $entry['revision_url'] );
+
+		$wp_rest_server = null;
+	}
+}

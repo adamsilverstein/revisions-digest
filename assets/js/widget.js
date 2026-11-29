@@ -168,6 +168,12 @@
 					escapeHtml(change.edit_url) +
 					'" class="revisions-digest-edit-link">Edit</a>';
 			}
+			if (change.revision_url) {
+				html +=
+					' <a href="' +
+					escapeHtml(change.revision_url) +
+					'" class="revisions-digest-edit-link revisions-digest-revision-link">Revisions</a>';
+			}
 			html += '</h3>';
 
 			// Authors and collapsible diff
