@@ -268,9 +268,6 @@ class Test_Ordering extends TestCase {
 		$this->assertSame( $sorted, $dates );
 	}
 
-	/**
-	 * @requires function Text_Diff::getEdits
-	 */
 	public function test_described_changes_keep_the_order(): void {
 		$expected = $this->create_mixed_changes();
 
