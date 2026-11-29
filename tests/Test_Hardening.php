@@ -581,7 +581,6 @@ class Test_Hardening extends TestCase {
 			'server error'              => [ self::http_response( 500 ), '500' ],
 			'not found'                 => [ self::http_response( 404 ), '404' ],
 			'redirect without location' => [ self::http_response( 301 ), '301' ],
-			'see other is not followed' => [ self::http_response( 303, [ 'location' => 'https://93.184.216.34/other' ] ), '303' ],
 		];
 	}
 
@@ -594,53 +593,20 @@ class Test_Hardening extends TestCase {
 		$this->assertArrayHasKey( 'http://127.0.0.1:8065/hooks/abc', \RevisionsDigest\get_webhook_failures() );
 	}
 
-	public function test_webhook_redirect_is_followed_with_the_same_payload(): void {
-		$this->configure_webhooks( [ 'http://93.184.216.34/hook' ] );
-
-		$requests = [];
-		$this->stub_webhook_responses(
-			[
-				'http://93.184.216.34/hook'  => self::http_response( 301, [ 'location' => 'https://93.184.216.34/hook' ] ),
-				'https://93.184.216.34/hook' => self::http_response( 200 ),
-			],
-			$requests
-		);
-
-		\RevisionsDigest\send_digest_webhooks();
-
-		$this->assertSame( [ 'http://93.184.216.34/hook', 'https://93.184.216.34/hook' ], wp_list_pluck( $requests, 'url' ) );
-		$this->assertJson( $requests[1]['body'] );
-		$this->assertSame( $requests[0]['body'], $requests[1]['body'] );
-		$this->assertNotEmpty( get_option( 'revisions_digest_webhook_last_sent' ) );
-		$this->assertSame( [], \RevisionsDigest\get_webhook_failures() );
-	}
-
-	public function test_webhook_relative_redirect_is_resolved(): void {
-		$this->configure_webhooks( [ 'https://93.184.216.34/hook' ] );
-
-		$requests = [];
-		$this->stub_webhook_responses(
-			[
-				'https://93.184.216.34/hook' => self::http_response( 308, [ 'location' => '/v2/hook' ] ),
-				'https://93.184.216.34/v2/hook' => self::http_response( 204 ),
-			],
-			$requests
-		);
-
-		\RevisionsDigest\send_digest_webhooks();
-
-		$this->assertCount( 2, $requests );
-		$this->assertNotEmpty( get_option( 'revisions_digest_webhook_last_sent' ) );
-	}
-
-	public function test_webhook_redirect_to_internal_address_is_not_followed(): void {
+	/**
+	 * A redirect is never followed: the digest would otherwise be POSTed to a
+	 * host the admin did not configure.
+	 *
+	 * @dataProvider data_webhook_redirects
+	 */
+	public function test_webhook_redirect_is_a_failure_that_names_the_location( int $code, string $location ): void {
 		$url = 'https://93.184.216.34/hook';
 		$this->configure_webhooks( [ $url ] );
 
 		$requests = [];
 		$this->stub_webhook_responses(
 			[
-				$url => self::http_response( 302, [ 'location' => 'http://169.254.169.254/latest/meta-data/' ] ),
+				$url => self::http_response( $code, [ 'location' => $location ] ),
 			],
 			$requests
 		);
@@ -648,21 +614,24 @@ class Test_Hardening extends TestCase {
 		\RevisionsDigest\send_digest_webhooks();
 
 		$this->assertSame( [ $url ], wp_list_pluck( $requests, 'url' ) );
-		$this->assertArrayHasKey( $url, \RevisionsDigest\get_webhook_failures() );
 		$this->assertFalse( get_option( 'revisions_digest_webhook_last_sent' ) );
+
+		$failures = \RevisionsDigest\get_webhook_failures();
+		$this->assertArrayHasKey( $url, $failures );
+		$this->assertStringContainsString( (string) $code, $failures[ $url ]['message'] );
+		$this->assertStringContainsString( $location, $failures[ $url ]['message'] );
 	}
 
-	public function test_webhook_redirect_loop_gives_up(): void {
-		$url = 'https://93.184.216.34/hook';
-		$this->configure_webhooks( [ $url ] );
-
-		$requests = [];
-		$this->stub_webhook_responses( [ $url => self::http_response( 307, [ 'location' => $url ] ) ], $requests );
-
-		\RevisionsDigest\send_digest_webhooks();
-
-		$this->assertCount( 4, $requests, 'The original request plus three redirects.' );
-		$this->assertArrayHasKey( $url, \RevisionsDigest\get_webhook_failures() );
+	/**
+	 * @return array<string, array{0: int, 1: string}>
+	 */
+	public function data_webhook_redirects(): array {
+		return [
+			'another host'     => [ 302, 'https://198.51.100.7/collect' ],
+			'https downgrade'  => [ 301, 'http://93.184.216.34/hook' ],
+			'internal address' => [ 307, 'http://169.254.169.254/latest/meta-data/' ],
+			'same host'        => [ 308, 'https://93.184.216.34/v2/hook' ],
+		];
 	}
 
 	public function test_partial_webhook_success_advances_the_schedule_and_clears_old_failures(): void {

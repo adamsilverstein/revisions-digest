@@ -1142,18 +1142,11 @@ function send_digest_webhooks(): void {
 }
 
 /**
- * Number of redirects a webhook delivery follows.
- *
- * @since 1.0.0
- */
-const WEBHOOK_MAX_REDIRECTS = 3;
-
-/**
  * POST a digest payload to one webhook URL.
  *
- * Redirects are followed here rather than by the HTTP API so that every hop
- * gets the same checks as the configured URL, and so the payload is POSTed
- * again to the new location. Anything but a 2xx response is a failure.
+ * A single request is made and redirects are not followed, so the payload
+ * only ever goes to the URL that was configured. Anything but a 2xx response
+ * is a failure.
  *
  * @since 1.0.0
  *
@@ -1162,50 +1155,50 @@ const WEBHOOK_MAX_REDIRECTS = 3;
  * @return true|WP_Error True when the endpoint accepted the payload.
  */
 function deliver_webhook( string $url, string $body ) {
-	for ( $hop = 0; $hop <= WEBHOOK_MAX_REDIRECTS; $hop++ ) {
-		if ( webhook_url_is_link_local( $url ) ) {
-			return new WP_Error(
-				'revisions_digest_webhook_refused',
-				__( 'The URL points to a link-local address.', 'revisions-digest' )
-			);
-		}
-
-		// The safe variant refuses loopback and private hosts and unusual ports.
-		$response = wp_safe_remote_post(
-			$url,
-			[
-				'timeout'     => 10,
-				'redirection' => 0,
-				'headers'     => [ 'Content-Type' => 'application/json' ],
-				'body'        => $body,
-			]
-		);
-
-		if ( is_wp_error( $response ) ) {
-			return $response;
-		}
-
-		$code = (int) wp_remote_retrieve_response_code( $response );
-		if ( $code >= 200 && $code < 300 ) {
-			return true;
-		}
-
-		$location = wp_remote_retrieve_header( $response, 'location' );
-		if ( in_array( $code, [ 301, 302, 307, 308 ], true ) && is_string( $location ) && '' !== $location ) {
-			$url = \WP_Http::make_absolute_url( $location, $url );
-			continue;
-		}
-
+	if ( webhook_url_is_link_local( $url ) ) {
 		return new WP_Error(
-			'revisions_digest_webhook_http_error',
-			/* translators: %d: HTTP status code. */
-			sprintf( __( 'The endpoint responded with HTTP status %d.', 'revisions-digest' ), $code )
+			'revisions_digest_webhook_refused',
+			__( 'The URL points to a link-local address.', 'revisions-digest' )
+		);
+	}
+
+	// The safe variant refuses loopback and private hosts and unusual ports.
+	$response = wp_safe_remote_post(
+		$url,
+		[
+			'timeout'     => 10,
+			'redirection' => 0,
+			'headers'     => [ 'Content-Type' => 'application/json' ],
+			'body'        => $body,
+		]
+	);
+
+	if ( is_wp_error( $response ) ) {
+		return $response;
+	}
+
+	$code = (int) wp_remote_retrieve_response_code( $response );
+	if ( $code >= 200 && $code < 300 ) {
+		return true;
+	}
+
+	$location = wp_remote_retrieve_header( $response, 'location' );
+	if ( $code >= 300 && $code < 400 && is_string( $location ) && '' !== $location ) {
+		return new WP_Error(
+			'revisions_digest_webhook_redirected',
+			sprintf(
+				/* translators: 1: HTTP status code, 2: URL the endpoint redirected to. */
+				__( 'The endpoint responded with HTTP status %1$d and redirects to %2$s. Redirects are not followed, so update the webhook URL if that address is correct.', 'revisions-digest' ),
+				$code,
+				esc_url_raw( $location )
+			)
 		);
 	}
 
 	return new WP_Error(
-		'revisions_digest_webhook_too_many_redirects',
-		__( 'The endpoint redirected too many times.', 'revisions-digest' )
+		'revisions_digest_webhook_http_error',
+		/* translators: %d: HTTP status code. */
+		sprintf( __( 'The endpoint responded with HTTP status %d.', 'revisions-digest' ), $code )
 	);
 }
 
