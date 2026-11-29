@@ -131,6 +131,10 @@ add_action(
 add_action( 'save_post', [ Digest::class, 'flush_cache' ] );
 add_action( 'deleted_post', [ Digest::class, 'flush_cache' ] );
 
+// Record when posts become public, so digests never diff what came before.
+add_action( 'transition_post_status', [ Digest::class, 'track_publication' ], 10, 3 );
+add_action( 'post_updated', [ Digest::class, 'track_password_change' ], 10, 3 );
+
 // Enqueue dashboard assets.
 add_action( 'admin_enqueue_scripts', __NAMESPACE__ . '\enqueue_dashboard_assets' );
 

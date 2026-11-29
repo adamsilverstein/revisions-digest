@@ -29,6 +29,7 @@ class Test_Access_Model extends TestCase {
 	public function set_up(): void {
 		parent::set_up();
 		delete_option( 'revisions_digest_post_types' );
+		delete_option( 'timezone_string' );
 		Digest::flush_cache();
 	}
 
@@ -43,12 +44,30 @@ class Test_Access_Model extends TestCase {
 	private function set_post_date( int $post_id, int $timestamp ): void {
 		global $wpdb;
 
-		$date = gmdate( 'Y-m-d H:i:s', $timestamp );
+		$gmt = gmdate( 'Y-m-d H:i:s', $timestamp );
 		$wpdb->update(
 			$wpdb->posts,
 			[
-				'post_date'     => $date,
-				'post_date_gmt' => $date,
+				'post_date'     => get_date_from_gmt( $gmt ),
+				'post_date_gmt' => $gmt,
+			],
+			[ 'ID' => $post_id ]
+		);
+		clean_post_cache( $post_id );
+	}
+
+	/**
+	 * Move a post's last modified time.
+	 */
+	private function set_post_modified( int $post_id, int $timestamp ): void {
+		global $wpdb;
+
+		$gmt = gmdate( 'Y-m-d H:i:s', $timestamp );
+		$wpdb->update(
+			$wpdb->posts,
+			[
+				'post_modified'     => get_date_from_gmt( $gmt ),
+				'post_modified_gmt' => $gmt,
 			],
 			[ 'ID' => $post_id ]
 		);
@@ -61,21 +80,34 @@ class Test_Access_Model extends TestCase {
 	 * @param int[] $revision_ids Revision IDs.
 	 */
 	private function set_revision_time( array $revision_ids, int $timestamp ): void {
-		global $wpdb;
-
-		$date = gmdate( 'Y-m-d H:i:s', $timestamp );
 		foreach ( $revision_ids as $revision_id ) {
-			$wpdb->update(
-				$wpdb->posts,
-				[
-					'post_date'         => $date,
-					'post_date_gmt'     => $date,
-					'post_modified'     => $date,
-					'post_modified_gmt' => $date,
-				],
-				[ 'ID' => $revision_id ]
-			);
-			clean_post_cache( $revision_id );
+			$this->set_post_date( $revision_id, $timestamp );
+			$this->set_post_modified( $revision_id, $timestamp );
+		}
+	}
+
+	/**
+	 * Set the time a post is recorded as having become public.
+	 */
+	private function set_public_since( int $post_id, int $timestamp ): void {
+		update_post_meta( $post_id, Digest::PUBLIC_SINCE_META, gmdate( 'Y-m-d H:i:s', $timestamp ) );
+	}
+
+	/**
+	 * Age a post's last edit, its revisions and its public-since time, as if
+	 * everything so far had happened earlier.
+	 */
+	private function age_history( int $post_id, int $seconds ): void {
+		$post = get_post( $post_id );
+		$this->set_post_modified( $post_id, strtotime( $post->post_modified_gmt . ' UTC' ) - $seconds );
+
+		foreach ( wp_get_post_revisions( $post_id ) as $revision ) {
+			$this->set_revision_time( [ $revision->ID ], strtotime( $revision->post_modified_gmt . ' UTC' ) - $seconds );
+		}
+
+		$since = get_post_meta( $post_id, Digest::PUBLIC_SINCE_META, true );
+		if ( is_string( $since ) && '' !== $since ) {
+			$this->set_public_since( $post_id, strtotime( $since . ' UTC' ) - $seconds );
 		}
 	}
 
@@ -86,10 +118,12 @@ class Test_Access_Model extends TestCase {
 	 * The draft revisions carry the DRAFT-ERA-SECRET marker, the published
 	 * versions carry the PUBLISHEDONE and PUBLISHEDTWO markers.
 	 *
-	 * @param array<string, mixed> $args Extra post arguments.
+	 * @param array<string, mixed> $args      Extra post arguments.
+	 * @param int|null             $post_date Publish date to give the post. Defaults to
+	 *                                        the moment it was published.
 	 * @return int The post ID.
 	 */
-	private function create_post_with_history( array $args = [] ): int {
+	private function create_post_with_history( array $args = [], ?int $post_date = null ): int {
 		$author = (int) ( $args['post_author'] ?? self::$users['administrator'] );
 		wp_set_current_user( $author );
 
@@ -125,7 +159,10 @@ class Test_Access_Model extends TestCase {
 		$publish_revision = array_diff( array_keys( wp_get_post_revisions( $post_id ) ), $draft_revisions );
 		$this->assertCount( 1, $publish_revision, 'Publishing should create exactly one revision.' );
 		$this->set_revision_time( $publish_revision, $published_at );
-		$this->set_post_date( $post_id, $published_at );
+		$this->set_post_date( $post_id, $post_date ?? $published_at );
+		if ( metadata_exists( 'post', $post_id, Digest::PUBLIC_SINCE_META ) ) {
+			$this->set_public_since( $post_id, $published_at );
+		}
 
 		wp_update_post(
 			[
@@ -200,18 +237,141 @@ class Test_Access_Model extends TestCase {
 		$this->assertSame( 'PUBLISHEDONE text', $entry['earliest']->post_content );
 	}
 
-	public function test_publish_revision_saved_a_moment_after_the_publish_date_is_the_baseline(): void {
-		$post_id   = $this->create_post_with_history();
+	public function test_public_since_is_recorded_when_a_post_is_published(): void {
+		wp_set_current_user( self::$users['administrator'] );
+
+		$post_id = wp_insert_post(
+			[
+				'post_type'    => 'page',
+				'post_status'  => 'draft',
+				'post_title'   => 'Launch plan',
+				'post_content' => 'Draft',
+			]
+		);
+		$this->assertFalse( metadata_exists( 'post', $post_id, Digest::PUBLIC_SINCE_META ) );
+
+		wp_update_post(
+			[
+				'ID'           => $post_id,
+				'post_status'  => 'publish',
+				'post_content' => 'Published',
+			]
+		);
+
 		$revisions = array_values( wp_get_post_revisions( $post_id ) );
 
-		// The revision written on publish can land a second after post_date.
-		$this->set_revision_time( [ $revisions[1]->ID ], strtotime( get_post( $post_id )->post_date_gmt . ' UTC' ) + 1 );
+		// The revision saved on publish carries the same stamp, so it is the baseline.
+		$this->assertSame( get_post( $post_id )->post_modified_gmt, get_post_meta( $post_id, Digest::PUBLIC_SINCE_META, true ) );
+		$this->assertSame( $revisions[0]->post_modified_gmt, get_post_meta( $post_id, Digest::PUBLIC_SINCE_META, true ) );
+	}
+
+	public function test_public_since_is_not_recorded_for_a_password_protected_post(): void {
+		$post_id = $this->create_post_with_history( [ 'post_password' => 'hunter2' ] );
+
+		$this->assertFalse( metadata_exists( 'post', $post_id, Digest::PUBLIC_SINCE_META ) );
+	}
+
+	public function test_backdated_publish_date_does_not_expose_draft_revisions(): void {
+		// Drafted five days ago, published four days ago with the date set to last year.
+		$post_id = $this->create_post_with_history( [], strtotime( '-1 year' ) );
+		$entry   = $this->entry_for( ( new Digest() )->get_changes(), $post_id );
+
+		$this->assertNotNull( $entry );
+		$this->assertStringContainsString( 'PUBLISHEDTWO', $entry['rendered'] );
+		$this->assertStringNotContainsString( 'DRAFT-ERA-SECRET', $entry['rendered'] );
+		$this->assertSame( 'PUBLISHEDONE text', $entry['earliest']->post_content );
+	}
+
+	public function test_private_post_made_public_does_not_expose_private_revisions(): void {
+		// Private posts keep the date they were created with when they go public.
+		$post_id = $this->create_post_with_history( [ 'post_status' => 'private' ], strtotime( '-6 days' ) );
+		$entry   = $this->entry_for( ( new Digest() )->get_changes(), $post_id );
+
+		$this->assertNotNull( $entry );
+		$this->assertStringContainsString( 'PUBLISHEDTWO', $entry['rendered'] );
+		$this->assertStringNotContainsString( 'DRAFT-ERA-SECRET', $entry['rendered'] );
+	}
+
+	public function test_removing_a_password_does_not_expose_protected_revisions(): void {
+		$post_id = $this->create_post_with_history( [ 'post_password' => 'hunter2' ] );
+
+		wp_update_post(
+			[
+				'ID'            => $post_id,
+				'post_password' => '',
+			]
+		);
+		$this->age_history( $post_id, HOUR_IN_SECONDS );
+		Digest::flush_cache();
+
+		$entry = $this->entry_for( ( new Digest() )->get_changes(), $post_id );
+		$this->assertStringNotContainsString( 'PUBLISHEDONE', (string) ( $entry['rendered'] ?? '' ) );
+
+		// Edits made once the post is public are reported against the content that went public.
+		wp_update_post(
+			[
+				'ID'           => $post_id,
+				'post_content' => 'PUBLISHEDTHREE text',
+			]
+		);
 		Digest::flush_cache();
 
 		$entry = $this->entry_for( ( new Digest() )->get_changes(), $post_id );
 
 		$this->assertNotNull( $entry );
-		$this->assertStringNotContainsString( 'DRAFT-ERA-SECRET', $entry['rendered'] );
+		$this->assertSame( 'PUBLISHEDTWO text', $entry['earliest']->post_content );
+		$this->assertStringContainsString( 'PUBLISHEDTHREE', $entry['rendered'] );
+		$this->assertStringNotContainsString( 'PUBLISHEDONE', $entry['rendered'] );
+	}
+
+	public function test_post_with_no_public_since_is_diffed_from_its_current_content(): void {
+		$post_id = $this->create_post_with_history();
+
+		// As for a post published before the plugin was active.
+		delete_post_meta( $post_id, Digest::PUBLIC_SINCE_META );
+		Digest::flush_cache();
+
+		$entry = $this->entry_for( ( new Digest() )->get_changes(), $post_id );
+		$this->assertStringNotContainsString( 'PUBLISHEDONE', (string) ( $entry['rendered'] ?? '' ) );
+		$this->assertSame( get_post( $post_id )->post_modified_gmt, get_post_meta( $post_id, Digest::PUBLIC_SINCE_META, true ) );
+
+		$this->age_history( $post_id, HOUR_IN_SECONDS );
+		wp_update_post(
+			[
+				'ID'           => $post_id,
+				'post_content' => 'PUBLISHEDTHREE text',
+			]
+		);
+		Digest::flush_cache();
+
+		$entry = $this->entry_for( ( new Digest() )->get_changes(), $post_id );
+
+		$this->assertNotNull( $entry );
+		$this->assertSame( 'PUBLISHEDTWO text', $entry['earliest']->post_content );
+		$this->assertStringContainsString( 'PUBLISHEDTHREE', $entry['rendered'] );
+	}
+
+	public function test_first_edit_to_a_post_with_no_public_since_is_diffed(): void {
+		$post_id = $this->create_post_with_history();
+
+		delete_post_meta( $post_id, Digest::PUBLIC_SINCE_META );
+		$this->age_history( $post_id, HOUR_IN_SECONDS );
+
+		// No digest was built in between: the edit itself records the baseline.
+		wp_update_post(
+			[
+				'ID'           => $post_id,
+				'post_content' => 'PUBLISHEDTHREE text',
+			]
+		);
+		Digest::flush_cache();
+
+		$entry = $this->entry_for( ( new Digest() )->get_changes(), $post_id );
+
+		$this->assertNotNull( $entry );
+		$this->assertSame( 'PUBLISHEDTWO text', $entry['earliest']->post_content );
+		$this->assertStringContainsString( 'PUBLISHEDTHREE', $entry['rendered'] );
+		$this->assertStringNotContainsString( 'PUBLISHEDONE', $entry['rendered'] );
 	}
 
 	public function test_last_draft_revision_is_the_baseline_when_publishing_changed_nothing(): void {
@@ -232,10 +392,16 @@ class Test_Access_Model extends TestCase {
 			]
 		);
 		$this->set_revision_time( array_keys( wp_get_post_revisions( $post_id ) ), strtotime( '-5 days' ) );
+		$this->set_post_modified( $post_id, strtotime( '-5 days' ) );
 
 		// Publishing without touching the content saves no new revision.
 		wp_publish_post( $post_id );
 		$this->set_post_date( $post_id, strtotime( '-4 days' ) );
+		$this->assertSame(
+			array_values( wp_get_post_revisions( $post_id ) )[0]->post_modified_gmt,
+			get_post_meta( $post_id, Digest::PUBLIC_SINCE_META, true ),
+			'Publishing unchanged content should point at the last draft revision.'
+		);
 
 		wp_update_post(
 			[

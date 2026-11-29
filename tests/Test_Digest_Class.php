@@ -163,6 +163,9 @@ class Test_Digest_Class extends TestCase {
 		);
 		clean_post_cache( $page->ID );
 
+		// The page has been public since it was created.
+		update_post_meta( $page->ID, Digest::PUBLIC_SINCE_META, gmdate( 'Y-m-d H:i:s', $old_timestamp ) );
+
 		// Fix the newest revision's date too.
 		$revisions = wp_get_post_revisions( $page->ID );
 		$newest    = reset( $revisions );

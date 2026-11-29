@@ -51,13 +51,12 @@ class Digest {
 	const CACHE_SCHEMA = 2;
 
 	/**
-	 * Seconds after a post's publish date within which a revision still counts
-	 * as the one saved on publish. WordPress stamps the publish date and the
-	 * revision separately, so they can land a second apart.
+	 * Post meta key holding the GMT time a post last became publicly readable:
+	 * published without a password, or had its password removed.
 	 *
 	 * @since 1.0.0
 	 */
-	const PUBLISH_GRACE_SECONDS = 5;
+	const PUBLIC_SINCE_META = '_revisions_digest_public_since';
 
 	/**
 	 * Default time period
@@ -538,8 +537,8 @@ class Digest {
 	 * Returns the revisions saved within the timeframe plus the one before
 	 * them to diff against, newest first. Autosaves are skipped because they
 	 * hold edits that were never saved to the post, and the walk back stops at
-	 * the revision that was current when the post was published, so content
-	 * from before publication is never diffed.
+	 * the revision that was current when the post became public, so content
+	 * from before then is never diffed.
 	 *
 	 * @param int $post_id   A post ID.
 	 * @param int $timeframe Fetch revisions since this timestamp.
@@ -547,7 +546,7 @@ class Digest {
 	 */
 	private function get_post_revisions( int $post_id, int $timeframe ): array {
 		$earliest      = gmdate( 'Y-m-d H:i:s', $timeframe );
-		$published     = $this->get_publish_cutoff( $post_id );
+		$public_since  = self::get_public_since( $post_id );
 		$revisions     = wp_get_post_revisions( $post_id );
 		$use_revisions = [];
 
@@ -559,12 +558,12 @@ class Digest {
 			$use_revisions[] = $revision;
 
 			// this allows the first revision before the date range to also be included.
-			if ( $revision->post_modified < $earliest ) {
+			if ( $revision->post_modified_gmt < $earliest ) {
 				break;
 			}
 
-			// The newest revision from on or before the publish date is what went public.
-			if ( null !== $published && $revision->post_modified_gmt <= $published ) {
+			// The newest revision from when the post became public is what went public.
+			if ( null !== $public_since && $revision->post_modified_gmt <= $public_since ) {
 				break;
 			}
 		}
@@ -577,25 +576,97 @@ class Digest {
 	}
 
 	/**
-	 * Get the GMT time up to which a revision counts as the published version.
+	 * Get the GMT time from which a post's revisions may be diffed.
+	 *
+	 * This is the later of the post's publish date and the time recorded when
+	 * it last became public. The publish date alone is not enough: it can be
+	 * backdated, and it does not move when a private post is made public or a
+	 * password is removed.
+	 *
+	 * A post with nothing recorded was published before the plugin was
+	 * tracking it, so only its current content is known to be public. That
+	 * moment is recorded and its earlier revisions are left alone.
 	 *
 	 * @since 1.0.0
 	 *
 	 * @param int $post_id A post ID.
-	 * @return string|null MySQL datetime, or null when the publish date is unknown.
+	 * @return string|null MySQL datetime, or null when the post does not exist.
 	 */
-	private function get_publish_cutoff( int $post_id ): ?string {
+	private static function get_public_since( int $post_id ): ?string {
 		$post = get_post( $post_id );
 		if ( ! $post instanceof WP_Post ) {
 			return null;
 		}
 
-		$published = strtotime( $post->post_date_gmt . ' UTC' );
-		if ( false === $published || $published <= 0 ) {
-			return null;
+		$public_since = get_post_meta( $post_id, self::PUBLIC_SINCE_META, true );
+		if ( ! is_string( $public_since ) || '' === $public_since ) {
+			$public_since = $post->post_modified_gmt;
+			update_post_meta( $post_id, self::PUBLIC_SINCE_META, $public_since );
 		}
 
-		return gmdate( 'Y-m-d H:i:s', $published + self::PUBLISH_GRACE_SECONDS );
+		return max( $public_since, $post->post_date_gmt );
+	}
+
+	/**
+	 * Record when a post becomes public by being published.
+	 *
+	 * The post's modified time is used because the revision saved by the same
+	 * request carries the same stamp, which makes that revision the baseline.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param string  $new_status The new post status.
+	 * @param string  $old_status The previous post status.
+	 * @param WP_Post $post       The post.
+	 * @return void
+	 */
+	public static function track_publication( string $new_status, string $old_status, WP_Post $post ): void {
+		if ( 'publish' !== $new_status || 'publish' === $old_status ) {
+			return;
+		}
+
+		if ( ! post_type_supports( $post->post_type, 'revisions' ) ) {
+			return;
+		}
+
+		if ( '' !== $post->post_password ) {
+			delete_post_meta( $post->ID, self::PUBLIC_SINCE_META );
+			return;
+		}
+
+		update_post_meta( $post->ID, self::PUBLIC_SINCE_META, $post->post_modified_gmt );
+	}
+
+	/**
+	 * Keep the public-since time right when a published post is updated.
+	 *
+	 * Adding a password takes the post out of public view, removing one puts
+	 * it back, and a published post that has nothing recorded yet was public
+	 * as it stood before this update.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param int     $post_id     The post ID.
+	 * @param WP_Post $post_after  The post after the update.
+	 * @param WP_Post $post_before The post before the update.
+	 * @return void
+	 */
+	public static function track_password_change( int $post_id, WP_Post $post_after, WP_Post $post_before ): void {
+		if ( 'publish' !== $post_after->post_status || 'publish' !== $post_before->post_status ) {
+			return;
+		}
+
+		if ( ! post_type_supports( $post_after->post_type, 'revisions' ) ) {
+			return;
+		}
+
+		if ( '' !== $post_after->post_password ) {
+			delete_post_meta( $post_id, self::PUBLIC_SINCE_META );
+		} elseif ( '' !== $post_before->post_password ) {
+			update_post_meta( $post_id, self::PUBLIC_SINCE_META, $post_after->post_modified_gmt );
+		} elseif ( ! metadata_exists( 'post', $post_id, self::PUBLIC_SINCE_META ) ) {
+			update_post_meta( $post_id, self::PUBLIC_SINCE_META, $post_before->post_modified_gmt );
+		}
 	}
 
 	/**
