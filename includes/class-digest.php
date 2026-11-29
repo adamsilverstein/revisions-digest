@@ -118,18 +118,103 @@ class Digest {
 	private $custom_timeframe = null;
 
 	/**
+	 * Narrower scope for this digest, normalized by {@see Digest::normalize_scope()}.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @var array{post_types: string[]|null, authors: int[], watch: array{post_ids: int[], term_ids: int[]}|null}
+	 */
+	private array $scope;
+
+	/**
 	 * Constructor
 	 *
-	 * @param string   $period    Time period (day, week, month). Unknown values fall back to week.
-	 * @param string   $group_by  How to group results. Unknown values fall back to post.
-	 * @param int|null $timeframe Custom timeframe timestamp.
+	 * @since 1.2.0 Added the `$scope` parameter.
+	 *
+	 * @param string       $period    Time period (day, week, month). Unknown values fall back to week.
+	 * @param string       $group_by  How to group results. Unknown values fall back to post.
+	 * @param int|null     $timeframe Custom timeframe timestamp.
+	 * @param array<mixed> $scope     Optional. Narrows the digest. See {@see Digest::normalize_scope()}.
 	 */
-	public function __construct( string $period = self::PERIOD_WEEK, string $group_by = self::GROUP_BY_POST, ?int $timeframe = null ) {
+	public function __construct( string $period = self::PERIOD_WEEK, string $group_by = self::GROUP_BY_POST, ?int $timeframe = null, array $scope = [] ) {
 		// Both values feed the cache key, so unknown ones fall back to the
 		// defaults rather than creating a cached digest per arbitrary string.
 		$this->period           = in_array( $period, self::PERIODS, true ) ? $period : self::PERIOD_WEEK;
 		$this->group_by         = in_array( $group_by, self::GROUPINGS, true ) ? $group_by : self::GROUP_BY_POST;
 		$this->custom_timeframe = $timeframe;
+		$this->scope            = self::normalize_scope( $scope );
+	}
+
+	/**
+	 * Normalize a digest scope.
+	 *
+	 * Each key narrows the digest on its own, and a missing key leaves that part
+	 * of the digest at the site-wide setting:
+	 *
+	 * - `post_types`: post type slugs. Only types in {@see Digest::get_post_types()}
+	 *   are kept, so a scope can narrow the site-wide types but never widen them.
+	 *   An empty list leaves nothing to include.
+	 * - `authors`: user IDs. Only changes by one of them are kept. Empty means any author.
+	 * - `watch`: `post_ids` and `term_ids` that replace the site-wide watch list.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param array<mixed> $scope The scope to normalize.
+	 * @return array{post_types: string[]|null, authors: int[], watch: array{post_ids: int[], term_ids: int[]}|null} The normalized scope.
+	 */
+	public static function normalize_scope( array $scope ): array {
+		$post_types = null;
+		if ( isset( $scope['post_types'] ) && is_array( $scope['post_types'] ) ) {
+			$post_types = array_values( array_intersect( self::get_post_types(), array_filter( $scope['post_types'], 'is_string' ) ) );
+		}
+
+		$watch = null;
+		if ( isset( $scope['watch'] ) && is_array( $scope['watch'] ) ) {
+			$watch = [
+				'post_ids' => self::to_ids( $scope['watch']['post_ids'] ?? [] ),
+				'term_ids' => self::to_ids( $scope['watch']['term_ids'] ?? [] ),
+			];
+		}
+
+		return [
+			'post_types' => $post_types,
+			'authors'    => self::to_ids( $scope['authors'] ?? [] ),
+			'watch'      => $watch,
+		];
+	}
+
+	/**
+	 * Turn a list of IDs into sorted, unique positive integers.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param mixed $ids The IDs.
+	 * @return int[] The IDs.
+	 */
+	private static function to_ids( $ids ): array {
+		$clean = [];
+
+		foreach ( (array) $ids as $id ) {
+			if ( is_numeric( $id ) && (int) $id > 0 ) {
+				$clean[] = (int) $id;
+			}
+		}
+
+		$clean = array_values( array_unique( $clean ) );
+		sort( $clean );
+
+		return $clean;
+	}
+
+	/**
+	 * Get the post types this digest queries.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @return string[] Post type slugs. Empty when the scope leaves none.
+	 */
+	private function get_query_post_types(): array {
+		return $this->scope['post_types'] ?? self::get_post_types();
 	}
 
 	/**
@@ -206,9 +291,14 @@ class Digest {
 			'p'  => $this->period,
 			'g'  => $this->group_by,
 			't'  => $this->custom_timeframe,
-			'pt' => self::get_post_types(),
+			'pt' => $this->get_query_post_types(),
 			'w'  => $this->get_watch_config(),
 		];
+
+		// Unscoped digests keep the key they had before scopes existed.
+		if ( [] !== $this->scope['authors'] ) {
+			$parts['a'] = $this->scope['authors'];
+		}
 
 		return 'revisions_digest_' . md5( (string) wp_json_encode( $parts ) );
 	}
@@ -286,6 +376,11 @@ class Digest {
 	 * @return array[] See {@see Digest::get_changes()} for the shape.
 	 */
 	private function compute_changes(): array {
+		// WP_Query reads an empty post type list as "post", so stop here instead.
+		if ( [] === $this->get_query_post_types() ) {
+			return $this->group_changes( [] );
+		}
+
 		$timeframe = $this->get_timeframe();
 		$modified  = $this->get_updated_posts( $timeframe );
 		$changes   = [];
@@ -355,6 +450,8 @@ class Digest {
 			$seen[]    = $removed_id;
 		}
 
+		$changes = $this->apply_author_filter( $changes );
+
 		// Most recently changed content first, whatever the type of change.
 		// Changes made at the same moment fall back to the newest post ID, so
 		// the order does not depend on the sort being stable.
@@ -368,6 +465,34 @@ class Digest {
 		);
 
 		return $this->group_changes( $changes );
+	}
+
+	/**
+	 * Keep only the changes made by one of the scope's authors.
+	 *
+	 * A modified post matches when any of the authors credited with the change
+	 * is in the scope; an added or removed post when its author is.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param array<int, array<mixed>> $changes Flat list of changes.
+	 * @return array<int, array<mixed>> The matching changes.
+	 */
+	private function apply_author_filter( array $changes ): array {
+		$authors = $this->scope['authors'];
+
+		if ( [] === $authors ) {
+			return $changes;
+		}
+
+		return array_values(
+			array_filter(
+				$changes,
+				static function ( array $change ) use ( $authors ): bool {
+					return [] !== array_intersect( array_map( 'intval', (array) ( $change['authors'] ?? [] ) ), $authors );
+				}
+			)
+		);
 	}
 
 	/**
@@ -481,7 +606,7 @@ class Digest {
 		$modified = new WP_Query(
 			[
 				'fields'       => 'ids',
-				'post_type'    => self::get_post_types(),
+				'post_type'    => $this->get_query_post_types(),
 				'post_status'  => 'publish',
 				'has_password' => false,
 				'orderby'      => [
@@ -508,7 +633,7 @@ class Digest {
 		$added = new WP_Query(
 			[
 				'fields'       => 'ids',
-				'post_type'    => self::get_post_types(),
+				'post_type'    => $this->get_query_post_types(),
 				'post_status'  => 'publish',
 				'has_password' => false,
 				'date_query'   => [
@@ -534,7 +659,7 @@ class Digest {
 		$removed = new WP_Query(
 			[
 				'fields'       => 'ids',
-				'post_type'    => self::get_post_types(),
+				'post_type'    => $this->get_query_post_types(),
 				'post_status'  => 'trash',
 				'has_password' => false,
 				'meta_key'     => '_wp_trash_meta_status', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
@@ -621,11 +746,16 @@ class Digest {
 	 *
 	 * Returns watched post and term IDs from the `revisions_digest_watch`
 	 * option, run through the `revisions_digest_watch` filter. An empty list
-	 * (the default) means every modified post is included.
+	 * (the default) means every modified post is included. A scope with its
+	 * own watch list replaces the site-wide one.
 	 *
 	 * @return array{post_ids: int[], term_ids: int[]} Watch configuration.
 	 */
 	private function get_watch_config(): array {
+		if ( null !== $this->scope['watch'] ) {
+			return $this->scope['watch'];
+		}
+
 		$default = [
 			'post_ids' => [],
 			'term_ids' => [],
