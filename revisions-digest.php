@@ -1290,14 +1290,18 @@ function deliver_webhook( string $url, string $body ) {
 	}
 
 	$location = wp_remote_retrieve_header( $response, 'location' );
-	if ( $code >= 300 && $code < 400 && is_string( $location ) && '' !== $location ) {
+	$location = is_string( $location ) && '' !== $location
+		? esc_url_raw( \WP_Http::make_absolute_url( $location, $url ), [ 'http', 'https' ] )
+		: '';
+
+	if ( $code >= 300 && $code < 400 && '' !== $location ) {
 		return new WP_Error(
 			'revisions_digest_webhook_redirected',
 			sprintf(
 				/* translators: 1: HTTP status code, 2: URL the endpoint redirected to. */
 				__( 'The endpoint responded with HTTP status %1$d and redirects to %2$s. Redirects are not followed, so update the webhook URL if that address is correct.', 'revisions-digest' ),
 				$code,
-				esc_url_raw( $location )
+				$location
 			)
 		);
 	}
