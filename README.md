@@ -11,6 +11,7 @@ A WordPress plugin that builds digests of content changes from post revisions. I
 - [Ways to read a digest](#ways-to-read-a-digest)
 - [Settings](#settings)
 - [How a digest is built](#how-a-digest-is-built)
+- [Block diffs](#block-diffs)
 - [PHP API](#php-api)
 - [Filters](#filters)
 - [Requirements](#requirements)
@@ -22,10 +23,12 @@ A WordPress plugin that builds digests of content changes from post revisions. I
 For the chosen period (day, week or month) a digest lists:
 
 - **Edited content** - published posts with revisions in the period, with a diff of the title, excerpt and content between the oldest and newest revision, and the authors of the revisions made in the period. The oldest revision is the "before" side of the diff, so its author is not credited, and an entry can have no named author.
-- **New content** - posts first published in the period.
-- **Removed content** - published posts moved to the trash in the period.
+- **New content** - posts first published in the period, shown as "New content by" the post author.
+- **Removed content** - published posts moved to the trash in the period, shown as "Removed content by" the post author.
 
 Only pages are included by default. Other post types can be added in the settings.
+
+Content made of blocks is compared block by block: the diff names the block that changed, shows only its text, and describes attribute changes in words. See [Block diffs](#block-diffs).
 
 ## Who can see what
 
@@ -54,12 +57,15 @@ Custom code that shows a digest to a user should pass it through `Digest::filter
 | Email | Subscribe from the dashboard widget | Users who can edit the digest's post types, for the posts they can edit |
 | RSS feed | `/feed/revisions-digest/` once enabled | Logged in users who can edit the digest's post types, for the posts they can edit |
 | REST API | `GET /wp-json/revisions-digest/v1/digest` | Logged in users who can edit the digest's post types, for the posts they can edit |
+| Abilities API | `revisions-digest/get-digest`, for AI agents and MCP clients (WordPress 6.9 or later) | Logged in users who can edit the digest's post types, for the posts they can edit |
 | WP-CLI | `wp revisions-digest list` | Anyone with shell access |
 | Webhooks | JSON `POST` to the URLs you configure | Slack or any service that accepts a webhook |
 
 ### Dashboard widget
 
-The **Recent Changes** widget lists each changed post with a link to view it and a link to edit it. Expand an entry to see the diff. The **Today**, **This Week** and **This Month** buttons switch the period without reloading the page.
+The **Recent Changes** widget lists each changed post with a link to view it and a link to edit it. Edited entries show how many lines were added and removed, eg. "3 lines added 1 line removed", so the size of a change is visible before you expand the entry to see the diff. A side with no lines is left out, and new or removed content shows no counts. The **Today**, **This Week** and **This Month** buttons switch the period without reloading the page.
+
+The widget shows the 20 most recent changes. When there are more, a note at the bottom says how many are not shown, eg. "Up to 12 more changes are not shown." Change the limit with the `revisions_digest_widget_limit` filter, up to 100 (`-1` also means 100). This limit only applies to the widget: emails, the RSS feed, the REST API, WP-CLI and webhooks are not cut to 20. Every channel is still subject to the per-query limit described in [How a digest is built](#how-a-digest-is-built).
 
 ### Email
 
@@ -67,6 +73,12 @@ The widget includes an **Email Subscriptions** form. Pick daily, weekly or month
 
 - Digests go to your own account email address, and follow it if you change it. Administrators can subscribe any address, and can see and manage every subscription. They can change the frequency of another user's subscription, but not where it is sent.
 - Each digest covers the changes made since the previous one, going back at most three days, weeks or months for a daily, weekly or monthly subscription. It only includes posts the subscription's owner can edit.
+- Each subscription can be limited to some content. Open **Limit what this subscription includes** in the form (or when editing a subscription) and pick any of:
+  - **Content types**: some of the post types the digest covers. A subscription can only narrow the site-wide list on Settings > Reading, and only offers types its owner can edit.
+  - **Authors**: only changes made by these users. An edit counts when one of the users who saved it is picked; a new or trashed post counts by its author. The list offers users who can see the digest (up to 200).
+  - **Watch post IDs** and **Watch term IDs**: only these posts and the posts in these terms. When the site also has a watch list, a post has to be on both. Watched posts must be ones the owner can edit, and watched terms must be in a public taxonomy whose terms the owner can assign.
+
+  Leave a part empty to use the site-wide setting, so a subscription with nothing picked gets the same digest as before 1.2.0. Each part narrows the digest further, and the email still only includes posts the owner can edit. If the site stops covering a picked content type, or the owner can no longer edit it, the subscription includes nothing rather than widening back to every type. Editing a subscription keeps any stored content type or author the form can no longer offer, and a watched post the owner can no longer edit stays on the list but no longer matches, so neither widens the subscription. Each list holds up to 50 items.
 - Each user can have up to 5 subscriptions. Change the limit with the `revisions_digest_max_subscriptions_per_user` filter.
 - **Send Test** is limited to one email per minute, per user and per subscription. Change the wait with the `revisions_digest_test_email_throttle` filter.
 - Every email carries an unsubscribe link, which opens a page asking you to confirm. Scheduled digests also carry the headers mail clients use for one-click unsubscribe.
@@ -91,7 +103,34 @@ GET /wp-json/revisions-digest/v1/digest?period=week&group_by=post&page=1&per_pag
 | `page` | 1 or higher | `1` |
 | `per_page` | 1 to 100 | `10` |
 
-The response holds `period`, `group_by`, `count` and a `changes` array. Each change has `post_id`, `post_title`, `post_url`, `edit_url`, `authors` and the rendered diffs (`rendered`, `title_rendered`, `excerpt_rendered`). `post_title` is the rendered title, like `title.rendered` in the core REST API: it may contain HTML entities and markup, so escape it before inserting it as HTML. Totals are in the `X-WP-Total` and `X-WP-TotalPages` headers. Requests must be authenticated as a user who can edit the digest's post types.
+The response holds `period`, `group_by`, `count`, `total`, `omitted` and a `changes` array. `count` is the number of changes in this page of results and `total` the number across all pages. `omitted` is an upper bound on the changes left out of the digest because a query reached the `revisions_digest_max_posts` limit (see [How a digest is built](#how-a-digest-is-built)); it is counted for the whole site, not just the posts the requester can edit. Each change has `post_id`, `type` (`modified`, `added` or `removed`), `post_title`, `post_url`, `edit_url`, `authors`, `time_ago`, `modified_gmt`, the rendered diffs (`rendered`, `title_rendered`, `excerpt_rendered`), `diff_format` and the line counts (`lines_added`, `lines_removed`). `diff_format` is `blocks` when `rendered` holds a [block diff](#block-diffs) and `lines` when it holds the line diff of the raw content. Each rendered diff is a set of `<tr>` rows for a `<table class="diff">`. The line counts cover the content, title and excerpt diffs together, skip blank lines, and are `0` for new and removed content. When `diff_format` is `blocks` the content's lines are the text lines the block diff shows, not lines of the raw markup. `time_ago` is a translated relative time for the latest change, eg. "3 hours ago", computed for each response; it is an empty string when the date is unknown. `modified_gmt` is the date of that change in GMT, without a timezone offset (eg. `2026-11-29T15:04:05`), or `null` when unknown. `post_url` and `edit_url` are `null` when there is no URL to give, eg. for a post that no longer exists. `post_title` is the rendered title, like `title.rendered` in the core REST API: it may contain HTML entities and markup, so escape it before inserting it as HTML. Totals are in the `X-WP-Total` and `X-WP-TotalPages` headers. Requests must be authenticated as a user who can edit the digest's post types.
+
+### Abilities API
+
+On WordPress 6.9 or later the digest is registered with the [Abilities API](https://developer.wordpress.org/apis/abilities-api/) as `revisions-digest/get-digest`, in the `revisions-digest` category, so AI agents and MCP clients can discover it and ask a site what changed. On older versions nothing is registered.
+
+| Input | Values | Default |
+| --- | --- | --- |
+| `period` | `day`, `week`, `month` | `week` |
+| `group_by` | `post`, `date`, `user`, `taxonomy` | `post` |
+
+The output has the same `period`, `group_by`, `count`, `total`, `omitted` and `changes` as the REST response, and each change has the same fields, built by the same code. There is no paging, so `total` always equals `count`. Each digest query is still limited by `revisions_digest_max_posts` (see [How a digest is built](#how-a-digest-is-built)), and `omitted` is the upper bound on the changes left out because of it, so a client can tell when the results were cut. The permission check is the same as the REST endpoint's, and changes are limited to posts the current user can edit.
+
+The ability is marked read-only and public. With the [MCP adapter](https://github.com/WordPress/mcp-adapter) active, it is listed on the adapter's default MCP server, so MCP clients connected to the site can call it. It is also shown in the REST API:
+
+```bash
+# Describe the ability, with its input and output schemas
+curl -u editor:application-password https://example.com/wp-json/wp-abilities/v1/abilities/revisions-digest/get-digest
+
+# Run it
+curl -u editor:application-password 'https://example.com/wp-json/wp-abilities/v1/abilities/revisions-digest/get-digest/run?input[period]=day'
+```
+
+From PHP:
+
+```php
+$digest = wp_get_ability( 'revisions-digest/get-digest' )->execute( [ 'period' => 'month' ] );
+```
 
 ### WP-CLI
 
@@ -179,9 +218,58 @@ flowchart TD
     store --> done
 ```
 
-The revision from just before the period is the baseline, so the diff shows everything that changed during the period and nothing older. The baseline never reaches back past the revision that was current when the post became public, and autosaves are ignored. The plugin records that moment when a post is published or has its password removed. For a post with nothing recorded, such as one published before the plugin was activated, the publish date is used instead. A post needs at least two revisions in that window to appear as an edit.
+The revision from just before the period is the baseline, so the diff shows everything that changed during the period and nothing older. The baseline never reaches back past the revision that was current when the post became public, and autosaves are ignored. The plugin records that moment when a post is published or has its password removed. For a post with nothing recorded, such as one published before the plugin was activated, the publish date is used instead. A post needs at least two revisions in that window to appear as an edit. WordPress saves no revision when a post is created already published, as WP-CLI, the REST API and importers do, so before the first edit of such a post the plugin saves its published state as a revision, credited to the post's author. That gives the edit a baseline to diff against. Posts edited before this was in place (1.1.0) still have no baseline for their first edit.
+
+A post published in the period and then edited is listed as an edit, not as new content, with a diff from the version that was published. That keeps edits made after publishing, and who made them, visible. A post published in the period and not edited since is listed as new content.
+
+Each of the three queries (edited, published and trashed posts) returns at most 100 posts, newest first. Posts past that limit are left out of every channel. The widget, emails and WP-CLI say "Up to N more changes are not shown." and the REST API returns the count as `omitted`; the RSS feed and webhook payload are cut off without a note. A post that is both published and edited in the period is counted once. The count is still an upper bound, because not every matching post has a change to show.
+
+Raise or lower the limit with the `revisions_digest_max_posts` filter; `-1` means the ceiling. Each extra post costs a revisions query and a diff when the digest is built, so the limit is capped at 500 posts per query. Change the cap with the `revisions_digest_max_posts_ceiling` filter.
+
+```php
+add_filter( 'revisions_digest_max_posts', function () {
+	return 250;
+} );
+```
 
 Digests are cached in a transient for an hour. The cache is cleared whenever a post is saved or deleted, and `wp revisions-digest flush-cache` clears it by hand.
+
+## Block diffs
+
+A line diff of block content is mostly noise: changing an image's alignment shows the `<!-- wp:image {...} -->` comment and the wrapper markup on both sides. When either side of the diff has blocks, the content is compared block by block instead.
+
+| Change | Shown as |
+| --- | --- |
+| Text edited | A "Paragraph changed" heading, then the old and new text with the changed words highlighted. No delimiters or wrapper markup. |
+| Attribute changed | A heading, then one line per attribute, eg. `Alignment changed from "left" to "center".` Sources, links and alt text in the markup (eg. an image's `src`) count as attributes. |
+| Markup changed, same text and attributes | `Formatting changed.` (eg. a word made bold) |
+| Block added or removed | "Image added" or "Image removed", with the block's text, or its source, alt text and link when it has no text. A block added or removed with its parent is folded into the parent's entry. |
+| Block moved | "Paragraph moved", with the first line of its text. |
+| Nested block changed | The heading names the parents, eg. "Columns › Column › Paragraph changed". Blocks are compared at every depth. |
+| Classic content or a Custom HTML block changed | The line diff of its markup, as before. |
+
+How blocks are paired, since blocks have no stable ID:
+
+1. Both revisions are parsed with `parse_blocks()` and flattened in document order.
+2. Identical blocks at the start and end are set aside, then the longest run of identical blocks in order is paired as unchanged.
+3. An identical block found out of order is a move.
+4. Between the unchanged blocks, two blocks of the same type are one edited block when their words overlap by at least 30%, or when each side has only one block of that type there.
+5. Blocks still left over are tried once more across the whole post, for a block that was edited and moved at once. Blocks with text need a 30% word overlap; blocks without text (eg. images) need to be the only leftover block of their type on each side. These show as "changed" with a "Moved." note.
+6. Anything left is added or removed.
+
+Attributes are compared after flattening and in key order, so `{"level":3}` and `{"level":"3"}`, or the same keys in another order, are not a change. Pairing is greedy, block by block in document order, so with several similar blocks a later block can lose a closer match to an earlier one.
+
+The line diff of the raw content is still used when neither side has blocks, when more than 300 blocks per side are left to pair after step 2 (to keep long posts cheap), and when no block changed but the raw content did, eg. whitespace inside a block's markup.
+
+The widget, email, RSS feed and REST API all show the same rendered diff, so they switch together. The `lines_added` and `lines_removed` counts follow the diff that is shown: with a block diff they count the text lines it shows, so an attribute change or a move adds nothing to them. The title and excerpt diffs are unchanged, and the "made small changes" style descriptions still count changed lines of the raw content.
+
+To keep the line diff everywhere:
+
+```php
+add_filter( 'revisions_digest_block_diffs', '__return_false' );
+```
+
+Cached digests keep the diff they were built with until the cache refreshes (at most an hour), so run `wp revisions-digest flush-cache` after changing these filters.
 
 ## PHP API
 
@@ -209,6 +297,24 @@ Grouping: `Digest::GROUP_BY_POST`, `Digest::GROUP_BY_DATE`, `Digest::GROUP_BY_US
 
 `get_grouped_changes()` returns the same changes with a plain language `description` added, eg. "Sarah made major changes 3 days ago" or "3 authors made 12 changes in the last month".
 
+A fourth argument narrows the digest. Each key is optional, and a missing key leaves that part at the site-wide setting:
+
+```php
+$digest = new Digest(
+	Digest::PERIOD_WEEK,
+	Digest::GROUP_BY_POST,
+	null,
+	[
+		'post_types' => [ 'post' ],          // Only within the site-wide post types.
+		'authors'    => [ 2, 5 ],            // Only changes by these users.
+		'watch'      => [                    // Narrows the site-wide watch list.
+			'post_ids' => [ 12 ],
+			'term_ids' => [ 7 ],
+		],
+	]
+);
+```
+
 `get_changes()` returns the digest for the whole site. `Digest::filter_for_user( $changes, $user_id )` narrows it to the posts a user can edit; the user defaults to the current one.
 
 Function wrappers are available too:
@@ -225,6 +331,12 @@ $changes = \RevisionsDigest\get_digest_with_descriptions( Digest::PERIOD_WEEK, D
 | --- | --- |
 | `revisions_digest_post_types` | Change the post types included in the digest. |
 | `revisions_digest_watch` | Change the watch list (`post_ids` and `term_ids`). |
+| `revisions_digest_subscription_scope` | Change the scope an email subscription's digest is built with (`post_types`, `authors`, `watch`). Receives the scope and the subscription. It can only narrow the digest. |
+| `revisions_digest_block_diffs` | Return `false` to show the line diff of the raw content instead of the [block diff](#block-diffs). Receives the post ID. |
+| `revisions_digest_block_diff_max_blocks` | Change how many blocks per side may be left to pair before the line diff is used instead. Default `300`. |
+| `revisions_digest_max_posts` | Change how many posts each digest query returns (edited, published and trashed are queried separately). Default `100`, at most the ceiling below. `-1` uses the ceiling. |
+| `revisions_digest_max_posts_ceiling` | Change the most posts each digest query may return, whatever `revisions_digest_max_posts` says. Default `500`. |
+| `revisions_digest_widget_limit` | Change how many changes the dashboard widget shows, from 1 to 100. Default `20`. Other channels are not affected. |
 | `revisions_digest_cache_ttl` | Change how long a digest is cached, in seconds. Return `0` to turn caching off. |
 | `revisions_digest_webhook_payload` | Change the JSON body sent to webhooks. |
 | `revisions_digest_pre_resolve_webhook_host` | Short-circuit the plugin's own DNS lookup when checking a webhook host. Core's URL validation still does its own lookup; if that fails for a host this filter resolved to a public address, the URL is kept as unresolved. Mostly useful in tests. |

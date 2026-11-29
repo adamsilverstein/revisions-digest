@@ -51,10 +51,22 @@ use WP_Text_Diff_Renderer_Table;
 const VERSION = '1.0.0';
 
 // Include the Digest helper class.
+require_once __DIR__ . '/includes/class-block-diff.php';
 require_once __DIR__ . '/includes/class-digest.php';
+
+// Include the formatter shared by the REST API and the Abilities API.
+require_once __DIR__ . '/includes/class-change-formatter.php';
+
+// Include the per-subscription scope helpers.
+require_once __DIR__ . '/includes/subscription-scope.php';
 
 // Include the REST controller class.
 require_once __DIR__ . '/includes/class-rest-controller.php';
+
+// Include and register the Abilities API integration.
+require_once __DIR__ . '/includes/class-abilities.php';
+
+Abilities::init();
 
 // Include and register the WP-CLI command.
 require_once __DIR__ . '/includes/class-cli-command.php';
@@ -180,6 +192,9 @@ add_action( 'deleted_post', [ Digest::class, 'flush_cache' ] );
 add_action( 'transition_post_status', [ Digest::class, 'track_status_change' ], 10, 3 );
 add_action( 'wp_after_insert_post', [ Digest::class, 'track_public_state' ], 10, 4 );
 
+// Keep the pre-edit state of posts created without a revision, so their first edit can be diffed.
+add_action( 'pre_post_update', [ Digest::class, 'save_baseline_revision' ], 10, 2 );
+
 // Enqueue dashboard assets.
 add_action( 'admin_enqueue_scripts', __NAMESPACE__ . '\enqueue_dashboard_assets' );
 
@@ -211,13 +226,16 @@ function enqueue_dashboard_assets( string $hook_suffix ): void {
 		true
 	);
 
+	wp_set_script_translations( 'revisions-digest-widget', 'revisions-digest' );
+
 	wp_localize_script(
 		'revisions-digest-widget',
 		'revisionsDigestData',
 		[
-			'restUrl' => rest_url( 'revisions-digest/v1/digest' ),
-			'nonce'   => wp_create_nonce( 'wp_rest' ),
-			'periods' => [
+			'restUrl'     => rest_url( 'revisions-digest/v1/digest' ),
+			'nonce'       => wp_create_nonce( 'wp_rest' ),
+			'widgetLimit' => get_widget_limit(),
+			'periods'     => [
 				Digest::PERIOD_DAY   => __( 'Today', 'revisions-digest' ),
 				Digest::PERIOD_WEEK  => __( 'This Week', 'revisions-digest' ),
 				Digest::PERIOD_MONTH => __( 'This Month', 'revisions-digest' ),
@@ -268,6 +286,46 @@ function enqueue_dashboard_assets( string $hook_suffix ): void {
 }
 
 /**
+ * Get the URL of the revisions screen for a change.
+ *
+ * Only edits have a revision to open: added and removed entries carry the
+ * post itself rather than a revision. The URL compares the earliest and
+ * latest revisions in the period, matching the diff shown for the entry.
+ *
+ * @since 1.1.0
+ *
+ * @param array<mixed> $change A change entry from the digest.
+ * @return string Revision screen URL, or an empty string when there is none
+ *                or the current user cannot edit the post.
+ */
+function get_change_revision_url( array $change ): string {
+	$latest = $change['latest'] ?? null;
+	if ( ! $latest instanceof \WP_Post || ! wp_is_post_revision( $latest ) ) {
+		return '';
+	}
+
+	// Empty when the current user cannot edit the parent post.
+	$latest_url = (string) get_edit_post_link( $latest->ID, 'raw' );
+	if ( '' === $latest_url ) {
+		return '';
+	}
+
+	// Compare the same two revisions the entry's diff spans, when there are two.
+	$earliest = $change['earliest'] ?? null;
+	if ( $earliest instanceof \WP_Post && wp_is_post_revision( $earliest ) && $earliest->ID !== $latest->ID ) {
+		return add_query_arg(
+			[
+				'from' => $earliest->ID,
+				'to'   => $latest->ID,
+			],
+			admin_url( 'revision.php' )
+		);
+	}
+
+	return $latest_url;
+}
+
+/**
  * Dashboard widget callback.
  *
  * @param mixed $no_idea  The object passed to the callback.
@@ -298,20 +356,205 @@ function widget( $no_idea, array $meta_box ): void {
 		<div class="revisions-digest-error" style="display: none;"></div>
 
 		<div class="revisions-digest-results">
-			<?php render_widget_content( Digest::filter_for_user( get_digest_changes() ) ); ?>
+			<?php
+			$digest  = new Digest( get_configured_period() );
+			$changes = Digest::filter_for_user( $digest->get_changes() );
+			$shown   = array_slice( $changes, 0, get_widget_limit() );
+
+			// Everything not shown: entries past the widget limit, plus what the digest left out.
+			render_widget_content( $shown, count( $changes ) - count( $shown ) + $digest->get_omitted_count() );
+			?>
 		</div>
 	</div>
 	<?php
 }
 
 /**
+ * Get the GMT date of the latest change in a digest entry.
+ *
+ * Modified entries use the latest revision in the period. Removed entries use
+ * the post's modified date, which is when it was trashed. Added entries use the
+ * publish date, because publishing a scheduled post leaves its modified date alone.
+ *
+ * @since 1.1.0
+ *
+ * @param array<mixed> $change A change entry from the digest.
+ * @return string GMT date in MySQL format, or an empty string when unknown.
+ */
+function get_change_modified_gmt( array $change ): string {
+	$latest = $change['latest'] ?? null;
+
+	if ( ! $latest instanceof \WP_Post ) {
+		return '';
+	}
+
+	$field = Digest::get_change_date_field( $change ) . '_gmt';
+	$date  = $latest->$field;
+
+	return '0000-00-00 00:00:00' === $date ? '' : $date;
+}
+
+/**
+ * Get a human readable description of how long ago a change was made.
+ *
+ * Computed on every call rather than stored on the entry, because entries
+ * are cached and a stored relative time would go stale.
+ *
+ * @since 1.1.0
+ *
+ * @param array<mixed> $change A change entry from the digest.
+ * @return string Text such as "3 hours ago", or an empty string when unknown.
+ */
+function get_change_time_ago( array $change ): string {
+	$modified_gmt = get_change_modified_gmt( $change );
+	if ( '' === $modified_gmt ) {
+		return '';
+	}
+
+	$modified = strtotime( $modified_gmt . ' +0000' );
+	if ( false === $modified ) {
+		return '';
+	}
+
+	// A date slightly in the future (clock skew) reads as just now, not as "N ago".
+	$now = time();
+
+	/* translators: %s: human readable time difference, eg. "3 hours" */
+	return sprintf( __( '%s ago', 'revisions-digest' ), human_time_diff( min( $modified, $now ), $now ) );
+}
+
+/**
+ * Get the markup for the relative time shown next to an entry's authors.
+ *
+ * @since 1.1.0
+ *
+ * @param array<mixed> $change A change entry from the digest.
+ * @return string Escaped HTML with a leading space, or an empty string when the time is unknown.
+ */
+function get_change_time_html( array $change ): string {
+	$time_ago = get_change_time_ago( $change );
+	if ( '' === $time_ago ) {
+		return '';
+	}
+
+	return sprintf(
+		' <time class="revisions-digest-time" datetime="%1$s">%2$s</time>',
+		esc_attr( mysql_to_rfc3339( get_change_modified_gmt( $change ) ) . '+00:00' ),
+		esc_html( $time_ago )
+	);
+}
+
+/**
+ * Get the line that says who is behind a change.
+ *
+ * Only edits are "changed by" someone. Added and removed entries name the
+ * post author, who wrote the content but did not necessarily publish or
+ * trash it. With no author to name, the line says what kind of change it is.
+ * Matches getSummaryText() in assets/js/widget.js.
+ *
+ * @since 1.1.0
+ *
+ * @param array<mixed>  $change  A change entry from the digest.
+ * @param array<string> $authors Display names of the change's authors.
+ * @return string The unescaped line.
+ */
+function get_change_byline( array $change, array $authors ): string {
+	$type = $change['type'] ?? 'modified';
+
+	if ( empty( $authors ) ) {
+		if ( 'added' === $type ) {
+			return __( 'New content', 'revisions-digest' );
+		}
+		if ( 'removed' === $type ) {
+			return __( 'Removed content', 'revisions-digest' );
+		}
+		return __( 'View changes', 'revisions-digest' );
+	}
+
+	switch ( $type ) {
+		case 'added':
+			/* translators: %l: comma-separated list of author names */
+			return wp_sprintf( __( 'New content by %l', 'revisions-digest' ), $authors );
+		case 'removed':
+			/* translators: %l: comma-separated list of author names */
+			return wp_sprintf( __( 'Removed content by %l', 'revisions-digest' ), $authors );
+		default:
+			/* translators: %l: comma-separated list of author names */
+			return wp_sprintf( __( 'Changed by %l', 'revisions-digest' ), $authors );
+	}
+}
+
+/**
+ * Get the maximum number of changes the dashboard widget shows.
+ *
+ * Never more than 100, the most one REST request returns, so the widget
+ * shows the same entries before and after it reloads them.
+ *
+ * @since 1.1.0
+ *
+ * @return int Maximum number of changes, from 1 to 100.
+ */
+function get_widget_limit(): int {
+	/**
+	 * Filters the maximum number of changes the dashboard widget shows.
+	 *
+	 * The newest changes are shown. The email and WP-CLI output are not
+	 * affected, they list everything in the digest. Values above 100 are
+	 * lowered to 100, and -1 means 100.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param int $limit Maximum number of changes. Default 20.
+	 */
+	$limit = apply_filters( 'revisions_digest_widget_limit', 20 );
+	$limit = is_numeric( $limit ) ? (int) $limit : 20;
+
+	if ( -1 === $limit ) {
+		return 100;
+	}
+
+	return min( 100, max( 1, $limit ) );
+}
+
+/**
+ * Get the notice shown when a digest leaves changes out.
+ *
+ * The count is site-wide and an upper bound, so the wording stays true when
+ * the viewer sees only some of the digest.
+ *
+ * @since 1.1.0
+ *
+ * @param int $omitted Number of changes not shown.
+ * @return string The notice, or an empty string when nothing was left out.
+ */
+function get_omitted_changes_notice( int $omitted ): string {
+	if ( $omitted < 1 ) {
+		return '';
+	}
+
+	return sprintf(
+		/* translators: %s: number of changes */
+		_n(
+			'Up to %s more change is not shown.',
+			'Up to %s more changes are not shown.',
+			$omitted,
+			'revisions-digest'
+		),
+		number_format_i18n( $omitted )
+	);
+}
+
+/**
  * Render the widget content from changes array.
  *
+ * @since 1.1.0 Added the `$omitted` parameter.
+ *
  * @param array $changes Array of changes to render.
+ * @param int   $omitted Optional. Number of changes not shown. Default 0.
  * @return void
  * @phpstan-param list<RevisionsDigestChange> $changes
  */
-function render_widget_content( array $changes ): void {
+function render_widget_content( array $changes, int $omitted = 0 ): void {
 	if ( empty( $changes ) ) {
 		echo '<p class="revisions-digest-empty">';
 		esc_html_e( 'There have been no content changes in this period.', 'revisions-digest' );
@@ -320,13 +563,69 @@ function render_widget_content( array $changes ): void {
 		foreach ( $changes as $change ) {
 			echo '<div class="activity-block">';
 
-			printf(
-				'<h3><a href="%1$s">%2$s</a> <a href="%3$s" class="revisions-digest-edit-link">%4$s</a></h3>',
-				esc_url( get_permalink( $change['post_id'] ) ),
-				esc_html( get_the_title( $change['post_id'] ) ),
-				esc_url( get_edit_post_link( $change['post_id'] ) ),
-				esc_html__( 'Edit', 'revisions-digest' )
-			);
+			// Either URL can be missing, eg. for a post deleted while its cached entry is still served.
+			$post_url     = get_permalink( $change['post_id'] );
+			$edit_url     = get_edit_post_link( $change['post_id'] );
+			$revision_url = get_change_revision_url( $change );
+
+			echo '<h3>';
+			if ( $post_url ) {
+				printf(
+					'<a href="%1$s">%2$s</a>',
+					esc_url( $post_url ),
+					esc_html( get_the_title( $change['post_id'] ) )
+				);
+			} else {
+				echo esc_html( get_the_title( $change['post_id'] ) );
+			}
+			if ( $edit_url ) {
+				printf(
+					' <a href="%1$s" class="revisions-digest-edit-link">%2$s</a>',
+					esc_url( $edit_url ),
+					esc_html__( 'Edit', 'revisions-digest' )
+				);
+			}
+			if ( $revision_url ) {
+				printf(
+					' <a href="%1$s" class="revisions-digest-edit-link revisions-digest-revision-link">%2$s</a>',
+					esc_url( $revision_url ),
+					esc_html__( 'Revisions', 'revisions-digest' )
+				);
+			}
+			echo '</h3>';
+
+			$diffstat       = get_change_diffstat( $change );
+			$diffstat_parts = [];
+
+			if ( $diffstat['added'] > 0 ) {
+				$diffstat_parts[] = sprintf(
+					'<span class="revisions-digest-added">%s</span>',
+					esc_html(
+						sprintf(
+							/* translators: %s: number of lines added */
+							_n( '%s line added', '%s lines added', $diffstat['added'], 'revisions-digest' ),
+							number_format_i18n( $diffstat['added'] )
+						)
+					)
+				);
+			}
+
+			if ( $diffstat['removed'] > 0 ) {
+				$diffstat_parts[] = sprintf(
+					'<span class="revisions-digest-removed">%s</span>',
+					esc_html(
+						sprintf(
+							/* translators: %s: number of lines removed */
+							_n( '%s line removed', '%s lines removed', $diffstat['removed'], 'revisions-digest' ),
+							number_format_i18n( $diffstat['removed'] )
+						)
+					)
+				);
+			}
+
+			if ( ! empty( $diffstat_parts ) ) {
+				echo '<p class="revisions-digest-diffstat">' . implode( ' ', $diffstat_parts ) . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+			}
 
 			$authors = array_filter(
 				array_map(
@@ -342,23 +641,16 @@ function render_widget_content( array $changes ): void {
 				)
 			);
 
-			if ( empty( $authors ) ) {
-				// No author could be resolved, so there is nobody to name.
-				$changes_by = __( 'View changes', 'revisions-digest' );
-			} else {
-				/* translators: %l: comma-separated list of author names */
-				$changes_by = wp_sprintf(
-					__( 'Changed by %l', 'revisions-digest' ),
-					$authors
-				);
-			}
+			$change_type = $change['type'] ?? 'modified';
+
+			$changes_by = get_change_byline( $change, $authors );
 			echo '<details class="revisions-digest-details">';
 			printf(
-				'<summary>%1$s</summary>',
-				esc_html( $changes_by )
+				'<summary>%1$s%2$s</summary>',
+				esc_html( $changes_by ),
+				get_change_time_html( $change ) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 			);
 
-			$change_type = $change['type'] ?? 'modified';
 			if ( 'added' === $change_type ) {
 				echo '<p class="revisions-digest-status">' . esc_html__( 'New content published in this period.', 'revisions-digest' ) . '</p>';
 			} elseif ( 'removed' === $change_type ) {
@@ -391,10 +683,32 @@ function render_widget_content( array $changes ): void {
 		}
 	}
 
+	if ( $omitted > 0 ) {
+		echo '<p class="revisions-digest-omitted">' . esc_html( get_omitted_changes_notice( $omitted ) ) . '</p>';
+	}
+
 	// Email subscription section.
 	if ( current_user_can_view_digest() ) {
 		render_subscription_section();
 	}
+}
+
+/**
+ * Get the lines added and removed for a change.
+ *
+ * The counts are stored on the entry when the digest is computed. Entries
+ * cached before the counts existed report zero for both.
+ *
+ * @since 1.1.0
+ *
+ * @param array<mixed> $change A change entry from the digest.
+ * @return array{added: int, removed: int} Line counts.
+ */
+function get_change_diffstat( array $change ): array {
+	return [
+		'added'   => is_numeric( $change['lines_added'] ?? null ) ? (int) $change['lines_added'] : 0,
+		'removed' => is_numeric( $change['lines_removed'] ?? null ) ? (int) $change['lines_removed'] : 0,
+	];
 }
 
 /**
@@ -448,6 +762,7 @@ function render_subscription_form( string $default_email, string $nonce ): void 
 				<option value="monthly"><?php esc_html_e( 'Monthly', 'revisions-digest' ); ?></option>
 			</select>
 		</p>
+		<?php render_subscription_scope_fields( 'revisions-digest' ); ?>
 		<p>
 			<button type="submit" class="button button-primary"><?php esc_html_e( 'Subscribe', 'revisions-digest' ); ?></button>
 		</p>
@@ -481,11 +796,12 @@ function render_subscription_list( array $subscriptions, string $nonce ): void {
 				<li data-id="<?php echo esc_attr( $id ); ?>">
 					<span class="subscription-email"><?php echo esc_html( get_subscription_recipient( $subscription ) ); ?></span>
 					<span class="subscription-frequency">(<?php echo esc_html( $frequency_labels[ $subscription['frequency'] ] ?? $subscription['frequency'] ); ?>)</span>
+					<span class="subscription-scope"><?php echo esc_html( get_subscription_scope_summary( $subscription ) ); ?></span>
 					<?php if ( get_subscription_owner_id( $subscription ) !== $current_user_id ) : ?>
 						<span class="subscription-owner"><?php echo esc_html( get_subscription_owner_label( $subscription ) ); ?></span>
 					<?php endif; ?>
 					<span class="subscription-actions">
-						<a href="#" class="edit-subscription" data-id="<?php echo esc_attr( $id ); ?>" data-email="<?php echo esc_attr( get_subscription_recipient( $subscription ) ); ?>" data-frequency="<?php echo esc_attr( $subscription['frequency'] ); ?>"><?php esc_html_e( 'Edit', 'revisions-digest' ); ?></a>
+						<a href="#" class="edit-subscription" data-id="<?php echo esc_attr( $id ); ?>" data-email="<?php echo esc_attr( get_subscription_recipient( $subscription ) ); ?>" data-frequency="<?php echo esc_attr( $subscription['frequency'] ); ?>" data-scope="<?php echo esc_attr( (string) wp_json_encode( get_subscription_scope( $subscription ) ) ); ?>"><?php esc_html_e( 'Edit', 'revisions-digest' ); ?></a>
 						|
 						<a href="#" class="delete-subscription" data-id="<?php echo esc_attr( $id ); ?>"><?php esc_html_e( 'Delete', 'revisions-digest' ); ?></a>
 						|
@@ -514,6 +830,7 @@ function render_subscription_list( array $subscriptions, string $nonce ): void {
 					<option value="monthly"><?php esc_html_e( 'Monthly', 'revisions-digest' ); ?></option>
 				</select>
 			</p>
+			<?php render_subscription_scope_fields( 'edit-subscription' ); ?>
 			<p>
 				<button type="submit" class="button button-primary"><?php esc_html_e( 'Update', 'revisions-digest' ); ?></button>
 				<button type="button" class="button cancel-edit"><?php esc_html_e( 'Cancel', 'revisions-digest' ); ?></button>
@@ -532,12 +849,14 @@ function render_subscription_list( array $subscriptions, string $nonce ): void {
  *     @type array ...$0 {
  *         Data about the changes
  *
- *         @type int       $post_id  The post ID
- *         @type WP_Post   $earliest The earliest revision.
- *         @type WP_Post   $latest   The latest revision.
- *         @type Text_Diff $diff     The diff object.
- *         @type string    $rendered The rendered diff.
- *         @type int[]     $authors  The IDs of authors of the changes.
+ *         @type int       $post_id       The post ID
+ *         @type WP_Post   $earliest      The earliest revision.
+ *         @type WP_Post   $latest        The latest revision.
+ *         @type Text_Diff $diff          The diff object.
+ *         @type string    $rendered      The rendered diff.
+ *         @type int[]     $authors       The IDs of authors of the changes.
+ *         @type int       $lines_added   Lines added across the content, title and excerpt.
+ *         @type int       $lines_removed Lines removed across the content, title and excerpt.
  *     }
  * }
  * @phpstan-return list<RevisionsDigestChange>
@@ -686,7 +1005,9 @@ function get_subscription( string $id ): ?array {
  *
  *     @type string $email      The email address.
  *     @type string $frequency  The frequency (daily, weekly, monthly).
- *     @type array  $post_types The post types to include.
+ *     @type array  $scope      Optional. Narrows the digest, see sanitize_subscription_scope().
+ *                              Empty parts fall back to the site-wide settings. Since 1.2.0.
+ *     @type array  $post_types Optional. Shorthand for the scope's post types.
  *     @type int    $user_id    The ID of the user who owns the subscription. Defaults to the
  *                              current user. Code that runs without a logged-in user, such as
  *                              WP-CLI, must pass it.
@@ -712,7 +1033,14 @@ function add_email_subscription( array $data ) {
 		return $allowed;
 	}
 
-	$post_types = $data['post_types'] ?? [ 'page' ];
+	$scope = $data['scope'] ?? [];
+	if ( isset( $data['post_types'] ) && is_array( $scope ) ) {
+		$scope['post_types'] = $data['post_types'];
+	}
+	$scope = sanitize_subscription_scope( $scope, $user_id );
+	if ( is_wp_error( $scope ) ) {
+		return $scope;
+	}
 
 	if ( count( get_user_subscription_ids( $user_id ) ) >= get_max_subscriptions_per_user( $user_id ) ) {
 		return new WP_Error( 'subscription_limit', __( 'You have reached the maximum number of subscriptions.', 'revisions-digest' ) );
@@ -722,12 +1050,12 @@ function add_email_subscription( array $data ) {
 	$id            = 'sub_' . wp_generate_password( 12, false );
 
 	$subscriptions[ $id ] = [
-		'email'      => $email,
-		'frequency'  => $frequency,
-		'post_types' => $post_types,
-		'created'    => time(),
-		'last_sent'  => 0,
-		'user_id'    => $user_id,
+		'email'     => $email,
+		'frequency' => $frequency,
+		'scope'     => $scope,
+		'created'   => time(),
+		'last_sent' => 0,
+		'user_id'   => $user_id,
 	];
 
 	if ( ! update_option( 'revisions_digest_subscriptions', $subscriptions, false ) ) {
@@ -776,8 +1104,21 @@ function update_email_subscription( string $id, array $data ) {
 		}
 	}
 
-	if ( isset( $data['post_types'] ) ) {
-		$subscriptions[ $id ]['post_types'] = array_map( 'sanitize_text_field', $data['post_types'] );
+	if ( isset( $data['scope'] ) || isset( $data['post_types'] ) ) {
+		$scope = $data['scope'] ?? get_subscription_scope( $subscriptions[ $id ] );
+		if ( isset( $data['post_types'] ) && is_array( $scope ) ) {
+			$scope['post_types'] = $data['post_types'];
+		}
+
+		$scope = sanitize_subscription_scope( $scope, get_subscription_owner_id( $subscriptions[ $id ] ), get_subscription_scope( $subscriptions[ $id ] ) );
+		if ( is_wp_error( $scope ) ) {
+			return $scope;
+		}
+
+		$subscriptions[ $id ]['scope'] = $scope;
+
+		// Before 1.2.0 every subscription stored the default post types here, unused.
+		unset( $subscriptions[ $id ]['post_types'] );
 	}
 
 	if ( isset( $data['last_sent'] ) ) {
@@ -1575,7 +1916,7 @@ function build_webhook_payload( array $changes ): array {
 			'post_id' => (int) $change['post_id'],
 			'title'   => $latest instanceof \WP_Post ? $latest->post_title : '',
 			'link'    => get_edit_post_link( (int) $change['post_id'], 'raw' ) ?? '',
-			'authors' => count( (array) ( $change['authors'] ?? [] ) ),
+			'authors' => count( Digest::get_author_names( (array) ( $change['authors'] ?? [] ) ) ),
 		];
 	}
 
@@ -1892,21 +2233,29 @@ function get_digest_changes_for_timeframe( string $timeframe ): array {
  * Get digest changes made since a timestamp.
  *
  * @since 1.0.0
+ * @since 1.1.0 Added the `$omitted` parameter.
+ * @since 1.2.0 Added the `$scope` parameter.
  *
- * @param int  $timestamp The Unix timestamp the digest starts at.
- * @param bool $use_cache Optional. Whether to read and write the digest cache. Default true.
+ * @param int          $timestamp The Unix timestamp the digest starts at.
+ * @param bool         $use_cache Optional. Whether to read and write the digest cache. Default true.
+ * @param int          $omitted   Optional. Set to the number of changes left out of the digest,
+ *                                from Digest::get_omitted_count(). Passed by reference.
+ * @param array<mixed> $scope     Optional. Narrows the digest, see Digest::normalize_scope().
  * @return array<int|string, mixed> Array of changes.
  */
-function get_digest_changes_since( int $timestamp, bool $use_cache = true ): array {
-	$digest = new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_POST, $timestamp );
+function get_digest_changes_since( int $timestamp, bool $use_cache = true, int &$omitted = 0, array $scope = [] ): array {
+	$digest = new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_POST, $timestamp, $scope );
 
-	if ( $use_cache ) {
-		return $digest->get_changes();
+	if ( ! $use_cache ) {
+		add_filter( 'revisions_digest_cache_ttl', '__return_zero', PHP_INT_MAX );
 	}
 
-	add_filter( 'revisions_digest_cache_ttl', '__return_zero', PHP_INT_MAX );
 	$changes = $digest->get_changes();
-	remove_filter( 'revisions_digest_cache_ttl', '__return_zero', PHP_INT_MAX );
+	$omitted = $digest->get_omitted_count();
+
+	if ( ! $use_cache ) {
+		remove_filter( 'revisions_digest_cache_ttl', '__return_zero', PHP_INT_MAX );
+	}
 
 	return $changes;
 }
@@ -1914,18 +2263,25 @@ function get_digest_changes_since( int $timestamp, bool $use_cache = true ): arr
 /**
  * Get the changes to email for a subscription.
  *
- * The digest is narrowed to the posts the subscription's owner can edit, so an
- * email never shows more than its owner sees in the dashboard widget.
+ * The digest is narrowed to the subscription's scope and to the posts the
+ * subscription's owner can edit, so an email never shows more than its owner
+ * sees in the dashboard widget.
  *
  * @since 1.0.0
+ * @since 1.1.0 Added the `$omitted` parameter.
+ * @since 1.2.0 Applies the subscription's scope.
  *
  * @param array<mixed> $subscription The subscription data.
  * @param int          $timestamp    The Unix timestamp the digest starts at.
  * @param bool         $use_cache    Optional. Whether to read and write the digest cache. Default true.
+ * @param int          $omitted      Optional. Set to the number of changes left out of the digest.
+ *                                   The count is site-wide, not narrowed to the owner. Passed by reference.
  * @return array<int|string, mixed> Array of changes.
  */
-function get_subscription_changes( array $subscription, int $timestamp, bool $use_cache = true ): array {
-	return Digest::filter_for_user( get_digest_changes_since( $timestamp, $use_cache ), get_subscription_owner_id( $subscription ) );
+function get_subscription_changes( array $subscription, int $timestamp, bool $use_cache = true, int &$omitted = 0 ): array {
+	$changes = get_digest_changes_since( $timestamp, $use_cache, $omitted, get_subscription_digest_scope( $subscription ) );
+
+	return Digest::filter_for_user( $changes, get_subscription_owner_id( $subscription ) );
 }
 
 /**
@@ -2013,12 +2369,15 @@ function get_email_subject( int $changes_count ): string {
 /**
  * Generate HTML email content.
  *
+ * @since 1.1.0 Added the `$omitted` parameter.
+ *
  * @param array  $changes         The array of changes.
  * @param string $unsubscribe_url Optional unsubscribe URL.
+ * @param int    $omitted         Optional. Number of changes left out of the digest. Default 0.
  * @return string The HTML email content.
  * @phpstan-param list<RevisionsDigestChange> $changes
  */
-function get_email_content( array $changes, string $unsubscribe_url = '' ): string {
+function get_email_content( array $changes, string $unsubscribe_url = '', int $omitted = 0 ): string {
 	$site_name = get_bloginfo( 'name' );
 	$site_url  = home_url();
 
@@ -2085,11 +2444,22 @@ function get_email_content( array $changes, string $unsubscribe_url = '' ): stri
 		}
 		table.diff del {
 			background-color: #faa;
-			text-decoration: none;
+			text-decoration: line-through;
 		}
 		table.diff ins {
 			background-color: #afa;
-			text-decoration: none;
+			text-decoration: underline;
+		}
+		table.diff .revisions-digest-block-heading {
+			background-color: #f0f0f1;
+			font-weight: 600;
+			text-align: left;
+			padding: 5px 10px;
+			border: 1px solid #ddd;
+		}
+		table.diff .revisions-digest-block-note {
+			color: #50575e;
+			font-style: italic;
 		}
 		.footer {
 			margin-top: 40px;
@@ -2140,13 +2510,7 @@ function get_email_content( array $changes, string $unsubscribe_url = '' ): stri
 				<?php if ( ! empty( $authors ) ) : ?>
 				<p class="authors">
 					<?php
-					echo esc_html(
-						wp_sprintf(
-						/* translators: %l: comma-separated list of author names */
-							__( 'Changed by %l', 'revisions-digest' ),
-							$authors
-						)
-					);
+					echo esc_html( get_change_byline( $change, $authors ) );
 					?>
 				</p>
 				<?php endif; ?>
@@ -2180,6 +2544,10 @@ function get_email_content( array $changes, string $unsubscribe_url = '' ): stri
 				<?php endif; ?>
 			</div>
 		<?php endforeach; ?>
+	<?php endif; ?>
+
+	<?php if ( $omitted > 0 ) : ?>
+		<p><?php echo esc_html( get_omitted_changes_notice( $omitted ) ); ?></p>
 	<?php endif; ?>
 
 	<div class="footer">
@@ -2221,10 +2589,11 @@ function send_digest_email( string $subscription_id ): bool {
 	 * window never recurs, so the digest is not cached.
 	 */
 	$now         = time();
-	$changes     = get_subscription_changes( $subscription, get_subscription_window_start( $subscription ), false );
+	$omitted     = 0;
+	$changes     = get_subscription_changes( $subscription, get_subscription_window_start( $subscription ), false, $omitted );
 	$subject     = get_email_subject( count( $changes ) );
 	$unsubscribe = get_unsubscribe_url( $subscription_id );
-	$content     = get_email_content( $changes, $unsubscribe );
+	$content     = get_email_content( $changes, $unsubscribe, $omitted );
 
 	$headers = [
 		'Content-Type: text/html; charset=UTF-8',
@@ -2256,10 +2625,14 @@ add_action(
 		$email     = isset( $_POST['email'] ) ? sanitize_email( wp_unslash( $_POST['email'] ) ) : '';
 		$frequency = isset( $_POST['frequency'] ) ? sanitize_text_field( wp_unslash( $_POST['frequency'] ) ) : 'weekly';
 
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Validated by sanitize_subscription_scope().
+		$scope = get_submitted_subscription_scope( wp_unslash( $_POST ) );
+
 		$result = add_email_subscription(
 			[
 				'email'     => $email,
 				'frequency' => $frequency,
+				'scope'     => $scope ?? [],
 			]
 		);
 
@@ -2274,12 +2647,13 @@ add_action(
 		}
 
 		wp_send_json_success(
-			[
-				'message'   => __( 'Subscription added successfully.', 'revisions-digest' ),
-				'id'        => $result,
-				'email'     => get_subscription_recipient( $stored ),
-				'frequency' => $stored['frequency'] ?? '',
-			]
+			array_merge(
+				[
+					'message' => __( 'Subscription added successfully.', 'revisions-digest' ),
+					'id'      => $result,
+				],
+				get_subscription_response_fields( $stored )
+			)
 		);
 	}
 );
@@ -2329,6 +2703,12 @@ add_action(
 			$data['frequency'] = $frequency;
 		}
 
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Validated by sanitize_subscription_scope().
+		$scope = get_submitted_subscription_scope( wp_unslash( $_POST ) );
+		if ( null !== $scope ) {
+			$data['scope'] = keep_hidden_scope_values( $scope, get_subscription_scope( get_subscription( $id ) ), get_current_user_id() );
+		}
+
 		$result = update_email_subscription( $id, $data );
 
 		if ( is_wp_error( $result ) ) {
@@ -2339,12 +2719,13 @@ add_action(
 		$stored = get_subscription( $id ) ?? [];
 
 		wp_send_json_success(
-			[
-				'message'   => __( 'Subscription updated successfully.', 'revisions-digest' ),
-				'id'        => $id,
-				'email'     => get_subscription_recipient( $stored ),
-				'frequency' => $stored['frequency'] ?? '',
-			]
+			array_merge(
+				[
+					'message' => __( 'Subscription updated successfully.', 'revisions-digest' ),
+					'id'      => $id,
+				],
+				get_subscription_response_fields( $stored )
+			)
 		);
 	}
 );
@@ -2655,10 +3036,11 @@ add_action(
 		}
 
 		// Send the email without updating last_sent so scheduled digests are not affected.
-		$changes   = get_subscription_changes( $subscription, get_test_email_window_start( $subscription['frequency'] ) );
+		$omitted   = 0;
+		$changes   = get_subscription_changes( $subscription, get_test_email_window_start( $subscription['frequency'] ), true, $omitted );
 		$subject   = get_email_subject( count( $changes ) );
 		$unsub_url = get_unsubscribe_url( $id );
-		$content   = get_email_content( $changes, $unsub_url );
+		$content   = get_email_content( $changes, $unsub_url, $omitted );
 		$headers   = [ 'Content-Type: text/html; charset=UTF-8' ];
 
 		$sent = wp_mail( get_subscription_recipient( $subscription ), $subject, $content, $headers );

@@ -86,6 +86,12 @@ class CLI_Command {
 			$rows,
 			[ 'post_id', 'title', 'authors', 'modified' ]
 		);
+
+		// A warning goes to STDERR, so it does not break JSON or CSV output.
+		$omitted = $digest->get_omitted_count();
+		if ( $omitted > 0 ) {
+			\WP_CLI::warning( get_omitted_changes_notice( $omitted ) );
+		}
 	}
 
 	/**
@@ -122,7 +128,7 @@ class CLI_Command {
 			$rows[] = [
 				'post_id'  => (int) ( $change['post_id'] ?? 0 ),
 				'title'    => $latest instanceof \WP_Post ? $latest->post_title : '',
-				'authors'  => count( (array) ( $change['authors'] ?? [] ) ),
+				'authors'  => count( Digest::get_author_names( (array) ( $change['authors'] ?? [] ) ) ),
 				'modified' => $latest instanceof \WP_Post ? $latest->post_modified : '',
 			];
 		}

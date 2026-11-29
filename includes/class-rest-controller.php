@@ -52,6 +52,7 @@ class REST_Controller extends WP_REST_Controller {
 					'permission_callback' => [ $this, 'get_items_permissions_check' ],
 					'args'                => $this->get_collection_params(),
 				],
+				'schema' => [ $this, 'get_public_item_schema' ],
 			]
 		);
 	}
@@ -100,63 +101,14 @@ class REST_Controller extends WP_REST_Controller {
 		$all_changes = Digest::filter_for_user( $digest->get_changes() );
 
 		// Flatten grouped results into a flat list for pagination.
-		// Non-default group_by modes return associative arrays of arrays.
-		$flat_changes = [];
-		foreach ( $all_changes as $key => $value ) {
-			if ( isset( $value['post_id'] ) ) {
-				// Already a flat change item.
-				$flat_changes[] = $value;
-			} else {
-				// Grouped bucket — merge individual changes, tagging with group key.
-				foreach ( $value as $change ) {
-					$change['group'] = $key;
-					$flat_changes[]  = $change;
-				}
-			}
-		}
+		$flat_changes = Change_Formatter::flatten( $all_changes );
 
 		$total   = count( $flat_changes );
 		$pages   = (int) ceil( $total / $per_page );
 		$offset  = ( $page - 1 ) * $per_page;
 		$changes = array_slice( $flat_changes, $offset, $per_page );
 
-		$response_data = [];
-
-		foreach ( $changes as $change ) {
-			$authors = array_filter(
-				array_map(
-					function ( int $user_id ) {
-						$user = get_userdata( $user_id );
-						if ( ! $user ) {
-								return false;
-						}
-
-						return [
-							'id'           => $user_id,
-							'display_name' => $user->display_name,
-						];
-					},
-					$change['authors']
-				)
-			);
-
-			$item = [
-				'post_id'          => $change['post_id'],
-				'post_title'       => get_the_title( $change['post_id'] ),
-				'post_url'         => get_permalink( $change['post_id'] ),
-				'edit_url'         => get_edit_post_link( $change['post_id'], 'raw' ),
-				'rendered'         => $change['rendered'],
-				'title_rendered'   => $change['title_rendered'] ?? '',
-				'excerpt_rendered' => $change['excerpt_rendered'] ?? '',
-				'authors'          => array_values( $authors ),
-			];
-
-			if ( isset( $change['group'] ) ) {
-				$item['group'] = $change['group'];
-			}
-
-			$response_data[] = $item;
-		}
+		$response_data = Change_Formatter::format_all( $changes );
 
 		$response = new WP_REST_Response(
 			[
@@ -164,6 +116,8 @@ class REST_Controller extends WP_REST_Controller {
 				'group_by' => $group_by,
 				'changes'  => $response_data,
 				'count'    => count( $response_data ),
+				'total'    => $total,
+				'omitted'  => $digest->get_omitted_count(),
 			],
 			200
 		);
@@ -172,6 +126,85 @@ class REST_Controller extends WP_REST_Controller {
 		$response->header( 'X-WP-TotalPages', (string) $pages );
 
 		return $response;
+	}
+
+	/**
+	 * Get the schema for the digest response.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @return array<string, mixed> Item schema data.
+	 */
+	public function get_item_schema(): array {
+		if ( ! $this->schema ) {
+			$this->schema = $this->get_base_schema();
+		}
+
+		/**
+		 * Schema with any registered additional fields.
+		 *
+		 * @var array<string, mixed> $schema
+		 */
+		$schema = $this->add_additional_fields_schema( $this->schema );
+
+		return $schema;
+	}
+
+	/**
+	 * Get the digest response schema, before additional fields are added.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @return array<string, mixed> Schema data.
+	 */
+	private function get_base_schema(): array {
+		return [
+			'$schema'    => 'http://json-schema.org/draft-04/schema#',
+			'title'      => 'revisions-digest',
+			'type'       => 'object',
+			'properties' => [
+				'period'   => [
+					'description' => __( 'Time period covered by the digest.', 'revisions-digest' ),
+					'type'        => 'string',
+					'enum'        => Digest::PERIODS,
+					'context'     => [ 'view' ],
+					'readonly'    => true,
+				],
+				'group_by' => [
+					'description' => __( 'How the changes are grouped.', 'revisions-digest' ),
+					'type'        => 'string',
+					'enum'        => Digest::GROUPINGS,
+					'context'     => [ 'view' ],
+					'readonly'    => true,
+				],
+				'changes'  => [
+					'description' => __( 'Content changes in the period.', 'revisions-digest' ),
+					'type'        => 'array',
+					'context'     => [ 'view' ],
+					'readonly'    => true,
+					'items'       => Change_Formatter::get_item_schema(),
+				],
+				'count'    => [
+					'description' => __( 'Number of changes in this page of results.', 'revisions-digest' ),
+					'type'        => 'integer',
+					'context'     => [ 'view' ],
+					'readonly'    => true,
+				],
+				'total'    => [
+					'description' => __( 'Number of changes across all pages of results.', 'revisions-digest' ),
+					'type'        => 'integer',
+					'context'     => [ 'view' ],
+					'readonly'    => true,
+				],
+				'omitted'  => [
+					'description' => __( 'Upper bound on the changes left out of the digest because a query reached its limit. Counted for the whole site.', 'revisions-digest' ),
+					'type'        => 'integer',
+					'minimum'     => 0,
+					'context'     => [ 'view' ],
+					'readonly'    => true,
+				],
+			],
+		];
 	}
 
 	/**
@@ -188,11 +221,7 @@ class REST_Controller extends WP_REST_Controller {
 				'description'       => __( 'Time period for the digest.', 'revisions-digest' ),
 				'type'              => 'string',
 				'default'           => Digest::PERIOD_WEEK,
-				'enum'              => [
-					Digest::PERIOD_DAY,
-					Digest::PERIOD_WEEK,
-					Digest::PERIOD_MONTH,
-				],
+				'enum'              => Digest::PERIODS,
 				'sanitize_callback' => 'rest_sanitize_request_arg',
 				'validate_callback' => 'rest_validate_request_arg',
 			],
@@ -200,12 +229,7 @@ class REST_Controller extends WP_REST_Controller {
 				'description'       => __( 'How to group the results.', 'revisions-digest' ),
 				'type'              => 'string',
 				'default'           => Digest::GROUP_BY_POST,
-				'enum'              => [
-					Digest::GROUP_BY_POST,
-					Digest::GROUP_BY_DATE,
-					Digest::GROUP_BY_USER,
-					Digest::GROUP_BY_TAXONOMY,
-				],
+				'enum'              => Digest::GROUPINGS,
 				'sanitize_callback' => 'rest_sanitize_request_arg',
 				'validate_callback' => 'rest_validate_request_arg',
 			],
