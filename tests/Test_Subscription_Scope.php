@@ -623,6 +623,69 @@ class Test_Subscription_Scope extends TestCase {
 		remove_all_filters( 'revisions_digest_watch' );
 	}
 
+	public function test_scoped_digest_respects_the_query_limit(): void {
+		$this->edited_post( 'page', self::$users['editor'], 'limit-one' );
+		$this->edited_post( 'page', self::$users['editor'], 'limit-two' );
+		$this->edited_post( 'post', self::$users['editor'], 'limit-post' );
+		add_filter(
+			'revisions_digest_max_posts',
+			static function (): int {
+				return 1;
+			}
+		);
+
+		$id      = $this->subscribe( self::$users['administrator'], [ 'post_types' => [ 'page' ] ] );
+		$omitted = 0;
+		$changes = get_subscription_changes( get_subscription( $id ), strtotime( '-1 day' ), false, $omitted );
+
+		$this->assertCount( 1, $changes );
+		$this->assertSame( 'page', get_post_type( $changes[0]['post_id'] ) );
+		$this->assertSame( 1, $omitted, 'Only the other page counts as left out, not the post outside the scope.' );
+
+		remove_all_filters( 'revisions_digest_max_posts' );
+	}
+
+	public function test_scope_watch_list_is_applied_before_the_query_limit(): void {
+		$watched = $this->edited_post( 'page', self::$users['editor'], 'watched-older' );
+		$this->edited_post( 'page', self::$users['editor'], 'unwatched-newer' );
+		add_filter(
+			'revisions_digest_max_posts',
+			static function (): int {
+				return 1;
+			}
+		);
+
+		$id      = $this->subscribe( self::$users['administrator'], [ 'post_ids' => [ $watched ] ] );
+		$omitted = 0;
+		$changes = get_subscription_changes( get_subscription( $id ), strtotime( '-1 day' ), false, $omitted );
+
+		$this->assertSame( [ $watched ], array_map( 'intval', wp_list_pluck( $changes, 'post_id' ) ), 'A newer unwatched post does not use up the limit.' );
+		$this->assertSame( 0, $omitted );
+
+		remove_all_filters( 'revisions_digest_max_posts' );
+	}
+
+	public function test_both_watch_lists_are_applied_before_the_query_limit(): void {
+		$term_id = self::factory()->category->create();
+		$both    = $this->edited_post( 'post', self::$users['editor'], 'on-both' );
+		$site    = $this->edited_post( 'post', self::$users['editor'], 'site-list-only' );
+		wp_set_post_categories( $both, [ $term_id ] );
+		update_option( 'revisions_digest_watch', [ 'post_ids' => [ $site, $both ], 'term_ids' => [] ] );
+		Digest::flush_cache();
+		add_filter(
+			'revisions_digest_max_posts',
+			static function (): int {
+				return 1;
+			}
+		);
+
+		$id = $this->subscribe( self::$users['administrator'], [ 'term_ids' => [ $term_id ] ] );
+
+		$this->assertSame( [ $both ], $this->digest_post_ids( $id ) );
+
+		remove_all_filters( 'revisions_digest_max_posts' );
+	}
+
 	public function test_two_subscriptions_get_different_digests(): void {
 		$page = $this->edited_post( 'page', self::$users['editor'], 'two-page' );
 		$post = $this->edited_post( 'post', self::$users['editor'], 'two-post' );
