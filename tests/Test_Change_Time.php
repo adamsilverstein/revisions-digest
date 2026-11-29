@@ -268,6 +268,45 @@ class Test_Change_Time extends TestCase {
 		$this->assertSame( gmdate( 'Y-m-d\TH:i:s', $modified ), $data['changes'][0]['modified_gmt'] );
 	}
 
+	/**
+	 * A post deleted while its cached entry is still served has no permalink.
+	 */
+	public function test_rest_response_has_null_urls_for_a_deleted_post(): void {
+		global $wp_rest_server, $wpdb;
+		$wp_rest_server = new WP_REST_Server();
+		do_action( 'rest_api_init' );
+
+		$page_id = $this->create_changed_page( strtotime( '-3 hours' ) );
+		( new Digest() )->get_changes();
+
+		// Remove the row directly, so the cached digest is not flushed.
+		$wpdb->delete( $wpdb->posts, [ 'ID' => $page_id ] );
+		clean_post_cache( $page_id );
+
+		$data = $wp_rest_server->dispatch( new WP_REST_Request( 'GET', '/revisions-digest/v1/digest' ) )->get_data();
+		$this->assertIsArray( $data );
+
+		$change = $this->entry_for( $data['changes'], $page_id );
+
+		$this->assertNotNull( $change );
+		$this->assertNull( $change['post_url'] );
+		$this->assertNull( $change['edit_url'] );
+	}
+
+	public function test_rest_schema_allows_null_urls(): void {
+		global $wp_rest_server;
+		$wp_rest_server = new WP_REST_Server();
+		do_action( 'rest_api_init' );
+
+		$data = $wp_rest_server->dispatch( new WP_REST_Request( 'OPTIONS', '/revisions-digest/v1/digest' ) )->get_data();
+		$this->assertIsArray( $data );
+
+		$properties = $data['schema']['properties']['changes']['items']['properties'];
+
+		$this->assertSame( [ 'string', 'null' ], $properties['post_url']['type'] );
+		$this->assertSame( [ 'string', 'null' ], $properties['edit_url']['type'] );
+	}
+
 	public function test_rest_schema_describes_time_fields(): void {
 		global $wp_rest_server;
 		$wp_rest_server = new WP_REST_Server();
