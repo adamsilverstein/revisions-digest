@@ -58,7 +58,7 @@ Pages only, by default. Choose other post types under Settings > Reading > Revis
 
 = A page I edited is not in the digest. Why? =
 
-Digests are cached for up to an hour and refreshed when content is saved, so check the selected period first. An edit also needs revisions to compare: if revisions are disabled, or limited to a single revision with `WP_POST_REVISIONS`, there is nothing to build a diff from.
+Digests are cached for up to an hour and refreshed when content is saved, so check the selected period first. An edit also needs revisions to compare: if revisions are disabled, or limited to a single revision with `WP_POST_REVISIONS`, there is nothing to build a diff from. The first edit of a page created before version 1.1.0 with WP-CLI, the REST API or an importer has no earlier revision either; later edits are shown.
 
 = Who can see the digest? =
 
@@ -92,6 +92,12 @@ Only to the webhook URLs you add yourself, and to the email addresses that subsc
 2. The Revisions Digest settings on the Reading settings screen.
 
 == Changelog ==
+
+= 1.1.0 =
+
+* Fix: the first edit of a page created already published, eg. with WP-CLI, the REST API or an importer, now appears in the digest.
+* Fix: newly published and trashed pages read "New content by" and "Removed content by" instead of "Changed by".
+* REST API: each change includes its `type`.
 
 = 1.0.0 =
 
