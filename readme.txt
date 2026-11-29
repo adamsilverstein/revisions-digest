@@ -110,7 +110,7 @@ Only to the webhook URLs you add yourself, and to the email addresses that subsc
 = 1.2.0 =
 
 * New Content Changes screen under Dashboard, with side-by-side diffs, filters for period, content type and author, grouping and pagination. The dashboard widget links to it.
-* REST API: new `post_type`, `author` and `split_view` parameters, and `post_type`, `type` and `group_label` fields on each change.
+* REST API: new `post_type`, `author` and `split_view` parameters, and `post_type` and `group_label` fields on each change.
 * Each email subscription can choose its own scope: content types, authors, and watched posts and terms. Subscriptions with no scope keep using the site-wide settings.
 * Show block-aware diffs: changed text without block markup, attribute changes in words, and added, removed and moved blocks. Classic content keeps the line diff. Turn it off with the `revisions_digest_block_diffs` filter.
 * Add `diff_format` to REST API changes.
