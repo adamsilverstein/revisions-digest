@@ -484,10 +484,11 @@ function get_updated_posts( int $timeframe ): array {
 	// Fetch IDs of all posts that have been modified within the time period.
 	$modified = new WP_Query(
 		[
-			'fields'      => 'ids',
-			'post_type'   => $post_types,
-			'post_status' => 'publish',
-			'date_query'  => [
+			'fields'       => 'ids',
+			'post_type'    => $post_types,
+			'post_status'  => 'publish',
+			'has_password' => false,
+			'date_query'   => [
 				'after'  => $earliest,
 				'column' => 'post_modified',
 			],

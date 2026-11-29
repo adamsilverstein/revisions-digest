@@ -43,6 +43,23 @@ class Digest {
 	const CACHE_VERSION_OPTION = 'revisions_digest_cache_version';
 
 	/**
+	 * Version of the cached payload's contents. Part of every cache key, so
+	 * raising it retires digests computed under older inclusion rules.
+	 *
+	 * @since 1.0.0
+	 */
+	const CACHE_SCHEMA = 2;
+
+	/**
+	 * Seconds after a post's publish date within which a revision still counts
+	 * as the one saved on publish. WordPress stamps the publish date and the
+	 * revision separately, so they can land a second apart.
+	 *
+	 * @since 1.0.0
+	 */
+	const PUBLISH_GRACE_SECONDS = 5;
+
+	/**
 	 * Default time period
 	 *
 	 * @var string
@@ -143,6 +160,7 @@ class Digest {
 	public function get_cache_key(): string {
 		$parts = [
 			'v'  => self::get_cache_version(),
+			's'  => self::CACHE_SCHEMA,
 			'p'  => $this->period,
 			'g'  => $this->group_by,
 			't'  => $this->custom_timeframe,
@@ -316,10 +334,11 @@ class Digest {
 		// Fetch IDs of all posts that have been modified within the time period.
 		$modified = new WP_Query(
 			[
-				'fields'      => 'ids',
-				'post_type'   => $this->get_post_types(),
-				'post_status' => 'publish',
-				'date_query'  => [
+				'fields'       => 'ids',
+				'post_type'    => $this->get_post_types(),
+				'post_status'  => 'publish',
+				'has_password' => false,
+				'date_query'   => [
 					'after'  => gmdate( 'Y-m-d H:i:s', $timeframe ),
 					'column' => 'post_modified',
 				],
@@ -338,10 +357,11 @@ class Digest {
 	private function get_added_posts( int $timeframe ): array {
 		$added = new WP_Query(
 			[
-				'fields'      => 'ids',
-				'post_type'   => $this->get_post_types(),
-				'post_status' => 'publish',
-				'date_query'  => [
+				'fields'       => 'ids',
+				'post_type'    => $this->get_post_types(),
+				'post_status'  => 'publish',
+				'has_password' => false,
+				'date_query'   => [
 					'after'  => gmdate( 'Y-m-d H:i:s', $timeframe ),
 					'column' => 'post_date',
 				],
@@ -354,16 +374,22 @@ class Digest {
 	/**
 	 * Get posts trashed within the timeframe.
 	 *
+	 * Only posts that were published when they were trashed count: a trashed
+	 * draft or private post was never public, so its title is not reported.
+	 *
 	 * @param int $timeframe Only posts trashed after this timestamp.
 	 * @return int[] Array of post IDs.
 	 */
 	private function get_removed_posts( int $timeframe ): array {
 		$removed = new WP_Query(
 			[
-				'fields'      => 'ids',
-				'post_type'   => $this->get_post_types(),
-				'post_status' => 'trash',
-				'date_query'  => [
+				'fields'       => 'ids',
+				'post_type'    => $this->get_post_types(),
+				'post_status'  => 'trash',
+				'has_password' => false,
+				'meta_key'     => '_wp_trash_meta_status', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+				'meta_value'   => 'publish', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+				'date_query'   => [
 					'after'  => gmdate( 'Y-m-d H:i:s', $timeframe ),
 					'column' => 'post_modified',
 				],
@@ -463,21 +489,36 @@ class Digest {
 	/**
 	 * Get post revisions
 	 *
+	 * Returns the revisions saved within the timeframe plus the one before
+	 * them to diff against, newest first. Autosaves are skipped because they
+	 * hold edits that were never saved to the post, and the walk back stops at
+	 * the revision that was current when the post was published, so content
+	 * from before publication is never diffed.
+	 *
 	 * @param int $post_id   A post ID.
 	 * @param int $timeframe Fetch revisions since this timestamp.
 	 * @return WP_Post[] Array of post revisions.
 	 */
 	private function get_post_revisions( int $post_id, int $timeframe ): array {
 		$earliest      = gmdate( 'Y-m-d H:i:s', $timeframe );
+		$published     = $this->get_publish_cutoff( $post_id );
 		$revisions     = wp_get_post_revisions( $post_id );
 		$use_revisions = [];
 
 		foreach ( $revisions as $revision ) {
-			// @TODO this needs to exclude revisions that occured before the post published date
+			if ( ! $revision instanceof WP_Post || wp_is_post_autosave( $revision ) ) {
+				continue;
+			}
+
 			$use_revisions[] = $revision;
 
 			// this allows the first revision before the date range to also be included.
 			if ( $revision->post_modified < $earliest ) {
+				break;
+			}
+
+			// The newest revision from on or before the publish date is what went public.
+			if ( null !== $published && $revision->post_modified_gmt <= $published ) {
 				break;
 			}
 		}
@@ -487,6 +528,28 @@ class Digest {
 		}
 
 		return $use_revisions;
+	}
+
+	/**
+	 * Get the GMT time up to which a revision counts as the published version.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param int $post_id A post ID.
+	 * @return string|null MySQL datetime, or null when the publish date is unknown.
+	 */
+	private function get_publish_cutoff( int $post_id ): ?string {
+		$post = get_post( $post_id );
+		if ( ! $post instanceof WP_Post ) {
+			return null;
+		}
+
+		$published = strtotime( $post->post_date_gmt . ' UTC' );
+		if ( false === $published || $published <= 0 ) {
+			return null;
+		}
+
+		return gmdate( 'Y-m-d H:i:s', $published + self::PUBLISH_GRACE_SECONDS );
 	}
 
 	/**
