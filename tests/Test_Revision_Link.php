@@ -199,7 +199,9 @@ class Test_Revision_Link extends TestCase {
 		$query = [];
 		$parts = wp_parse_url( $url );
 		$this->assertIsArray( $parts );
-		parse_str( $parts['query'] ?? '', $query );
+		$query_string = $parts['query'] ?? '';
+		$this->assertIsString( $query_string );
+		parse_str( $query_string, $query );
 
 		$this->assertArrayHasKey( 'from', $query, $url );
 		$this->assertArrayHasKey( 'to', $query, $url );
