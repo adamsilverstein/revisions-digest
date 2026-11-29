@@ -14,6 +14,7 @@ class Test_Result_Cap extends TestCase {
 
 	public function set_up(): void {
 		parent::set_up();
+		delete_option( 'revisions_digest_watch' );
 		Digest::flush_cache();
 	}
 
@@ -214,5 +215,94 @@ class Test_Result_Cap extends TestCase {
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertCount( 5, $data['changes'] );
 		$this->assertSame( 2, $data['omitted'] );
+	}
+
+	/**
+	 * Limit the dashboard widget to three entries for the current test.
+	 */
+	private function limit_widget_to_three(): void {
+		add_filter(
+			'revisions_digest_widget_limit',
+			static function (): int {
+				return 3;
+			}
+		);
+	}
+
+	/**
+	 * Render the dashboard widget.
+	 *
+	 * @return string The widget HTML.
+	 */
+	private function render_widget(): string {
+		ob_start();
+		\RevisionsDigest\widget( null, [] );
+
+		return (string) ob_get_clean();
+	}
+
+	public function test_widget_limit_defaults_to_twenty_and_is_at_least_one(): void {
+		$this->assertSame( 20, \RevisionsDigest\get_widget_limit() );
+
+		add_filter( 'revisions_digest_widget_limit', '__return_zero' );
+
+		$this->assertSame( 1, \RevisionsDigest\get_widget_limit() );
+	}
+
+	public function test_widget_shows_newest_entries_up_to_its_limit(): void {
+		$ids = $this->create_edited_pages( 7 );
+		$this->limit_widget_to_three();
+
+		$output = $this->render_widget();
+
+		$this->assertSame( 3, substr_count( $output, 'class="activity-block"' ) );
+		foreach ( $ids as $index => $id ) {
+			$link = 'href="' . esc_url( get_permalink( $id ) ) . '"';
+			if ( $index < 3 ) {
+				$this->assertStringContainsString( $link, $output );
+			} else {
+				$this->assertStringNotContainsString( $link, $output );
+			}
+		}
+		$this->assertStringContainsString( 'Up to 4 more changes are not shown.', $output );
+	}
+
+	public function test_widget_note_adds_entries_past_its_limit_to_the_omitted_count(): void {
+		$this->create_edited_pages( 12 );
+		$this->limit_to_five();
+		$this->limit_widget_to_three();
+
+		// Two of the five digest entries are past the widget limit, seven more never made the digest.
+		$this->assertStringContainsString( 'Up to 9 more changes are not shown.', $this->render_widget() );
+	}
+
+	public function test_widget_limit_does_not_shorten_the_email_digest(): void {
+		$this->create_edited_pages( 7 );
+		$this->limit_widget_to_three();
+
+		$this->assertCount( 7, \RevisionsDigest\get_digest_changes_for_timeframe( '-1 week' ) );
+		$this->assertSame( 0, \RevisionsDigest\get_omitted_count_for_timeframe( '-1 week' ) );
+	}
+
+	public function test_rest_response_includes_total_for_the_widget_note(): void {
+		$this->create_edited_pages( 7 );
+
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
+		$request = new WP_REST_Request( 'GET', '/revisions-digest/v1/digest' );
+		$request->set_param( 'per_page', 3 );
+		$data = rest_do_request( $request )->get_data();
+
+		$this->assertCount( 3, $data['changes'] );
+		$this->assertSame( 7, $data['total'] );
+		$this->assertSame( 0, $data['omitted'] );
+	}
+
+	public function test_widget_script_is_given_the_widget_limit(): void {
+		$this->limit_widget_to_three();
+
+		\RevisionsDigest\enqueue_dashboard_assets( 'index.php' );
+		$data = (string) wp_scripts()->get_data( 'revisions-digest-widget', 'data' );
+
+		$this->assertStringContainsString( '"widgetLimit":"3"', $data );
 	}
 }

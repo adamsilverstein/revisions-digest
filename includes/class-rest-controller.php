@@ -160,6 +160,7 @@ class REST_Controller extends WP_REST_Controller {
 				'group_by' => $group_by,
 				'changes'  => $response_data,
 				'count'    => count( $response_data ),
+				'total'    => $total,
 				'omitted'  => $digest->get_omitted_count(),
 			],
 			200

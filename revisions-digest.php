@@ -117,9 +117,10 @@ function enqueue_dashboard_assets( string $hook_suffix ): void {
 		'revisions-digest-widget',
 		'revisionsDigestData',
 		[
-			'restUrl' => rest_url( 'revisions-digest/v1/digest' ),
-			'nonce'   => wp_create_nonce( 'wp_rest' ),
-			'periods' => [
+			'restUrl'     => rest_url( 'revisions-digest/v1/digest' ),
+			'nonce'       => wp_create_nonce( 'wp_rest' ),
+			'widgetLimit' => get_widget_limit(),
+			'periods'     => [
 				Digest::PERIOD_DAY   => __( 'Today', 'revisions-digest' ),
 				Digest::PERIOD_WEEK  => __( 'This Week', 'revisions-digest' ),
 				Digest::PERIOD_MONTH => __( 'This Month', 'revisions-digest' ),
@@ -200,12 +201,39 @@ function widget( $no_idea, array $meta_box ): void {
 
 		<div class="revisions-digest-results">
 			<?php
-			$digest = new Digest( get_configured_period() );
-			render_widget_content( $digest->get_changes(), $digest->get_omitted_count() );
+			$digest  = new Digest( get_configured_period() );
+			$changes = $digest->get_changes();
+			$shown   = array_slice( $changes, 0, get_widget_limit() );
+
+			// Everything not shown: entries past the widget limit, plus what the digest left out.
+			render_widget_content( $shown, count( $changes ) - count( $shown ) + $digest->get_omitted_count() );
 			?>
 		</div>
 	</div>
 	<?php
+}
+
+/**
+ * Get the maximum number of changes the dashboard widget shows.
+ *
+ * @since 1.1.0
+ *
+ * @return int Maximum number of changes, at least 1.
+ */
+function get_widget_limit(): int {
+	/**
+	 * Filters the maximum number of changes the dashboard widget shows.
+	 *
+	 * The newest changes are shown. The email and WP-CLI output are not
+	 * affected, they list everything in the digest.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param int $limit Maximum number of changes. Default 20.
+	 */
+	$limit = apply_filters( 'revisions_digest_widget_limit', 20 );
+
+	return max( 1, is_numeric( $limit ) ? (int) $limit : 20 );
 }
 
 /**
@@ -216,7 +244,7 @@ function widget( $no_idea, array $meta_box ): void {
  *
  * @since 1.1.0
  *
- * @param int $omitted Number of changes left out, from Digest::get_omitted_count().
+ * @param int $omitted Number of changes not shown.
  * @return string The notice, or an empty string when nothing was left out.
  */
 function get_omitted_changes_notice( int $omitted ): string {
@@ -242,7 +270,7 @@ function get_omitted_changes_notice( int $omitted ): string {
  * @since 1.1.0 Added the `$omitted` parameter.
  *
  * @param array $changes Array of changes to render.
- * @param int   $omitted Optional. Number of changes left out of the digest. Default 0.
+ * @param int   $omitted Optional. Number of changes not shown. Default 0.
  * @return void
  */
 function render_widget_content( array $changes, int $omitted = 0 ): void {

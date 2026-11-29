@@ -94,7 +94,9 @@
 
 		wp.apiFetch({
 			path:
-				'revisions-digest/v1/digest?per_page=100&period=' +
+				'revisions-digest/v1/digest?per_page=' +
+				getWidgetLimit() +
+				'&period=' +
 				encodeURIComponent(period),
 		})
 			.then(function (response) {
@@ -148,7 +150,7 @@
 		if (!response.changes || response.changes.length === 0) {
 			resultsContainer.innerHTML =
 				'<p class="revisions-digest-empty">There have been no content changes in this period.</p>' +
-				renderOmittedNotice(response.omitted);
+				renderOmittedNotice(countNotShown(response));
 			return;
 		}
 
@@ -204,15 +206,43 @@
 			html += '</div>';
 		});
 
-		html += renderOmittedNotice(response.omitted);
+		html += renderOmittedNotice(countNotShown(response));
 
 		resultsContainer.innerHTML = html;
 	}
 
 	/**
+	 * Get the maximum number of changes the widget shows.
+	 *
+	 * @return {number} The limit set by the server, or 20 without one. Never
+	 *                  more than 100, the most the REST endpoint returns.
+	 */
+	function getWidgetLimit() {
+		const data = window.revisionsDigestData || {};
+		const limit = parseInt(data.widgetLimit, 10);
+
+		return limit > 0 ? Math.min(limit, 100) : 20;
+	}
+
+	/**
+	 * Count the changes that are not shown: those past the widget limit,
+	 * plus those the digest left out.
+	 *
+	 * @param {Object} response API response.
+	 * @return {number} Number of changes not shown.
+	 */
+	function countNotShown(response) {
+		const shown = response.changes ? response.changes.length : 0;
+		const total = parseInt(response.total, 10) || 0;
+		const omitted = parseInt(response.omitted, 10) || 0;
+
+		return Math.max(0, total - shown) + omitted;
+	}
+
+	/**
 	 * Render the notice shown when the digest leaves changes out.
 	 *
-	 * @param {number} omitted Number of changes left out.
+	 * @param {number} omitted Number of changes not shown.
 	 * @return {string} Notice HTML, or an empty string when nothing was left out.
 	 */
 	function renderOmittedNotice(omitted) {
