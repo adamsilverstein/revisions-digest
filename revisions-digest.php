@@ -204,24 +204,74 @@ function widget( $no_idea, array $meta_box ): void {
 }
 
 /**
+ * Get the GMT date of the latest change in a digest entry.
+ *
+ * Modified entries use the latest revision in the period. Added and removed
+ * entries use the post itself, so they report when it was last saved or trashed.
+ *
+ * @since 1.1.0
+ *
+ * @param array<mixed> $change A change entry from the digest.
+ * @return string GMT date in MySQL format, or an empty string when unknown.
+ */
+function get_change_modified_gmt( array $change ): string {
+	$latest = $change['latest'] ?? null;
+
+	if ( ! $latest instanceof \WP_Post || '0000-00-00 00:00:00' === $latest->post_modified_gmt ) {
+		return '';
+	}
+
+	return $latest->post_modified_gmt;
+}
+
+/**
  * Get a human readable description of how long ago a change was made.
+ *
+ * Computed on every call rather than stored on the entry, because entries
+ * are cached and a stored relative time would go stale.
+ *
+ * @since 1.1.0
  *
  * @param array<mixed> $change A change entry from the digest.
  * @return string Text such as "3 hours ago", or an empty string when unknown.
  */
 function get_change_time_ago( array $change ): string {
-	$latest = $change['latest'] ?? null;
-	if ( ! $latest instanceof \WP_Post ) {
+	$modified_gmt = get_change_modified_gmt( $change );
+	if ( '' === $modified_gmt ) {
 		return '';
 	}
 
-	$modified = strtotime( $latest->post_modified_gmt . ' +0000' );
+	$modified = strtotime( $modified_gmt . ' +0000' );
 	if ( false === $modified ) {
 		return '';
 	}
 
+	// A date slightly in the future (clock skew) reads as just now, not as "N ago".
+	$now = time();
+
 	/* translators: %s: human readable time difference, eg. "3 hours" */
-	return sprintf( __( '%s ago', 'revisions-digest' ), human_time_diff( $modified, time() ) );
+	return sprintf( __( '%s ago', 'revisions-digest' ), human_time_diff( min( $modified, $now ), $now ) );
+}
+
+/**
+ * Get the markup for the relative time shown next to an entry's authors.
+ *
+ * @since 1.1.0
+ *
+ * @param array<mixed> $change A change entry from the digest.
+ * @return string Escaped HTML with a leading space, or an empty string when the time is unknown.
+ */
+function get_change_time_html( array $change ): string {
+	$time_ago = get_change_time_ago( $change );
+	if ( '' === $time_ago ) {
+		return '';
+	}
+
+	return sprintf(
+		' <time class="revisions-digest-time" datetime="%1$s">%2$s</time>',
+		esc_attr( mysql_to_rfc3339( get_change_modified_gmt( $change ) ) . '+00:00' ),
+		esc_html( $time_ago )
+	);
 }
 
 /**
@@ -267,12 +317,11 @@ function render_widget_content( array $changes ): void {
 				$authors
 			);
 
-			$time_ago = get_change_time_ago( $change );
 			echo '<details class="revisions-digest-details">';
 			printf(
 				'<summary>%1$s%2$s</summary>',
 				esc_html( $changes_by ),
-				'' !== $time_ago ? ' <span class="revisions-digest-time">' . esc_html( $time_ago ) . '</span>' : ''
+				get_change_time_html( $change ) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 			);
 
 			$change_type = $change['type'] ?? 'modified';

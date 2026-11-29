@@ -6,6 +6,7 @@ use RevisionsDigest\Digest;
 use WP_REST_Request;
 use WP_REST_Server;
 
+use function RevisionsDigest\get_change_modified_gmt;
 use function RevisionsDigest\get_change_time_ago;
 use function RevisionsDigest\render_widget_content;
 
@@ -18,7 +19,30 @@ class Test_Change_Time extends TestCase {
 
 	public function set_up(): void {
 		parent::set_up();
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
 		Digest::flush_cache();
+	}
+
+	public function tear_down(): void {
+		global $wp_rest_server;
+		$wp_rest_server = null;
+		parent::tear_down();
+	}
+
+	/**
+	 * Find the change entry for a post.
+	 *
+	 * @param array<mixed> $changes Changes to search.
+	 * @param int          $post_id Post ID to look for.
+	 * @return array<mixed>|null The entry, or null when missing.
+	 */
+	private function entry_for( array $changes, int $post_id ): ?array {
+		foreach ( $changes as $change ) {
+			if ( is_array( $change ) && (int) ( $change['post_id'] ?? 0 ) === $post_id ) {
+				return $change;
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -77,14 +101,118 @@ class Test_Change_Time extends TestCase {
 		$this->assertSame( '', get_change_time_ago( [] ) );
 	}
 
+	public function test_time_ago_is_empty_for_a_zero_date(): void {
+		$post                    = self::post_factory();
+		$post->post_modified_gmt = '0000-00-00 00:00:00';
+
+		$this->assertSame( '', get_change_modified_gmt( [ 'latest' => $post ] ) );
+		$this->assertSame( '', get_change_time_ago( [ 'latest' => $post ] ) );
+	}
+
+	public function test_future_date_reads_as_just_now(): void {
+		$post                    = self::post_factory();
+		$post->post_modified_gmt = gmdate( 'Y-m-d H:i:s', strtotime( '+2 hours' ) );
+
+		$this->assertSame( '1 second ago', get_change_time_ago( [ 'latest' => $post ] ) );
+	}
+
+	public function test_added_entry_uses_post_modified_date(): void {
+		$two_days_ago = gmdate( 'Y-m-d H:i:s', strtotime( '-2 days' ) );
+		$page         = self::post_factory(
+			[
+				'post_date'     => $two_days_ago,
+				'post_modified' => $two_days_ago,
+			]
+		);
+
+		$entry = $this->entry_for( ( new Digest() )->get_changes(), $page->ID );
+
+		$this->assertNotNull( $entry );
+		$this->assertSame( 'added', $entry['type'] );
+		$this->assertSame( $two_days_ago, get_change_modified_gmt( $entry ) );
+		$this->assertSame( '2 days ago', get_change_time_ago( $entry ) );
+	}
+
+	public function test_removed_entry_uses_trash_date(): void {
+		$three_weeks_ago = gmdate( 'Y-m-d H:i:s', strtotime( '-3 weeks' ) );
+		$page            = self::post_factory(
+			[
+				'post_date'     => $three_weeks_ago,
+				'post_modified' => $three_weeks_ago,
+			]
+		);
+		wp_trash_post( $page->ID );
+		Digest::flush_cache();
+
+		$entry = $this->entry_for( ( new Digest() )->get_changes(), $page->ID );
+
+		$this->assertNotNull( $entry );
+		$this->assertSame( 'removed', $entry['type'] );
+
+		$trashed = get_post( $page->ID );
+		$this->assertInstanceOf( \WP_Post::class, $trashed );
+		$this->assertSame( $trashed->post_modified_gmt, get_change_modified_gmt( $entry ) );
+		$this->assertMatchesRegularExpression( '/^\d+ (second|seconds|min|mins) ago$/', get_change_time_ago( $entry ) );
+	}
+
+	/**
+	 * The relative string must be computed when read, never stored in the cached digest.
+	 */
+	public function test_relative_time_is_not_cached(): void {
+		$page_id = $this->create_changed_page( strtotime( '-3 hours' ) );
+
+		$digest = new Digest();
+		$digest->get_changes();
+
+		$cached = get_transient( $digest->get_cache_key() );
+		$this->assertIsArray( $cached );
+
+		$entry = $this->entry_for( $cached, $page_id );
+		$this->assertNotNull( $entry );
+		$this->assertArrayNotHasKey( 'time_ago', $entry );
+		$this->assertSame( '3 hours ago', get_change_time_ago( $entry ) );
+
+		// The same cached entry read later reports a later relative time.
+		$latest = $entry['latest'];
+		$this->assertInstanceOf( \WP_Post::class, $latest );
+		$latest->post_modified_gmt = gmdate( 'Y-m-d H:i:s', strtotime( '-5 hours' ) );
+		$this->assertSame( '5 hours ago', get_change_time_ago( $entry ) );
+	}
+
 	public function test_widget_summary_includes_time_ago(): void {
-		$this->create_changed_page( strtotime( '-2 hours' ) );
+		$modified = strtotime( '-2 hours' );
+		$this->create_changed_page( $modified );
 
 		ob_start();
 		render_widget_content( ( new Digest() )->get_changes() );
 		$output = (string) ob_get_clean();
 
-		$this->assertStringContainsString( '<span class="revisions-digest-time">2 hours ago</span></summary>', $output );
+		$expected = sprintf(
+			'<time class="revisions-digest-time" datetime="%s">2 hours ago</time></summary>',
+			gmdate( 'Y-m-d\TH:i:s+00:00', $modified )
+		);
+
+		$this->assertStringContainsString( $expected, $output );
+	}
+
+	public function test_widget_omits_time_without_a_date(): void {
+		$page = self::post_factory();
+
+		ob_start();
+		render_widget_content(
+			[
+				[
+					'post_id'  => $page->ID,
+					'type'     => 'modified',
+					'latest'   => null,
+					'rendered' => '',
+					'authors'  => [],
+				],
+			]
+		);
+		$output = (string) ob_get_clean();
+
+		$this->assertStringNotContainsString( 'revisions-digest-time', $output );
 	}
 
 	public function test_rest_response_includes_modified_date_and_time_ago(): void {
@@ -92,7 +220,6 @@ class Test_Change_Time extends TestCase {
 		$wp_rest_server = new WP_REST_Server();
 		do_action( 'rest_api_init' );
 
-		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
 		$modified = strtotime( '-3 days' );
 		$this->create_changed_page( $modified );
 
@@ -100,7 +227,20 @@ class Test_Change_Time extends TestCase {
 
 		$this->assertSame( '3 days ago', $data['changes'][0]['time_ago'] );
 		$this->assertSame( gmdate( 'Y-m-d\TH:i:s', $modified ), $data['changes'][0]['modified_gmt'] );
+	}
 
-		$wp_rest_server = null;
+	public function test_rest_schema_describes_time_fields(): void {
+		global $wp_rest_server;
+		$wp_rest_server = new WP_REST_Server();
+		do_action( 'rest_api_init' );
+
+		$data = $wp_rest_server->dispatch( new WP_REST_Request( 'OPTIONS', '/revisions-digest/v1/digest' ) )->get_data();
+		$this->assertIsArray( $data );
+
+		$properties = $data['schema']['properties']['changes']['items']['properties'];
+
+		$this->assertSame( 'string', $properties['time_ago']['type'] );
+		$this->assertSame( [ 'string', 'null' ], $properties['modified_gmt']['type'] );
+		$this->assertSame( 'date-time', $properties['modified_gmt']['format'] );
 	}
 }

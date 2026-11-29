@@ -182,10 +182,15 @@
 			html += '<details class="revisions-digest-details">';
 			html += '<summary>' + summaryText;
 			if (change.time_ago) {
-				html +=
-					' <span class="revisions-digest-time">' +
-					escapeHtml(change.time_ago) +
-					'</span>';
+				html += ' <time class="revisions-digest-time"';
+				if (change.modified_gmt) {
+					// The REST date is GMT without an offset; add one so the value is unambiguous.
+					html +=
+						' datetime="' +
+						escapeHtml(change.modified_gmt + '+00:00') +
+						'"';
+				}
+				html += '>' + escapeHtml(change.time_ago) + '</time>';
 			}
 			html += '</summary>';
 

@@ -50,6 +50,7 @@ class REST_Controller extends WP_REST_Controller {
 					'permission_callback' => [ $this, 'get_items_permissions_check' ],
 					'args'                => $this->get_collection_params(),
 				],
+				'schema' => [ $this, 'get_public_item_schema' ],
 			]
 		);
 	}
@@ -145,11 +146,9 @@ class REST_Controller extends WP_REST_Controller {
 				'title_rendered'   => $change['title_rendered'] ?? '',
 				'excerpt_rendered' => $change['excerpt_rendered'] ?? '',
 				'authors'          => array_values( $authors ),
+				'time_ago'         => get_change_time_ago( $change ),
+				'modified_gmt'     => $this->get_modified_gmt_for_response( $change ),
 			];
-
-			$latest               = $change['latest'] ?? null;
-			$item['modified_gmt'] = $latest instanceof \WP_Post ? mysql_to_rfc3339( $latest->post_modified_gmt ) : '';
-			$item['time_ago']     = get_change_time_ago( $change );
 
 			if ( isset( $change['group'] ) ) {
 				$item['group'] = $change['group'];
@@ -172,6 +171,150 @@ class REST_Controller extends WP_REST_Controller {
 		$response->header( 'X-WP-TotalPages', (string) $pages );
 
 		return $response;
+	}
+
+	/**
+	 * Get a change's date in the format used by REST API responses.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param array<mixed> $change A change entry from the digest.
+	 * @return string|null GMT date without a timezone offset, or null when unknown.
+	 */
+	private function get_modified_gmt_for_response( array $change ): ?string {
+		$modified_gmt = get_change_modified_gmt( $change );
+
+		if ( '' === $modified_gmt ) {
+			return null;
+		}
+
+		return mysql_to_rfc3339( $modified_gmt );
+	}
+
+	/**
+	 * Get the schema for the digest response.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @return array<string, mixed> Item schema data.
+	 */
+	public function get_item_schema(): array {
+		if ( ! $this->schema ) {
+			$this->schema = $this->get_base_schema();
+		}
+
+		/**
+		 * Schema with any registered additional fields.
+		 *
+		 * @var array<string, mixed> $schema
+		 */
+		$schema = $this->add_additional_fields_schema( $this->schema );
+
+		return $schema;
+	}
+
+	/**
+	 * Get the digest response schema, before additional fields are added.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @return array<string, mixed> Schema data.
+	 */
+	private function get_base_schema(): array {
+		return [
+			'$schema'    => 'http://json-schema.org/draft-04/schema#',
+			'title'      => 'revisions-digest',
+			'type'       => 'object',
+			'properties' => [
+				'period'   => [
+					'description' => __( 'Time period covered by the digest.', 'revisions-digest' ),
+					'type'        => 'string',
+					'context'     => [ 'view' ],
+					'readonly'    => true,
+				],
+				'group_by' => [
+					'description' => __( 'How the changes are grouped.', 'revisions-digest' ),
+					'type'        => 'string',
+					'context'     => [ 'view' ],
+					'readonly'    => true,
+				],
+				'changes'  => [
+					'description' => __( 'Content changes in the period.', 'revisions-digest' ),
+					'type'        => 'array',
+					'context'     => [ 'view' ],
+					'readonly'    => true,
+					'items'       => [
+						'type'       => 'object',
+						'properties' => [
+							'post_id'          => [
+								'description' => __( 'ID of the changed post.', 'revisions-digest' ),
+								'type'        => 'integer',
+							],
+							'post_title'       => [
+								'description' => __( 'Title of the changed post.', 'revisions-digest' ),
+								'type'        => 'string',
+							],
+							'post_url'         => [
+								'description' => __( 'URL of the changed post.', 'revisions-digest' ),
+								'type'        => 'string',
+								'format'      => 'uri',
+							],
+							'edit_url'         => [
+								'description' => __( 'URL to edit the post, if the current user can.', 'revisions-digest' ),
+								'type'        => [ 'string', 'null' ],
+								'format'      => 'uri',
+							],
+							'rendered'         => [
+								'description' => __( 'Rendered diff of the post content.', 'revisions-digest' ),
+								'type'        => 'string',
+							],
+							'title_rendered'   => [
+								'description' => __( 'Rendered diff of the post title.', 'revisions-digest' ),
+								'type'        => 'string',
+							],
+							'excerpt_rendered' => [
+								'description' => __( 'Rendered diff of the post excerpt.', 'revisions-digest' ),
+								'type'        => 'string',
+							],
+							'authors'          => [
+								'description' => __( 'Authors of the changes.', 'revisions-digest' ),
+								'type'        => 'array',
+								'items'       => [
+									'type'       => 'object',
+									'properties' => [
+										'id'           => [
+											'type' => 'integer',
+										],
+										'display_name' => [
+											'type' => 'string',
+										],
+									],
+								],
+							],
+							'time_ago'         => [
+								'description' => __( 'Translated relative time of the latest change, eg. "3 hours ago". Empty when unknown.', 'revisions-digest' ),
+								'type'        => 'string',
+							],
+							'modified_gmt'     => [
+								'description' => __( 'Date of the latest change, as GMT.', 'revisions-digest' ),
+								'type'        => [ 'string', 'null' ],
+								'format'      => 'date-time',
+							],
+							'group'            => [
+								'description' => __( 'Group the change belongs to, when the results are grouped.', 'revisions-digest' ),
+								'type'        => 'string',
+							],
+						],
+					],
+				],
+				'count'    => [
+					'description' => __( 'Number of changes in this page of results.', 'revisions-digest' ),
+					'type'        => 'integer',
+					'context'     => [ 'view' ],
+					'readonly'    => true,
+				],
+			],
+		];
 	}
 
 	/**
