@@ -36,6 +36,7 @@ namespace RevisionsDigest;
 use WP_Query;
 use WP_Post;
 use WP_Error;
+use WP_User;
 use Text_Diff;
 use Text_Diff_Renderer;
 use WP_Text_Diff_Renderer_Table;
@@ -147,6 +148,7 @@ function enqueue_dashboard_assets( string $hook_suffix ): void {
 			[
 				'nonce'           => wp_create_nonce( 'revisions_digest_subscription' ),
 				'ajaxurl'         => admin_url( 'admin-ajax.php' ),
+				'lockedEmail'     => current_user_can( 'manage_options' ) ? '' : wp_get_current_user()->user_email,
 				'frequencyLabels' => [
 					'daily'   => __( 'Daily', 'revisions-digest' ),
 					'weekly'  => __( 'Weekly', 'revisions-digest' ),
@@ -295,13 +297,18 @@ function render_widget_content( array $changes ): void {
  */
 function render_subscription_section(): void {
 	$current_user  = wp_get_current_user();
-	$subscriptions = array_filter(
-		get_email_subscriptions(),
-		static function ( array $subscription ) use ( $current_user ): bool {
-			return (int) ( $subscription['user_id'] ?? 0 ) === $current_user->ID;
-		}
-	);
-	$nonce         = wp_create_nonce( 'revisions_digest_subscription' );
+	$subscriptions = get_email_subscriptions();
+
+	// Only users who manage the site see subscriptions owned by other users.
+	if ( ! current_user_can( 'manage_options' ) ) {
+		$subscriptions = array_filter(
+			$subscriptions,
+			static function ( $subscription ) use ( $current_user ): bool {
+				return get_subscription_owner_id( $subscription ) === $current_user->ID;
+			}
+		);
+	}
+	$nonce = wp_create_nonce( 'revisions_digest_subscription' );
 	?>
 	<div class="activity-block revisions-digest-subscriptions">
 		<h3><?php esc_html_e( 'Email Subscriptions', 'revisions-digest' ); ?></h3>
@@ -320,11 +327,13 @@ function render_subscription_section(): void {
  * @param string $nonce         The security nonce.
  */
 function render_subscription_form( string $default_email, string $nonce ): void {
+	// Users who do not manage the site can only subscribe their own address.
+	$email_locked = ! current_user_can( 'manage_options' );
 	?>
 	<form id="revisions-digest-add-subscription" class="revisions-digest-form">
 		<p>
 			<label for="revisions-digest-email"><?php esc_html_e( 'Email Address:', 'revisions-digest' ); ?></label>
-			<input type="email" id="revisions-digest-email" name="email" value="<?php echo esc_attr( $default_email ); ?>" required />
+			<input type="email" id="revisions-digest-email" name="email" value="<?php echo esc_attr( $default_email ); ?>" required <?php echo $email_locked ? 'readonly' : ''; ?> />
 		</p>
 		<p>
 			<label for="revisions-digest-frequency"><?php esc_html_e( 'Frequency:', 'revisions-digest' ); ?></label>
@@ -350,6 +359,8 @@ function render_subscription_form( string $default_email, string $nonce ): void 
  */
 function render_subscription_list( array $subscriptions, string $nonce ): void {
 	$has_subscriptions = ! empty( $subscriptions );
+	$current_user_id   = get_current_user_id();
+	$email_locked      = ! current_user_can( 'manage_options' );
 
 	$frequency_labels = [
 		'daily'   => __( 'Daily', 'revisions-digest' ),
@@ -364,6 +375,9 @@ function render_subscription_list( array $subscriptions, string $nonce ): void {
 				<li data-id="<?php echo esc_attr( $id ); ?>">
 					<span class="subscription-email"><?php echo esc_html( $subscription['email'] ); ?></span>
 					<span class="subscription-frequency">(<?php echo esc_html( $frequency_labels[ $subscription['frequency'] ] ?? $subscription['frequency'] ); ?>)</span>
+					<?php if ( get_subscription_owner_id( $subscription ) !== $current_user_id ) : ?>
+						<span class="subscription-owner"><?php echo esc_html( get_subscription_owner_label( $subscription ) ); ?></span>
+					<?php endif; ?>
 					<span class="subscription-actions">
 						<a href="#" class="edit-subscription" data-id="<?php echo esc_attr( $id ); ?>" data-email="<?php echo esc_attr( $subscription['email'] ); ?>" data-frequency="<?php echo esc_attr( $subscription['frequency'] ); ?>"><?php esc_html_e( 'Edit', 'revisions-digest' ); ?></a>
 						|
@@ -384,7 +398,7 @@ function render_subscription_list( array $subscriptions, string $nonce ): void {
 			<input type="hidden" id="edit-subscription-id" name="id" value="" />
 			<p>
 				<label for="edit-subscription-email"><?php esc_html_e( 'Email Address:', 'revisions-digest' ); ?></label>
-				<input type="email" id="edit-subscription-email" name="email" required />
+				<input type="email" id="edit-subscription-email" name="email" required <?php echo $email_locked ? 'readonly' : ''; ?> />
 			</p>
 			<p>
 				<label for="edit-subscription-frequency"><?php esc_html_e( 'Frequency:', 'revisions-digest' ); ?></label>
@@ -540,8 +554,17 @@ function add_email_subscription( array $data ) {
 		$frequency = 'weekly';
 	}
 
+	$allowed = check_subscription_recipient( $email );
+	if ( is_wp_error( $allowed ) ) {
+		return $allowed;
+	}
+
 	$post_types = $data['post_types'] ?? [ 'page' ];
 	$user_id    = get_current_user_id();
+
+	if ( $user_id > 0 && count( get_user_subscription_ids( $user_id ) ) >= get_max_subscriptions_per_user( $user_id ) ) {
+		return new WP_Error( 'subscription_limit', __( 'You have reached the maximum number of subscriptions.', 'revisions-digest' ) );
+	}
 
 	$subscriptions = get_email_subscriptions();
 	$id            = 'sub_' . wp_generate_password( 12, false );
@@ -579,6 +602,12 @@ function update_email_subscription( string $id, array $data ) {
 		if ( ! is_email( $email ) ) {
 			return new WP_Error( 'invalid_email', __( 'Invalid email address.', 'revisions-digest' ) );
 		}
+
+		$allowed = check_subscription_recipient( $email );
+		if ( is_wp_error( $allowed ) ) {
+			return $allowed;
+		}
+
 		$subscriptions[ $id ]['email'] = $email;
 	}
 
@@ -620,6 +649,146 @@ function delete_email_subscription( string $id ) {
 
 	return true;
 }
+
+/**
+ * Check whether the current user may send digests to an email address.
+ *
+ * Only users who manage the site may subscribe an address other than their
+ * own, so that the digest cannot be pointed at arbitrary recipients. Calls
+ * made without a logged-in user (WP-CLI, cron) are not restricted.
+ *
+ * @since 1.0.0
+ *
+ * @param string $email The recipient email address.
+ * @return true|WP_Error True if allowed, WP_Error otherwise.
+ */
+function check_subscription_recipient( string $email ) {
+	$user = wp_get_current_user();
+
+	if ( ! $user->exists() || current_user_can( 'manage_options' ) ) {
+		return true;
+	}
+
+	if ( 0 !== strcasecmp( $email, $user->user_email ) ) {
+		return new WP_Error( 'email_not_allowed', __( 'You can only subscribe your own email address.', 'revisions-digest' ) );
+	}
+
+	return true;
+}
+
+/**
+ * Get the maximum number of subscriptions a user may own.
+ *
+ * @since 1.0.0
+ *
+ * @param int $user_id The user ID.
+ * @return int The maximum number of subscriptions.
+ */
+function get_max_subscriptions_per_user( int $user_id ): int {
+	/**
+	 * Filters the maximum number of email subscriptions a user may own.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param int $max     Maximum number of subscriptions. Default 5.
+	 * @param int $user_id The user ID.
+	 */
+	$max = apply_filters( 'revisions_digest_max_subscriptions_per_user', 5, $user_id );
+
+	return is_numeric( $max ) ? max( 0, (int) $max ) : 5;
+}
+
+/**
+ * Get the IDs of the subscriptions owned by a user.
+ *
+ * @since 1.0.0
+ *
+ * @param int $user_id The user ID.
+ * @return string[] Subscription IDs.
+ */
+function get_user_subscription_ids( int $user_id ): array {
+	$ids = [];
+
+	foreach ( get_email_subscriptions() as $id => $subscription ) {
+		if ( get_subscription_owner_id( $subscription ) === $user_id ) {
+			$ids[] = (string) $id;
+		}
+	}
+
+	return $ids;
+}
+
+/**
+ * Get the ID of the user who owns a subscription.
+ *
+ * @since 1.0.0
+ *
+ * @param mixed $subscription The subscription data.
+ * @return int The owner's user ID, or 0 if the subscription has no owner.
+ */
+function get_subscription_owner_id( $subscription ): int {
+	$user_id = is_array( $subscription ) ? ( $subscription['user_id'] ?? 0 ) : 0;
+
+	return is_numeric( $user_id ) ? (int) $user_id : 0;
+}
+
+/**
+ * Check whether the owner of a subscription may still receive digests.
+ *
+ * The owner must still exist and still be able to edit posts on this site.
+ *
+ * @since 1.0.0
+ *
+ * @param mixed $subscription The subscription data.
+ * @return bool Whether the owner is still valid.
+ */
+function is_subscription_owner_valid( $subscription ): bool {
+	$user = get_userdata( get_subscription_owner_id( $subscription ) );
+
+	return $user instanceof WP_User && user_can( $user, 'edit_posts' );
+}
+
+/**
+ * Get the label naming the owner of a subscription.
+ *
+ * @since 1.0.0
+ *
+ * @param mixed $subscription The subscription data.
+ * @return string The owner label.
+ */
+function get_subscription_owner_label( $subscription ): string {
+	$user = get_userdata( get_subscription_owner_id( $subscription ) );
+
+	if ( ! $user instanceof WP_User ) {
+		return __( 'Owner: unknown user', 'revisions-digest' );
+	}
+
+	/* translators: %s: user display name */
+	return sprintf( __( 'Owner: %s', 'revisions-digest' ), $user->display_name );
+}
+
+/**
+ * Delete every subscription owned by a user.
+ *
+ * Runs when a user is deleted or removed from the site, so that digests stop
+ * when the account that requested them goes away.
+ *
+ * @since 1.0.0
+ *
+ * @param int $user_id The user ID.
+ * @return void
+ */
+function delete_user_subscriptions( int $user_id ): void {
+	$ids = get_user_subscription_ids( $user_id );
+	if ( [] === $ids ) {
+		return;
+	}
+
+	$subscriptions = array_diff_key( get_email_subscriptions(), array_flip( $ids ) );
+	update_option( 'revisions_digest_subscriptions', $subscriptions );
+}
+add_action( 'deleted_user', __NAMESPACE__ . '\delete_user_subscriptions' );
+add_action( 'remove_user_from_blog', __NAMESPACE__ . '\delete_user_subscriptions' );
 
 /**
  * Generate a signed unsubscribe token for a subscription.
@@ -743,6 +912,12 @@ add_action(
 		$subscriptions = get_email_subscriptions();
 
 		foreach ( $subscriptions as $id => $subscription ) {
+			// Drop subscriptions whose owner was removed or can no longer edit posts.
+			if ( ! is_subscription_owner_valid( $subscription ) ) {
+				delete_email_subscription( (string) $id );
+				continue;
+			}
+
 			if ( should_send_digest( $subscription ) ) {
 				send_digest_email( $id );
 			}
@@ -1196,7 +1371,7 @@ function get_email_content( array $changes, string $unsubscribe_url = '' ): stri
  */
 function send_digest_email( string $subscription_id ): bool {
 	$subscription = get_subscription( $subscription_id );
-	if ( ! $subscription ) {
+	if ( ! $subscription || ! is_subscription_owner_valid( $subscription ) ) {
 		return false;
 	}
 

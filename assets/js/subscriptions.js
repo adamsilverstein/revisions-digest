@@ -13,6 +13,8 @@
 	const ajaxurl = revisionsDigestSubscriptions.ajaxurl;
 	const frequencyLabels = revisionsDigestSubscriptions.frequencyLabels;
 	const i18n = revisionsDigestSubscriptions.i18n;
+	// Set when the user may only subscribe their own address.
+	const lockedEmail = revisionsDigestSubscriptions.lockedEmail || '';
 
 	function showMessage(container, message, type) {
 		let msgEl = container.querySelector('.revisions-digest-message');
@@ -175,7 +177,7 @@
 			link.onclick = function (e) {
 				e.preventDefault();
 				const id = this.getAttribute('data-id');
-				const email = this.getAttribute('data-email');
+				const email = lockedEmail || this.getAttribute('data-email');
 				const frequency = this.getAttribute('data-frequency');
 
 				document.getElementById('edit-subscription-id').value = id;

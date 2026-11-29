@@ -1,0 +1,328 @@
+<?php
+
+namespace RevisionsDigest\Tests;
+
+/**
+ * Regression tests for the subscription, test email and unsubscribe hardening.
+ *
+ * @group subscriptions
+ * @group security
+ */
+class Test_Subscription_Security extends TestCase {
+
+	public function set_up(): void {
+		parent::set_up();
+		delete_option( 'revisions_digest_subscriptions' );
+		reset_phpmailer_instance();
+	}
+
+	public function tear_down(): void {
+		reset_phpmailer_instance();
+		parent::tear_down();
+	}
+
+	/**
+	 * Create a user with the given role and make them the current user.
+	 *
+	 * @param string $role The role to assign.
+	 * @return \WP_User The created user.
+	 */
+	private function act_as( string $role ): \WP_User {
+		$user_id = self::factory()->user->create( [ 'role' => $role ] );
+		wp_set_current_user( $user_id );
+
+		$user = get_userdata( $user_id );
+		$this->assertInstanceOf( \WP_User::class, $user );
+
+		return $user;
+	}
+
+	/**
+	 * Dispatch one of the plugin's AJAX actions and return the decoded JSON response.
+	 *
+	 * @param string               $action The AJAX action name, without the wp_ajax_ prefix.
+	 * @param array<string, mixed> $post   The POST fields.
+	 * @return array{success: bool, data: array<string, mixed>} The decoded response.
+	 */
+	private function do_ajax( string $action, array $post ): array {
+		$post['nonce'] = wp_create_nonce( 'revisions_digest_subscription' );
+		$_POST         = $post;
+		$_REQUEST      = $post;
+
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter(
+			'wp_die_ajax_handler',
+			static function (): callable {
+				return static function (): void {
+					throw new \WPDieException( 'ajax die' );
+				};
+			}
+		);
+
+		ob_start();
+		try {
+			do_action( 'wp_ajax_' . $action );
+		} catch ( \WPDieException $e ) {
+			// Expected: wp_send_json() ends the request through wp_die().
+			unset( $e );
+		}
+		$output = (string) ob_get_clean();
+
+		$response = json_decode( $output, true );
+		$this->assertIsArray( $response, 'AJAX handler did not return JSON: ' . $output );
+
+		/** @var array<string, mixed> $data */
+		$data = is_array( $response['data'] ?? null ) ? $response['data'] : [];
+
+		return [
+			'success' => true === ( $response['success'] ?? null ),
+			'data'    => $data,
+		];
+	}
+
+	/**
+	 * Store a subscription directly, bypassing the creation checks.
+	 *
+	 * @param int    $user_id The owning user ID.
+	 * @param string $email   The recipient address.
+	 * @return string The subscription ID.
+	 */
+	private function seed_subscription( int $user_id, string $email ): string {
+		$subscriptions = \RevisionsDigest\get_email_subscriptions();
+		$id            = 'sub_seed' . count( $subscriptions );
+
+		$subscriptions[ $id ] = [
+			'email'      => $email,
+			'frequency'  => 'daily',
+			'post_types' => [ 'page' ],
+			'created'    => time(),
+			'last_sent'  => 0,
+			'user_id'    => $user_id,
+		];
+		update_option( 'revisions_digest_subscriptions', $subscriptions );
+
+		return $id;
+	}
+
+	/**
+	 * Get the recipient addresses of every email sent during the test.
+	 *
+	 * @return string[] Recipient addresses.
+	 */
+	private function get_mail_recipients(): array {
+		$mailer = tests_retrieve_phpmailer_instance();
+		$this->assertInstanceOf( \MockPHPMailer::class, $mailer );
+
+		/** @var array<int, array{to: array<int, array{0: string, 1: string}>}> $mock_sent */
+		$mock_sent  = $mailer->mock_sent;
+		$recipients = [];
+
+		foreach ( $mock_sent as $sent ) {
+			foreach ( $sent['to'] as $to ) {
+				$recipients[] = $to[0];
+			}
+		}
+
+		return $recipients;
+	}
+
+	public function test_contributor_cannot_subscribe_an_external_address(): void {
+		$this->act_as( 'contributor' );
+
+		$response = $this->do_ajax(
+			'revisions_digest_add_subscription',
+			[
+				'email'     => 'victim@external.test',
+				'frequency' => 'daily',
+			]
+		);
+
+		$this->assertFalse( $response['success'] );
+		$this->assertSame( [], \RevisionsDigest\get_email_subscriptions() );
+	}
+
+	public function test_contributor_can_subscribe_their_own_address(): void {
+		$user = $this->act_as( 'contributor' );
+
+		$response = $this->do_ajax(
+			'revisions_digest_add_subscription',
+			[
+				'email'     => strtoupper( $user->user_email ),
+				'frequency' => 'daily',
+			]
+		);
+
+		$this->assertTrue( $response['success'] );
+		$this->assertCount( 1, \RevisionsDigest\get_email_subscriptions() );
+	}
+
+	public function test_administrator_can_subscribe_any_address(): void {
+		$this->act_as( 'administrator' );
+
+		$response = $this->do_ajax(
+			'revisions_digest_add_subscription',
+			[
+				'email'     => 'team@external.test',
+				'frequency' => 'weekly',
+			]
+		);
+
+		$this->assertTrue( $response['success'] );
+		$this->assertSame( 'team@external.test', $response['data']['email'] );
+	}
+
+	public function test_contributor_cannot_update_subscription_to_an_external_address(): void {
+		$user = $this->act_as( 'contributor' );
+		$id   = $this->seed_subscription( $user->ID, $user->user_email );
+
+		$response = $this->do_ajax(
+			'revisions_digest_update_subscription',
+			[
+				'id'        => $id,
+				'email'     => 'victim@external.test',
+				'frequency' => 'weekly',
+			]
+		);
+
+		$this->assertFalse( $response['success'] );
+
+		$stored = \RevisionsDigest\get_subscription( $id );
+		$this->assertIsArray( $stored );
+		$this->assertSame( $user->user_email, $stored['email'] );
+		$this->assertSame( 'daily', $stored['frequency'] );
+	}
+
+	public function test_subscriptions_are_capped_per_user(): void {
+		$user = $this->act_as( 'contributor' );
+
+		add_filter(
+			'revisions_digest_max_subscriptions_per_user',
+			static function (): int {
+				return 2;
+			}
+		);
+
+		$request = [
+			'email'     => $user->user_email,
+			'frequency' => 'daily',
+		];
+
+		$this->assertTrue( $this->do_ajax( 'revisions_digest_add_subscription', $request )['success'] );
+		$this->assertTrue( $this->do_ajax( 'revisions_digest_add_subscription', $request )['success'] );
+		$this->assertFalse( $this->do_ajax( 'revisions_digest_add_subscription', $request )['success'] );
+		$this->assertCount( 2, \RevisionsDigest\get_email_subscriptions() );
+	}
+
+	public function test_subscription_cap_counts_each_user_separately(): void {
+		add_filter(
+			'revisions_digest_max_subscriptions_per_user',
+			static function (): int {
+				return 1;
+			}
+		);
+
+		$first = $this->act_as( 'contributor' );
+		$this->seed_subscription( $first->ID, $first->user_email );
+
+		$second   = $this->act_as( 'contributor' );
+		$response = $this->do_ajax(
+			'revisions_digest_add_subscription',
+			[
+				'email'     => $second->user_email,
+				'frequency' => 'daily',
+			]
+		);
+
+		$this->assertTrue( $response['success'] );
+	}
+
+	public function test_cron_drops_subscription_whose_owner_no_longer_exists(): void {
+		$id = $this->seed_subscription( 999999, 'victim@external.test' );
+
+		do_action( 'revisions_digest_send_emails' );
+
+		$this->assertSame( [], $this->get_mail_recipients() );
+		$this->assertNull( \RevisionsDigest\get_subscription( $id ) );
+	}
+
+	public function test_cron_drops_subscription_whose_owner_lost_the_capability(): void {
+		$user = $this->act_as( 'contributor' );
+		$id   = $this->seed_subscription( $user->ID, $user->user_email );
+
+		$user->set_role( 'subscriber' );
+		wp_set_current_user( 0 );
+
+		do_action( 'revisions_digest_send_emails' );
+
+		$this->assertSame( [], $this->get_mail_recipients() );
+		$this->assertNull( \RevisionsDigest\get_subscription( $id ) );
+	}
+
+	public function test_cron_still_sends_to_a_valid_owner(): void {
+		$user = $this->act_as( 'contributor' );
+		$id   = $this->seed_subscription( $user->ID, $user->user_email );
+		wp_set_current_user( 0 );
+
+		do_action( 'revisions_digest_send_emails' );
+
+		$this->assertSame( [ $user->user_email ], $this->get_mail_recipients() );
+		$this->assertIsArray( \RevisionsDigest\get_subscription( $id ) );
+	}
+
+	public function test_send_digest_email_refuses_an_orphaned_subscription(): void {
+		$id = $this->seed_subscription( 999999, 'victim@external.test' );
+
+		$this->assertFalse( \RevisionsDigest\send_digest_email( $id ) );
+		$this->assertSame( [], $this->get_mail_recipients() );
+	}
+
+	public function test_deleting_a_user_removes_their_subscriptions(): void {
+		$user  = $this->act_as( 'contributor' );
+		$other = $this->act_as( 'contributor' );
+		$gone  = $this->seed_subscription( $user->ID, $user->user_email );
+		$kept  = $this->seed_subscription( $other->ID, $other->user_email );
+
+		wp_delete_user( $user->ID );
+
+		$this->assertNull( \RevisionsDigest\get_subscription( $gone ) );
+		$this->assertIsArray( \RevisionsDigest\get_subscription( $kept ) );
+	}
+
+	public function test_removing_a_user_from_the_site_removes_their_subscriptions(): void {
+		$user = $this->act_as( 'contributor' );
+		$id   = $this->seed_subscription( $user->ID, $user->user_email );
+
+		do_action( 'remove_user_from_blog', $user->ID, get_current_blog_id(), 0 );
+
+		$this->assertNull( \RevisionsDigest\get_subscription( $id ) );
+	}
+
+	public function test_administrator_sees_every_subscription(): void {
+		$contributor = $this->act_as( 'contributor' );
+		$this->seed_subscription( $contributor->ID, 'contributor-sub@example.test' );
+
+		$this->act_as( 'administrator' );
+
+		ob_start();
+		\RevisionsDigest\render_subscription_section();
+		$html = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'contributor-sub@example.test', $html );
+		$this->assertStringContainsString( $contributor->display_name, $html );
+	}
+
+	public function test_contributor_sees_only_their_own_subscriptions(): void {
+		$other = $this->act_as( 'contributor' );
+		$this->seed_subscription( $other->ID, 'other-sub@example.test' );
+
+		$user = $this->act_as( 'contributor' );
+		$this->seed_subscription( $user->ID, 'mine-sub@example.test' );
+
+		ob_start();
+		\RevisionsDigest\render_subscription_section();
+		$html = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'mine-sub@example.test', $html );
+		$this->assertStringNotContainsString( 'other-sub@example.test', $html );
+	}
+}
