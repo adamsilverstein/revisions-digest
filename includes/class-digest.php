@@ -361,7 +361,37 @@ class Digest {
 			$seen[]    = $removed_id;
 		}
 
+		// Most recently changed content first, whatever the type of change.
+		// Changes made at the same moment fall back to the newest post ID, so
+		// the order does not depend on the sort being stable.
+		usort(
+			$changes,
+			static function ( array $a, array $b ): int {
+				$by_date = strcmp( self::get_change_modified( $b ), self::get_change_modified( $a ) );
+
+				return 0 !== $by_date ? $by_date : $b['post_id'] <=> $a['post_id'];
+			}
+		);
+
 		return $this->group_changes( $changes );
+	}
+
+	/**
+	 * Get the GMT date of a change, used for ordering.
+	 *
+	 * The modified date, or the publication date for an added post, so the
+	 * order matches the time each entry shows.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param array<mixed> $change A change entry.
+	 * @return string MySQL datetime, or an empty string when unknown.
+	 */
+	private static function get_change_modified( array $change ): string {
+		$latest = $change['latest'] ?? null;
+		$field  = self::get_change_date_field( $change ) . '_gmt';
+
+		return $latest instanceof WP_Post ? (string) $latest->$field : '';
 	}
 
 	/**
@@ -389,6 +419,32 @@ class Digest {
 			'lines_added'      => 0,
 			'lines_removed'    => 0,
 		];
+	}
+
+	/**
+	 * Resolve author IDs to display names.
+	 *
+	 * IDs that do not belong to a user are left out: 0 for a revision saved by
+	 * cron or WP-CLI, or the ID of a since deleted user.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param array<int|string, mixed> $author_ids User IDs, as stored in a change's `authors`.
+	 * @return array<int, string> Display names keyed by user ID, in the order given.
+	 */
+	public static function get_author_names( array $author_ids ): array {
+		$names = [];
+
+		foreach ( $author_ids as $author_id ) {
+			$author_id = is_numeric( $author_id ) ? (int) $author_id : 0;
+			$user      = $author_id > 0 ? get_userdata( $author_id ) : false;
+
+			if ( $user ) {
+				$names[ $author_id ] = $user->display_name;
+			}
+		}
+
+		return $names;
 	}
 
 	/**
@@ -436,6 +492,10 @@ class Digest {
 				'post_type'    => self::get_post_types(),
 				'post_status'  => 'publish',
 				'has_password' => false,
+				'orderby'      => [
+					'modified' => 'DESC',
+					'ID'       => 'DESC',
+				],
 				'date_query'   => [
 					'after'  => gmdate( 'Y-m-d H:i:s', $timeframe ),
 					'column' => 'post_modified_gmt',
@@ -487,6 +547,10 @@ class Digest {
 				'has_password' => false,
 				'meta_key'     => '_wp_trash_meta_status', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
 				'meta_value'   => 'publish', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+				'orderby'      => [
+					'modified' => 'DESC',
+					'ID'       => 'DESC',
+				],
 				'date_query'   => [
 					'after'  => gmdate( 'Y-m-d H:i:s', $timeframe ),
 					'column' => 'post_modified_gmt',
@@ -1041,6 +1105,22 @@ class Digest {
 	}
 
 	/**
+	 * Get the post date field that says when a change happened.
+	 *
+	 * Added entries use the publish date, because publishing a scheduled post
+	 * leaves its modified date alone. Everything else uses the modified date.
+	 * The GMT value is in the same field with a `_gmt` suffix.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param array<mixed> $change A change entry from the digest.
+	 * @return string Either 'post_date' or 'post_modified'.
+	 */
+	public static function get_change_date_field( array $change ): string {
+		return 'added' === ( $change['type'] ?? '' ) ? 'post_date' : 'post_modified';
+	}
+
+	/**
 	 * Get grouping key for a change
 	 *
 	 * @param array $change Change data.
@@ -1051,12 +1131,13 @@ class Digest {
 			case self::GROUP_BY_DATE:
 				// The site's calendar date: post_modified is stored in site time.
 				$latest = $change['latest'] ?? null;
+				$field  = self::get_change_date_field( $change );
 
-				return $latest instanceof WP_Post ? substr( $latest->post_modified, 0, 10 ) : '';
+				return $latest instanceof WP_Post ? substr( $latest->$field, 0, 10 ) : '';
 
 			case self::GROUP_BY_USER:
-				// Group by the first author (primary contributor).
-				return (string) ( $change['authors'][0] ?? 0 );
+				// Group by the first author that is still a user, or 0 when none is.
+				return (string) ( array_key_first( self::get_author_names( (array) ( $change['authors'] ?? [] ) ) ) ?? 0 );
 
 			case self::GROUP_BY_TAXONOMY:
 				// Get all taxonomies for the post.
@@ -1119,42 +1200,91 @@ class Digest {
 	 * @return string Description.
 	 */
 	private function generate_group_description( array $changes ): string {
-		$count   = count( $changes );
-		$authors = [];
-
-		foreach ( $changes as $change ) {
-			foreach ( $change['authors'] as $author_id ) {
-				$user = get_userdata( $author_id );
-				if ( $user ) {
-					$authors[ $author_id ] = $user->display_name;
-				}
-			}
-		}
-
-		$unique_authors = array_unique( $authors );
-		$author_count   = count( $unique_authors );
+		$count = count( $changes );
 
 		if ( 1 === $count ) {
 			return $this->generate_single_description( $changes[0] );
 		}
 
-		$period_desc = $this->get_period_description();
+		$authors    = [];
+		$unresolved = false;
 
-		if ( $author_count <= 1 ) {
-			return sprintf(
-				'%s made %d changes %s',
-				$author_count ? reset( $unique_authors ) : __( 'Someone', 'revisions-digest' ),
-				$count,
-				$period_desc
-			);
+		foreach ( $changes as $change ) {
+			$author_ids = (array) $change['authors'];
+			$names      = self::get_author_names( $author_ids );
+			$authors   += $names;
+
+			if ( $this->has_unresolved_author( $author_ids ) ) {
+				$unresolved = true;
+			}
 		}
 
-		return sprintf(
-			'%d authors made %d changes %s',
-			$author_count,
-			$count,
-			$period_desc
-		);
+		// Keyed by user ID, so two users with the same display name count as two.
+		$author_count = count( $authors );
+
+		// Naming or counting the known authors would credit them with changes
+		// whose author is unknown. A group keyed on a user is that user's own,
+		// whoever else had a hand in one of its changes.
+		if ( 0 === $author_count || ( $unresolved && self::GROUP_BY_USER !== $this->group_by ) ) {
+			return sprintf( $this->get_unknown_authors_group_text( $count ), $count );
+		}
+
+		if ( 1 === $author_count ) {
+			$subject = reset( $authors );
+		} else {
+			/* translators: %d: Number of authors, always two or more. Used as the subject of a sentence, eg. "2 authors made 5 changes in the last week". */
+			$subject = sprintf( _n( '%d author', '%d authors', $author_count, 'revisions-digest' ), $author_count );
+		}
+
+		return sprintf( $this->get_group_text( $count ), $subject, $count );
+	}
+
+	/**
+	 * Get the sentence for several changes by known authors, for the digest period.
+	 *
+	 * The subject is passed in whole, so each string has one number to agree with.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param int $count Number of changes, used to pick the plural form.
+	 * @return string Translated sentence with subject and change count placeholders.
+	 */
+	private function get_group_text( int $count ): string {
+		switch ( $this->period ) {
+			case self::PERIOD_DAY:
+				/* translators: 1: Author name, or a count of authors such as "2 authors", 2: Number of changes. */
+				return _n( '%1$s made %2$d change in the last day', '%1$s made %2$d changes in the last day', $count, 'revisions-digest' );
+			case self::PERIOD_MONTH:
+				/* translators: 1: Author name, or a count of authors such as "2 authors", 2: Number of changes. */
+				return _n( '%1$s made %2$d change in the last month', '%1$s made %2$d changes in the last month', $count, 'revisions-digest' );
+			case self::PERIOD_WEEK:
+			default:
+				/* translators: 1: Author name, or a count of authors such as "2 authors", 2: Number of changes. */
+				return _n( '%1$s made %2$d change in the last week', '%1$s made %2$d changes in the last week', $count, 'revisions-digest' );
+		}
+	}
+
+	/**
+	 * Get the sentence for several changes whose authors are not all known, for the digest period.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param int $count Number of changes, used to pick the plural form.
+	 * @return string Translated sentence with a change count placeholder.
+	 */
+	private function get_unknown_authors_group_text( int $count ): string {
+		switch ( $this->period ) {
+			case self::PERIOD_DAY:
+				/* translators: %d: Number of changes. */
+				return _n( '%d change was made in the last day', '%d changes were made in the last day', $count, 'revisions-digest' );
+			case self::PERIOD_MONTH:
+				/* translators: %d: Number of changes. */
+				return _n( '%d change was made in the last month', '%d changes were made in the last month', $count, 'revisions-digest' );
+			case self::PERIOD_WEEK:
+			default:
+				/* translators: %d: Number of changes. */
+				return _n( '%d change was made in the last week', '%d changes were made in the last week', $count, 'revisions-digest' );
+		}
 	}
 
 	/**
@@ -1164,85 +1294,189 @@ class Digest {
 	 * @return string Description.
 	 */
 	private function generate_single_description( array $change ): string {
-		$authors = [];
-		foreach ( $change['authors'] as $author_id ) {
-			$user = get_userdata( $author_id );
-			if ( $user ) {
-				$authors[] = $user->display_name;
-			}
-		}
-
-		// Revisions saved by cron or WP-CLI, or by a since deleted user, have no author to name.
-		$author_list = empty( $authors ) ? __( 'Someone', 'revisions-digest' ) : implode( ' and ', $authors );
+		$author_ids  = (array) $change['authors'];
+		$author_list = $this->get_author_list( array_values( self::get_author_names( $author_ids ) ), $this->has_unresolved_author( $author_ids ) );
 		$latest      = $change['latest'] ?? null;
-		$time_desc   = $latest instanceof WP_Post ? $this->get_time_description( $latest->post_modified ) : '';
+		$date_field  = 'post_date' === self::get_change_date_field( $change ) ? 'date' : 'modified';
+		$time_desc   = $this->get_time_description( $latest instanceof WP_Post ? $this->get_post_timestamp( $latest, $date_field ) : null );
 		$type        = $change['type'] ?? 'modified';
 		$title       = $latest instanceof WP_Post ? $latest->post_title : '';
 
 		if ( 'added' === $type ) {
-			return trim( sprintf( '%s added "%s" %s', $author_list, $title, $time_desc ) );
+			/* translators: 1: Author name or list of names, 2: Post title, 3: Relative time, eg. "today" or "3 days ago". */
+			return sprintf( __( '%1$s added "%2$s" %3$s', 'revisions-digest' ), $author_list, $title, $time_desc );
 		}
 
 		if ( 'removed' === $type ) {
-			return trim( sprintf( '%s removed "%s" %s', $author_list, $title, $time_desc ) );
+			/* translators: 1: Author name or list of names, 2: Post title, 3: Relative time, eg. "today" or "3 days ago". */
+			return sprintf( __( '%1$s removed "%2$s" %3$s', 'revisions-digest' ), $author_list, $title, $time_desc );
 		}
 
-		$size_desc = $this->get_change_size_description( $change['diff'] );
+		$total_changes = $this->count_changed_lines( $change['diff'] );
 
-		return sprintf(
-			'%s made %s %s',
-			$author_list,
-			$size_desc,
-			$time_desc
-		);
+		// With the content untouched, say which other field changed.
+		$field_text = 0 === $total_changes ? $this->get_field_change_text( $change ) : '';
+
+		if ( '' !== $field_text ) {
+			$text = $field_text;
+		} elseif ( $total_changes < 5 ) {
+			/* translators: 1: Author name or list of names, 2: Relative time, eg. "today" or "3 days ago". */
+			$text = __( '%1$s made small changes %2$s', 'revisions-digest' );
+		} elseif ( $total_changes < 20 ) {
+			/* translators: 1: Author name or list of names, 2: Relative time, eg. "today" or "3 days ago". */
+			$text = __( '%1$s made several changes %2$s', 'revisions-digest' );
+		} elseif ( $total_changes < 50 ) {
+			/* translators: 1: Author name or list of names, 2: Relative time, eg. "today" or "3 days ago". */
+			$text = __( '%1$s made substantial changes %2$s', 'revisions-digest' );
+		} else {
+			/* translators: 1: Author name or list of names, 2: Relative time, eg. "today" or "3 days ago". */
+			$text = __( '%1$s made major changes %2$s', 'revisions-digest' );
+		}
+
+		return sprintf( $text, $author_list, $time_desc );
 	}
 
 	/**
-	 * Get period description
+	 * Get the sentence for a change to the title or excerpt only.
 	 *
-	 * @return string Period description.
+	 * @since 1.1.0
+	 *
+	 * @param array $change Change data.
+	 * @return string Translated sentence with author and time placeholders, or an empty
+	 *                string when neither field changed.
 	 */
-	private function get_period_description(): string {
-		switch ( $this->period ) {
-			case self::PERIOD_DAY:
-				return 'in the last day';
-			case self::PERIOD_MONTH:
-				return 'in the last month';
-			case self::PERIOD_WEEK:
-			default:
-				return 'in the last week';
+	private function get_field_change_text( array $change ): string {
+		$title_changed   = '' !== ( $change['title_rendered'] ?? '' );
+		$excerpt_changed = '' !== ( $change['excerpt_rendered'] ?? '' );
+
+		if ( $title_changed && $excerpt_changed ) {
+			/* translators: 1: Author name or list of names, 2: Relative time, eg. "today" or "3 days ago". */
+			return __( '%1$s changed the title and excerpt %2$s', 'revisions-digest' );
 		}
+
+		if ( $title_changed ) {
+			/* translators: 1: Author name or list of names, 2: Relative time, eg. "today" or "3 days ago". */
+			return __( '%1$s changed the title %2$s', 'revisions-digest' );
+		}
+
+		if ( $excerpt_changed ) {
+			/* translators: 1: Author name or list of names, 2: Relative time, eg. "today" or "3 days ago". */
+			return __( '%1$s changed the excerpt %2$s', 'revisions-digest' );
+		}
+
+		return '';
+	}
+
+	/**
+	 * Whether any of a change's author IDs does not belong to a user.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param array<int|string, mixed> $author_ids User IDs, as stored in a change's `authors`.
+	 * @return bool True when an ID does not resolve, or when there are none.
+	 */
+	private function has_unresolved_author( array $author_ids ): bool {
+		return empty( $author_ids ) || count( self::get_author_names( $author_ids ) ) < count( array_unique( $author_ids ) );
+	}
+
+	/**
+	 * Join author names into a list for the current locale.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param string[] $authors    Author display names.
+	 * @param bool     $and_others Whether the change also has an author that could not be resolved.
+	 * @return string The list, eg. "Ada and Grace" or "Ada and others", or a stand-in when no
+	 *                author is known.
+	 */
+	private function get_author_list( array $authors, bool $and_others = false ): string {
+		if ( empty( $authors ) ) {
+			return _x( 'Someone', 'unknown author of a change', 'revisions-digest' );
+		}
+
+		if ( $and_others ) {
+			// Added as the last list item, so three names read "Ada, Grace, Lin, and others".
+			/* translators: Last item in a list of author names when other authors of the change are unknown, eg. "Ada and others made small changes today". */
+			$authors[] = _x( 'others', 'unknown authors', 'revisions-digest' );
+		}
+
+		return wp_sprintf( '%l', $authors );
+	}
+
+	/**
+	 * Get the Unix timestamp a post or revision was last modified at.
+	 *
+	 * Reads the GMT date, so the result does not shift with the site timezone.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param WP_Post $post  The post or revision.
+	 * @param string  $field Either 'date' or 'modified'.
+	 * @return int|null The timestamp, or null when the post has no usable date.
+	 */
+	private function get_post_timestamp( WP_Post $post, string $field = 'modified' ): ?int {
+		$datetime = get_post_datetime( $post, $field, 'gmt' );
+
+		// The GMT date can be empty, the site-time one is still set then.
+		if ( ! $datetime ) {
+			$datetime = get_post_datetime( $post, $field );
+		}
+
+		return $datetime ? $datetime->getTimestamp() : null;
 	}
 
 	/**
 	 * Get time description for a change
 	 *
-	 * @param string $modified_time Modified time.
+	 * @param int|null $modified Unix timestamp of the change, or null when unknown.
 	 * @return string Time description.
 	 */
-	private function get_time_description( string $modified_time ): string {
-		$time_diff = time() - strtotime( $modified_time );
+	private function get_time_description( ?int $modified ): string {
+		if ( null === $modified ) {
+			return _x( 'recently', 'when a change was made', 'revisions-digest' );
+		}
+
+		$now       = time();
+		$time_diff = $now - $modified;
 
 		if ( $time_diff < DAY_IN_SECONDS ) {
-			return 'today';
-		} elseif ( $time_diff < 2 * DAY_IN_SECONDS ) {
-			return 'yesterday';
-		} elseif ( $time_diff < WEEK_IN_SECONDS ) {
-			$days = floor( $time_diff / DAY_IN_SECONDS );
-			return sprintf( '%d days ago', $days );
-		} else {
-			$weeks = floor( $time_diff / WEEK_IN_SECONDS );
-			return sprintf( '%d week%s ago', $weeks, $weeks > 1 ? 's' : '' );
+			return _x( 'today', 'when a change was made', 'revisions-digest' );
 		}
+
+		if ( $time_diff < 2 * DAY_IN_SECONDS ) {
+			return _x( 'yesterday', 'when a change was made', 'revisions-digest' );
+		}
+
+		// Round down, so an age is never overstated.
+		if ( $time_diff < WEEK_IN_SECONDS ) {
+			$days = (int) floor( $time_diff / DAY_IN_SECONDS );
+
+			/* translators: %d: Number of days, always two or more. */
+			return sprintf( _n( '%d day ago', '%d days ago', $days, 'revisions-digest' ), $days );
+		}
+
+		if ( $time_diff < MONTH_IN_SECONDS ) {
+			$weeks = (int) floor( $time_diff / WEEK_IN_SECONDS );
+
+			/* translators: %d: Number of weeks. */
+			return sprintf( _n( '%d week ago', '%d weeks ago', $weeks, 'revisions-digest' ), $weeks );
+		}
+
+		$months = (int) floor( $time_diff / MONTH_IN_SECONDS );
+
+		/* translators: %d: Number of months. */
+		return sprintf( _n( '%d month ago', '%d months ago', $months, 'revisions-digest' ), $months );
 	}
 
 	/**
-	 * Get change size description
+	 * Count the lines a diff changes.
+	 *
+	 * @since 1.1.0
 	 *
 	 * @param Text_Diff $diff Diff object.
-	 * @return string Size description.
+	 * @return int Number of changed lines.
 	 */
-	private function get_change_size_description( Text_Diff $diff ): string {
+	private function count_changed_lines( Text_Diff $diff ): int {
 		/**
 		 * The diff operations.
 		 *
@@ -1271,14 +1505,6 @@ class Digest {
 
 		$total_changes += max( $deleted, $added );
 
-		if ( $total_changes < 5 ) {
-			return 'small changes';
-		} elseif ( $total_changes < 20 ) {
-			return 'several changes';
-		} elseif ( $total_changes < 50 ) {
-			return 'substantial changes';
-		} else {
-			return 'major changes';
-		}
+		return $total_changes;
 	}
 }
