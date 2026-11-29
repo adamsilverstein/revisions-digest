@@ -956,7 +956,8 @@ function resolve_webhook_host( string $host ) {
  * The checks that need no DNS run first (scheme, credentials, IPv6 literals,
  * port), so a host that fails to resolve is only reported as 'unresolved'
  * when the URL is otherwise acceptable. A host that resolves is then held
- * to the plugin's link-local check and to core's own URL validation.
+ * to the plugin's link-local check and to core's own URL validation. When
+ * only core's lookup fails, the URL also counts as unresolved.
  *
  * @since 1.0.0
  *
@@ -1005,7 +1006,15 @@ function get_webhook_url_status( string $url ): string {
 
 	// Delivery puts the URL through the same core check, so a URL that
 	// fails it here would be refused on every run.
-	return false === wp_http_validate_url( $url ) ? 'unsafe' : 'safe';
+	if ( false !== wp_http_validate_url( $url ) ) {
+		return 'safe';
+	}
+
+	// Core does its own lookup. If the address resolved above is public, the
+	// refusal comes from that lookup failing or disagreeing, so keep the URL.
+	$is_public = false !== filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE );
+
+	return $is_public ? 'unresolved' : 'unsafe';
 }
 
 /**

@@ -862,7 +862,7 @@ class Test_Hardening extends TestCase {
 		$response = self::http_response( 500 );
 		add_filter(
 			'pre_http_request',
-			static function ( $pre, array $args, string $requested ) use ( &$requests, &$response ) {
+			static function ( $pre, array $args, string $requested ) use ( &$requests, &$response ): array {
 				$requests[] = $requested;
 				return $response;
 			},
@@ -901,35 +901,7 @@ class Test_Hardening extends TestCase {
 		$this->assertSame( [], \RevisionsDigest\get_webhook_failures() );
 	}
 
-	public function test_adding_a_failing_webhook_url_does_not_restart_the_retry_budget(): void {
-		$first  = 'https://93.184.216.34/first';
-		$second = 'https://93.184.216.34/second';
-		$this->configure_webhooks( [ $first ] );
-		delete_option( 'revisions_digest_webhook_retry' );
-
-		$requests = [];
-		$this->stub_webhook_responses(
-			[
-				$first  => self::http_response( 500 ),
-				$second => self::http_response( 500 ),
-			],
-			$requests
-		);
-
-		\RevisionsDigest\send_digest_webhooks();
-		\RevisionsDigest\send_digest_webhooks();
-		\RevisionsDigest\send_digest_webhooks();
-
-		update_option( 'revisions_digest_webhook_urls', [ $first, $second ] );
-		$this->make_webhook_retry_due();
-		\RevisionsDigest\send_digest_webhooks();
-
-		$retry = \RevisionsDigest\get_webhook_retry();
-		$this->assertSame( 4, $retry['failed_runs'] );
-		$this->assertGreaterThan( time() + 20 * HOUR_IN_SECONDS, $retry['next_attempt'] );
-	}
-
-	public function test_webhook_retry_count_starts_over_for_a_new_digest(): void {
+	public function test_webhook_retry_record_moves_to_the_new_digest(): void {
 		$url = 'https://93.184.216.34/hook';
 		$this->configure_webhooks( [ $url ] );
 		update_option(
@@ -946,7 +918,43 @@ class Test_Hardening extends TestCase {
 
 		\RevisionsDigest\send_digest_webhooks();
 
-		$this->assertSame( 1, \RevisionsDigest\get_webhook_retry()['failed_runs'], 'The weekly period has rolled over.' );
+		$retry = \RevisionsDigest\get_webhook_retry();
+		$this->assertSame( 10, $retry['failed_runs'], 'The count carries over so the daily cadence holds.' );
+		$this->assertGreaterThan( time() + 20 * HOUR_IN_SECONDS, $retry['next_attempt'] );
+		$this->assertGreaterThanOrEqual( time() - 5, $retry['since'], 'The record now belongs to the new digest.' );
+	}
+
+	/**
+	 * Without this a corrected URL would wait up to a day for its first try.
+	 */
+	public function test_changing_the_webhook_urls_clears_the_retry_wait(): void {
+		update_option( 'revisions_digest_webhook_urls', [ 'https://93.184.216.34/typo' ] );
+		update_option(
+			'revisions_digest_webhook_retry',
+			[
+				'failed_runs'  => 3,
+				'next_attempt' => time() + DAY_IN_SECONDS,
+				'since'        => time(),
+			]
+		);
+
+		update_option( 'revisions_digest_webhook_urls', [ 'https://93.184.216.34/hook' ] );
+
+		$this->assertFalse( get_option( 'revisions_digest_webhook_retry' ) );
+	}
+
+	/**
+	 * Core's URL check does its own lookup. When that fails for a host the
+	 * plugin resolved to a public address, the URL is kept, not dropped.
+	 */
+	public function test_webhook_url_is_kept_when_only_cores_lookup_fails(): void {
+		$this->stub_webhook_dns( [ 'hooks.example.test' => '93.184.216.34' ] );
+
+		$this->assertSame( 'unresolved', \RevisionsDigest\get_webhook_url_status( 'https://hooks.example.test/services/AAA' ) );
+		$this->assertSame(
+			[ 'https://hooks.example.test/services/AAA' ],
+			\RevisionsDigest\sanitize_webhook_urls_setting( 'https://hooks.example.test/services/AAA' )
+		);
 	}
 
 	/**
@@ -1084,7 +1092,7 @@ class Test_Hardening extends TestCase {
 	 * than replaced by the default.
 	 */
 	public function test_post_types_filter_may_return_a_string(): void {
-		add_filter( 'revisions_digest_post_types', static fn() => 'post' );
+		add_filter( 'revisions_digest_post_types', static fn(): string => 'post' );
 		Digest::flush_cache();
 
 		$page = self::post_factory(

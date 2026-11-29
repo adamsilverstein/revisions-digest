@@ -198,7 +198,7 @@ $changes = \RevisionsDigest\get_digest_with_descriptions( Digest::PERIOD_WEEK, D
 | `revisions_digest_watch` | Change the watch list (`post_ids` and `term_ids`). |
 | `revisions_digest_cache_ttl` | Change how long a digest is cached, in seconds. Return `0` to turn caching off. |
 | `revisions_digest_webhook_payload` | Change the JSON body sent to webhooks. |
-| `revisions_digest_pre_resolve_webhook_host` | Short-circuit the DNS lookup made when checking a webhook host. Mostly useful in tests. |
+| `revisions_digest_pre_resolve_webhook_host` | Short-circuit the plugin's own DNS lookup when checking a webhook host. Core's URL validation still does its own lookup; if that fails for a host this filter resolved to a public address, the URL is kept as unresolved. Mostly useful in tests. |
 
 ## Requirements
 
