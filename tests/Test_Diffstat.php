@@ -21,6 +21,13 @@ class Test_Diffstat extends TestCase {
 		Digest::flush_cache();
 	}
 
+	public function tear_down(): void {
+		global $wp_rest_server;
+		$wp_rest_server = null;
+
+		parent::tear_down();
+	}
+
 	/**
 	 * Create a page whose latest revision differs from an older one.
 	 *
@@ -323,7 +330,5 @@ class Test_Diffstat extends TestCase {
 
 		$this->assertSame( 2, $data['changes'][0]['lines_added'] );
 		$this->assertSame( 1, $data['changes'][0]['lines_removed'] );
-
-		$wp_rest_server = null;
 	}
 }
