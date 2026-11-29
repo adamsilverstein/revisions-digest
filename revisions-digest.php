@@ -103,8 +103,9 @@ function get_view_capabilities(): array {
 
 	foreach ( Digest::get_post_types() as $post_type ) {
 		$post_type_object = get_post_type_object( $post_type );
-		if ( $post_type_object ) {
-			$capabilities[] = $post_type_object->cap->edit_posts;
+		$capability       = $post_type_object->cap->edit_posts ?? null;
+		if ( is_string( $capability ) && '' !== $capability ) {
+			$capabilities[] = $capability;
 		}
 	}
 
