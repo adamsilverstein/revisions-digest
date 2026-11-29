@@ -97,7 +97,7 @@ Yes. When adding or editing a subscription in the widget, open "Limit what this 
 
 = Does it work on multisite? =
 
-Yes. Each site has its own digest, settings and subscriptions. When the plugin is network activated, super admins also get a Recent Changes Across the Network widget on the network admin dashboard. It covers the 20 most recently updated sites, uses each site's own settings and cached digest, and loads sites that are not cached yet one at a time, so it stays fast on large networks. `wp revisions-digest network` lists the same changes from the command line. Network email subscriptions are not available yet.
+Yes. Each site has its own digest, settings and subscriptions. When the plugin is network activated, super admins also get a Recent Changes Across the Network widget on the network admin dashboard. It covers the 20 most recently updated sites and only reads the digest each site has cached for itself, so it stays fast on large networks. A site without a cached digest is asked to build one in the background and shows up once it is ready. Content types that only one site's plugins or theme register are shown on that site's dashboard, not in the network widget. `wp revisions-digest network` lists the same changes from the command line. Network email subscriptions are not available yet.
 
 = Does the plugin send data anywhere? =
 

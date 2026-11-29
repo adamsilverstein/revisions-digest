@@ -116,20 +116,25 @@ wp revisions-digest list --period=month --group-by=user --format=json
 wp revisions-digest flush-cache
 
 # Multisite: list changes across the most recently updated sites
-wp revisions-digest network --period=day --max-sites=50 --format=json
+wp revisions-digest network --max-sites=50 --format=json
 ```
 
 `--format` accepts `table`, `json`, `csv`, `yaml` and `count`.
 
 ### Multisite
 
-Each site of a network keeps its own digest, widget, subscriptions and settings. When the plugin is network activated, the network admin dashboard also gets a **Recent Changes Across the Network** widget that lists the past week's changes grouped by site, with links to each post's edit screen and to the site's dashboard for the full digest.
+Each site of a network keeps its own digest, widget, subscriptions and settings. When the plugin is network activated, the network admin dashboard also gets a **Recent Changes Across the Network** widget that lists each site's recent changes, grouped by site, with links to each post's edit screen and to the site's dashboard for the full digest.
 
-Networks can have thousands of sites, so the network widget is built to stay cheap:
+A site's digest is never built from the network admin. `switch_to_blog()` does not load a site's own plugins and theme, so post types and `revisions_digest_*` filters they add would be missing and the digest would not match the site's own. Instead:
 
-- It only looks at the 20 most recently updated active sites with an update in the period (`revisions_digest_network_max_sites`). Archived, spam and deleted sites are skipped. Core moves a site's `last_updated` date when content is published or trashed; the plugin also moves it when published content of a digest post type is edited, at most once every five minutes per site.
-- Each site is summarised from its own cached digest, built with that site's post type and watch list settings. Sites already cached render with the page.
-- Sites that are not cached load after the page, one site per request, so opening the network dashboard never builds every site's digest at once.
+- Each site builds its digest itself, in a single WP-Cron event on that site (`revisions_digest_build_network_summary`), using its own period, post types, watch list and filters. It is the same cached digest the site's dashboard widget shows.
+- The network widget only reads those cached digests. A site with no current cached digest shows "Building this site's digest..." with a link to its dashboard, the event is scheduled on the site, and the site's cron runner is started (`revisions_digest_network_spawn_cron`, off when `DISABLE_WP_CRON` is set). The widget checks back every few seconds for about a minute.
+- Changes to post types that are only registered by the site's own plugins or theme are left out of the network view, because their edit permissions can't be checked from the network admin. They still appear on the site's own dashboard.
+
+Networks can have thousands of sites, so the widget is built to stay cheap:
+
+- It only looks at the 20 most recently updated active sites with an update in the last month (`revisions_digest_network_max_sites`). Archived, spam and deleted sites are skipped. Core moves a site's `last_updated` date whenever published content of a public post type is saved, published or unpublished.
+- Reading a site's summary is two option reads and one transient read while switched to it. Nothing is diffed in the network admin.
 - Entries are limited to posts the viewer can edit on each site, and up to 5 are listed per site (`revisions_digest_network_entries_per_site`).
 
 The widget needs `manage_network` (`revisions_digest_network_capability`). Network email subscriptions are not supported yet.
@@ -332,10 +337,10 @@ $changes = \RevisionsDigest\get_digest_with_descriptions( Digest::PERIOD_WEEK, D
 | `revisions_digest_view_capability` | Change the capabilities that allow seeing the widget, RSS feed and REST endpoint. Default: the `edit_posts` capability of each post type in the digest. |
 | `revisions_digest_network_enabled` | Turn the network digest on or off. Default: on when the plugin is network activated. |
 | `revisions_digest_network_capability` | Change the capability needed for the network widget. Default: `manage_network`. |
-| `revisions_digest_network_period` | Change the period the network widget covers: `day`, `week` (default) or `month`. |
 | `revisions_digest_network_max_sites` | Change how many of the most recently updated sites the network digest covers. Default: 20. |
 | `revisions_digest_network_entries_per_site` | Change how many changes the network widget lists per site. Default: 5. |
 | `revisions_digest_network_site_query_args` | Change the `get_sites()` arguments that pick the sites in the network digest. |
+| `revisions_digest_network_spawn_cron` | Whether to start a site's cron runner after asking it to build its digest for the network view. Default: true unless `DISABLE_WP_CRON` is set. |
 
 ## Requirements
 
