@@ -561,4 +561,187 @@ class Test_Digest_Class extends TestCase {
 		$this->assertCount( 1, $grouped );
 		$this->assertStringContainsString( 'made ' . $expected, reset( $grouped )['description'] );
 	}
+
+	/**
+	 * Several changes by one author are summed up in one sentence.
+	 *
+	 * @group digest
+	 */
+	public function test_group_description_for_one_author(): void {
+		wp_set_current_user( self::factory()->user->create( [ 'display_name' => 'Ada Editor' ] ) );
+
+		$this->create_page_with_revisions( 'Old one', 'New one', strtotime( '-10 days' ), strtotime( '-2 days' ) );
+		$this->create_page_with_revisions( 'Old two', 'New two', strtotime( '-10 days' ), strtotime( '-3 days' ) );
+
+		$grouped = ( new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_USER ) )->get_grouped_changes();
+
+		$this->assertCount( 1, $grouped );
+		$this->assertSame( 'Ada Editor made 2 changes in the last week', reset( $grouped )['description'] );
+	}
+
+	/**
+	 * Several changes by several authors are summed up in one sentence.
+	 *
+	 * @group digest
+	 */
+	public function test_group_description_for_several_authors(): void {
+		wp_set_current_user( self::factory()->user->create( [ 'display_name' => 'Ada Editor' ] ) );
+		$this->create_page_with_revisions( 'Old one', 'New one', strtotime( '-10 days' ), strtotime( '-2 days' ) );
+
+		wp_set_current_user( self::factory()->user->create( [ 'display_name' => 'Grace Writer' ] ) );
+		$this->create_page_with_revisions( 'Old two', 'New two', strtotime( '-10 days' ), strtotime( '-2 days' ) );
+
+		$grouped = ( new Digest( Digest::PERIOD_MONTH, Digest::GROUP_BY_DATE ) )->get_grouped_changes();
+
+		$this->assertCount( 1, $grouped );
+		$this->assertSame( '2 authors made 2 changes in the last month', reset( $grouped )['description'] );
+	}
+
+	/**
+	 * Two authors of one change are joined as a list.
+	 *
+	 * @group digest
+	 */
+	public function test_description_lists_every_author(): void {
+		global $wpdb;
+
+		$ada   = self::factory()->user->create( [ 'display_name' => 'Ada Editor' ] );
+		$grace = self::factory()->user->create( [ 'display_name' => 'Grace Writer' ] );
+
+		wp_set_current_user( $ada );
+		$page = $this->create_page_with_revisions( 'Old text', 'New text', strtotime( '-10 days' ), strtotime( '-2 days' ) );
+
+		// Hand the newest revision to the second author.
+		$revisions = wp_get_post_revisions( $page->ID );
+		$newest    = reset( $revisions );
+		$this->assertInstanceOf( \WP_Post::class, $newest );
+		$wpdb->update( $wpdb->posts, [ 'post_author' => $grace ], [ 'ID' => $newest->ID ] );
+		clean_post_cache( $newest->ID );
+		Digest::flush_cache();
+
+		$grouped = ( new Digest( Digest::PERIOD_WEEK ) )->get_grouped_changes();
+
+		$this->assertCount( 1, $grouped );
+		$this->assertSame( 'Grace Writer and Ada Editor made small changes 2 days ago', reset( $grouped )['description'] );
+	}
+
+	/**
+	 * A change with no known author still reads as a sentence.
+	 *
+	 * @group digest
+	 */
+	public function test_description_without_known_author(): void {
+		wp_set_current_user( 0 );
+		$this->create_page_with_revisions( 'Old text', 'New text', strtotime( '-10 days' ), strtotime( '-2 days' ) );
+
+		$grouped = ( new Digest( Digest::PERIOD_WEEK ) )->get_grouped_changes();
+
+		$this->assertCount( 1, $grouped );
+		$this->assertSame( 'Someone made small changes 2 days ago', reset( $grouped )['description'] );
+	}
+
+	/**
+	 * Data provider: age of the change and the expected time wording.
+	 *
+	 * @return array<string, array{string, string}>
+	 */
+	public function data_change_ages(): array {
+		return [
+			'under a day'   => [ '-2 hours', 'today' ],
+			'under 2 days'  => [ '-30 hours', 'yesterday' ],
+			'a few days'    => [ '-3 days', '3 days ago' ],
+			'over a week'   => [ '-15 days', '2 weeks ago' ],
+		];
+	}
+
+	/**
+	 * The time wording follows the age of the change.
+	 *
+	 * @group digest
+	 * @dataProvider data_change_ages
+	 *
+	 * @param string $age      Relative time of the newest revision.
+	 * @param string $expected Expected time wording.
+	 */
+	public function test_description_reflects_change_age( string $age, string $expected ): void {
+		wp_set_current_user( self::factory()->user->create( [ 'display_name' => 'Ada Editor' ] ) );
+		$this->create_page_with_revisions( 'Old text', 'New text', strtotime( '-40 days' ), (int) strtotime( $age ) );
+
+		$grouped = ( new Digest( Digest::PERIOD_MONTH ) )->get_grouped_changes();
+
+		$this->assertCount( 1, $grouped );
+		$this->assertSame( 'Ada Editor made small changes ' . $expected, reset( $grouped )['description'] );
+	}
+
+	/**
+	 * Added and removed entries are described with their title.
+	 *
+	 * @group digest
+	 */
+	public function test_description_for_added_and_removed_entries(): void {
+		$ada = self::factory()->user->create( [ 'display_name' => 'Ada Editor' ] );
+
+		self::post_factory( [
+			'post_title'  => 'Fresh',
+			'post_author' => $ada,
+			'post_date'   => date( 'Y-m-d H:i:s', strtotime( '-30 hours' ) ),
+		] );
+		$removed = self::post_factory( [
+			'post_title'  => 'Gone',
+			'post_author' => $ada,
+			'post_date'   => date( 'Y-m-d H:i:s', strtotime( '-2 months' ) ),
+		] );
+		wp_trash_post( $removed->ID );
+
+		$descriptions = wp_list_pluck( ( new Digest() )->get_grouped_changes(), 'description' );
+
+		$this->assertContains( 'Ada Editor added "Fresh" yesterday', $descriptions );
+		$this->assertContains( 'Ada Editor removed "Gone" today', $descriptions );
+	}
+
+	/**
+	 * Translations of the description strings come through.
+	 *
+	 * @group digest
+	 */
+	public function test_descriptions_are_translatable(): void {
+		$translate = static function ( string $translation, string $text, string $domain ): string {
+			if ( 'revisions-digest' !== $domain ) {
+				return $translation;
+			}
+
+			$map = [
+				'%1$s made small changes %2$s' => '%2$s: kleine Änderungen von %1$s',
+				'%s ago'                       => 'vor %s',
+			];
+
+			return $map[ $text ] ?? $translation;
+		};
+		$translate_plural = static function ( string $translation, string $single, string $plural, int $number, string $domain ): string {
+			if ( 'revisions-digest' === $domain && '%1$s made %2$d changes in the last week' === $plural ) {
+				return '%1$s: %2$d Änderungen in der letzten Woche';
+			}
+
+			return $translation;
+		};
+
+		add_filter( 'gettext', $translate, 10, 3 );
+		add_filter( 'ngettext', $translate_plural, 10, 5 );
+
+		wp_set_current_user( self::factory()->user->create( [ 'display_name' => 'Ada Editor' ] ) );
+		$this->create_page_with_revisions( 'Old one', 'New one', strtotime( '-10 days' ), strtotime( '-3 days' ) );
+
+		$single = ( new Digest( Digest::PERIOD_WEEK ) )->get_grouped_changes();
+
+		$this->create_page_with_revisions( 'Old two', 'New two', strtotime( '-10 days' ), strtotime( '-2 days' ) );
+		Digest::flush_cache();
+
+		$group = ( new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_USER ) )->get_grouped_changes();
+
+		remove_filter( 'gettext', $translate, 10 );
+		remove_filter( 'ngettext', $translate_plural, 10 );
+
+		$this->assertSame( 'vor 3 days: kleine Änderungen von Ada Editor', reset( $single )['description'] );
+		$this->assertSame( 'Ada Editor: 2 Änderungen in der letzten Woche', reset( $group )['description'] );
+	}
 }
