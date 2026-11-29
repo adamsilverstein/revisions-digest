@@ -64,7 +64,7 @@ Digests are cached for up to an hour and refreshed when content is saved, so che
 
 The dashboard widget, RSS feed, REST API and email subscriptions need a user who can edit posts. In the widget, feed and REST API each user only sees changes to posts they are allowed to edit. Developers can change the required capability with the `revisions_digest_view_capability` filter.
 
-Password protected posts, autosaves, changes made before a post was published and trashed posts that were never published are left out of every digest, including emails and webhooks.
+Password protected posts, autosaves, changes made before a post became public and trashed posts that were never published are left out of every digest, including emails and webhooks.
 
 = Emails are not arriving. What should I check? =
 

@@ -41,7 +41,7 @@ Whatever the channel, a digest never includes:
 
 - Password protected posts.
 - Autosaves, which hold edits that have not been saved to the post.
-- Changes made before a post was published.
+- Changes made before a post became public: before it was published, while it was private or while it had a password.
 - Trashed posts that were not published when they were trashed.
 
 Custom code that shows a digest to a user should pass it through `Digest::filter_for_user()` first, see the [PHP API](#php-api).
@@ -147,7 +147,7 @@ flowchart TD
     store --> done
 ```
 
-The revision from just before the period is the baseline, so the diff shows everything that changed during the period and nothing older. The baseline never reaches back past the revision that was current when the post was published, and autosaves are ignored. A post needs at least two revisions in that window to appear as an edit.
+The revision from just before the period is the baseline, so the diff shows everything that changed during the period and nothing older. The baseline never reaches back past the revision that was current when the post became public, and autosaves are ignored. The plugin records that moment as posts are published; a post that was already public when the plugin was activated is tracked from its content at that point, so its earlier edits are not reported. A post needs at least two revisions in that window to appear as an edit.
 
 Digests are cached in a transient for an hour. The cache is cleared whenever a post is saved or deleted, and `wp revisions-digest flush-cache` clears it by hand.
 
