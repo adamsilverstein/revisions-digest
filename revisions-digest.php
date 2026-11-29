@@ -56,6 +56,11 @@ require_once __DIR__ . '/includes/class-digest.php';
 // Include the REST controller class.
 require_once __DIR__ . '/includes/class-rest-controller.php';
 
+// Include and register the full-page digest screen.
+require_once __DIR__ . '/includes/class-digest-screen.php';
+
+Digest_Screen::register();
+
 // Include and register the WP-CLI command.
 require_once __DIR__ . '/includes/class-cli-command.php';
 
@@ -341,6 +346,12 @@ function widget( $no_idea, array $meta_box ): void {
 		<div class="revisions-digest-results">
 			<?php render_widget_content( Digest::filter_for_user( get_digest_changes() ) ); ?>
 		</div>
+
+		<p class="revisions-digest-view-all">
+			<a href="<?php echo esc_url( Digest_Screen::get_url( [ 'period' => Digest::PERIOD_WEEK ] ) ); ?>">
+				<?php esc_html_e( 'View all changes', 'revisions-digest' ); ?>
+			</a>
+		</p>
 	</div>
 	<?php
 }

@@ -164,3 +164,9 @@
 	background: #68de7c;
 	text-decoration: none;
 }
+
+/* Link to the full-page screen */
+.revisions-digest-view-all {
+	margin: 16px 0 0;
+	text-align: right;
+}
