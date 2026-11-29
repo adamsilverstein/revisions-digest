@@ -247,7 +247,27 @@ class Digest {
 			$seen[]    = $removed_id;
 		}
 
+		// Most recently changed content first, whatever the type of change.
+		usort(
+			$changes,
+			static function ( array $a, array $b ): int {
+				return strcmp( self::get_change_modified( $b ), self::get_change_modified( $a ) );
+			}
+		);
+
 		return $this->group_changes( $changes );
+	}
+
+	/**
+	 * Get the GMT modified date of a change, used for ordering.
+	 *
+	 * @param array<mixed> $change A change entry.
+	 * @return string MySQL datetime, or an empty string when unknown.
+	 */
+	private static function get_change_modified( array $change ): string {
+		$latest = $change['latest'] ?? null;
+
+		return $latest instanceof WP_Post ? $latest->post_modified_gmt : '';
 	}
 
 	/**
