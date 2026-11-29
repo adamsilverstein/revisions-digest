@@ -941,35 +941,95 @@ function resolve_webhook_host( string $host ) {
 /**
  * Classify a webhook URL by where its host points.
  *
+ * The checks that need no DNS run first (scheme, credentials, IPv6 literals,
+ * port), so a host that fails to resolve is only reported as 'unresolved'
+ * when the URL is otherwise acceptable. The host is resolved once.
+ *
  * @since 1.0.0
  *
  * @param string $url An http(s) URL.
  * @return string 'safe', 'unsafe', or 'unresolved' when the host lookup failed.
  */
 function get_webhook_url_status( string $url ): string {
-	$host = wp_parse_url( $url, PHP_URL_HOST );
-	if ( ! is_string( $host ) || '' === $host ) {
+	$parts = wp_parse_url( $url );
+	if ( ! is_array( $parts ) || empty( $parts['host'] ) || ! in_array( strtolower( $parts['scheme'] ?? '' ), [ 'http', 'https' ], true ) ) {
 		return 'unsafe';
 	}
 
-	if ( false === resolve_webhook_host( trim( $host, '.' ) ) ) {
+	// Credentials in the URL, and IPv6 literals, are refused by the HTTP API.
+	if ( isset( $parts['user'] ) || isset( $parts['pass'] ) || false !== strpbrk( $parts['host'], ':#?[]' ) ) {
+		return 'unsafe';
+	}
+
+	$host      = trim( $parts['host'], '.' );
+	$home      = wp_parse_url( home_url() );
+	$same_host = is_array( $home ) && isset( $home['host'] ) && strtolower( $home['host'] ) === strtolower( $parts['host'] );
+
+	if ( isset( $parts['port'] ) ) {
+		/** This filter is documented in wp-includes/http.php */
+		$allowed_ports = apply_filters( 'http_allowed_safe_ports', [ 80, 443, 8080 ], $host, $url );
+		$port_allowed  = is_array( $allowed_ports ) && in_array( $parts['port'], $allowed_ports, true );
+
+		if ( ! $port_allowed && ! ( $same_host && is_array( $home ) && isset( $home['port'] ) && $home['port'] === $parts['port'] ) ) {
+			return 'unsafe';
+		}
+	}
+
+	// The HTTP API does not restrict requests to the site's own host.
+	if ( $same_host ) {
+		return 'safe';
+	}
+
+	$ip = resolve_webhook_host( $host );
+	if ( false === $ip ) {
 		return 'unresolved';
 	}
 
-	if ( webhook_url_is_link_local( $url ) ) {
-		return 'unsafe';
-	}
-
-	return false === wp_http_validate_url( $url ) ? 'unsafe' : 'safe';
+	return webhook_ip_is_blocked( $ip, $host, $url ) ? 'unsafe' : 'safe';
 }
 
 /**
- * Whether a webhook URL points at a link-local address (169.254.0.0/16).
+ * Whether a resolved webhook address is one requests must not be sent to.
  *
- * That range holds the cloud metadata endpoints. Core's URL validation only
- * refuses it in recent releases, so it is checked here for every supported
- * WordPress version. The core `http_request_host_is_external` filter can
- * allow a host, as it can for the ranges core checks.
+ * Covers the ranges the running WordPress version refuses, plus link-local
+ * (169.254.0.0/16, which holds the cloud metadata endpoints) for versions
+ * whose core does not. The core `http_request_host_is_external` filter can
+ * allow a host.
+ *
+ * @since 1.0.0
+ *
+ * @param string $ip   The IPv4 address the host resolved to.
+ * @param string $host The webhook host.
+ * @param string $url  The webhook URL.
+ * @return bool Whether the address is blocked.
+ */
+function webhook_ip_is_blocked( string $ip, string $host, string $url ): bool {
+	// An IP literal is validated without a DNS lookup.
+	if ( ! webhook_ip_is_link_local( $ip ) && false !== wp_http_validate_url( 'http://' . $ip . '/' ) ) {
+		return false;
+	}
+
+	/** This filter is documented in wp-includes/http.php */
+	return ! apply_filters( 'http_request_host_is_external', false, $host, $url );
+}
+
+/**
+ * Whether an IPv4 address is link-local (169.254.0.0/16).
+ *
+ * @since 1.0.0
+ *
+ * @param string $ip An IPv4 address.
+ * @return bool Whether the address is link-local.
+ */
+function webhook_ip_is_link_local( string $ip ): bool {
+	return 0 === strpos( $ip, '169.254.' );
+}
+
+/**
+ * Whether a webhook URL points at a link-local address.
+ *
+ * Checked before each delivery because core's URL validation only refuses
+ * the range in recent releases.
  *
  * @since 1.0.0
  *
@@ -984,7 +1044,7 @@ function webhook_url_is_link_local( string $url ): bool {
 
 	$host = trim( $host, '.' );
 	$ip   = resolve_webhook_host( $host );
-	if ( false === $ip || 0 !== strpos( $ip, '169.254.' ) ) {
+	if ( false === $ip || ! webhook_ip_is_link_local( $ip ) ) {
 		return false;
 	}
 

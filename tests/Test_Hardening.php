@@ -733,4 +733,76 @@ class Test_Hardening extends TestCase {
 		$this->assertArrayHasKey( $page->ID, $titles );
 		$this->assertSame( "Adam\u{2019}s Guide & More", $titles[ $page->ID ] );
 	}
+
+	/**
+	 * A failed lookup only excuses a host that otherwise looks fine: the
+	 * checks that need no DNS still apply.
+	 *
+	 * @dataProvider data_unresolvable_but_invalid_webhook_urls
+	 */
+	public function test_unresolved_host_does_not_bypass_static_checks( string $url ): void {
+		add_filter( 'revisions_digest_pre_resolve_webhook_host', '__return_false' );
+
+		$this->assertSame( 'unsafe', \RevisionsDigest\get_webhook_url_status( $url ) );
+		$this->assertSame( [], \RevisionsDigest\sanitize_webhook_urls_setting( [ $url ] ) );
+	}
+
+	/**
+	 * @return array<string, array{0: string}>
+	 */
+	public function data_unresolvable_but_invalid_webhook_urls(): array {
+		return [
+			'IPv6 loopback literal' => [ 'http://[::1]/hook' ],
+			'disallowed port'       => [ 'https://typo.example.test:9999/hook' ],
+			'credentials'           => [ 'https://user:pass@typo.example.test/hook' ],
+			'private IP literal'    => [ 'http://192.168.1.10/hook' ],
+			'link-local IP literal' => [ 'http://169.254.169.254/hook' ],
+		];
+	}
+
+	public function test_allowed_port_filter_applies_to_unresolved_host(): void {
+		add_filter( 'revisions_digest_pre_resolve_webhook_host', '__return_false' );
+		$allow = static function ( array $ports ): array {
+			$ports[] = 8065;
+			return $ports;
+		};
+		add_filter( 'http_allowed_safe_ports', $allow );
+
+		$status = \RevisionsDigest\get_webhook_url_status( 'https://chat.example.test:8065/hooks/abc' );
+
+		remove_filter( 'http_allowed_safe_ports', $allow );
+
+		$this->assertSame( 'unresolved', $status );
+	}
+
+	public function test_external_host_filter_allows_an_internal_webhook_host(): void {
+		$this->stub_webhook_dns( [ 'chat.example.test' => '10.0.0.5' ] );
+		$allow = static function ( bool $external, string $host ): bool {
+			return 'chat.example.test' === $host ? true : $external;
+		};
+		add_filter( 'http_request_host_is_external', $allow, 10, 2 );
+
+		$status = \RevisionsDigest\get_webhook_url_status( 'https://chat.example.test/hooks/abc' );
+
+		remove_filter( 'http_request_host_is_external', $allow, 10 );
+
+		$this->assertSame( 'safe', $status );
+	}
+
+	public function test_saving_a_webhook_url_resolves_its_host_once(): void {
+		$lookups = 0;
+		add_filter(
+			'revisions_digest_pre_resolve_webhook_host',
+			static function () use ( &$lookups ): string {
+				++$lookups;
+				return '93.184.216.34';
+			}
+		);
+
+		$this->assertSame(
+			[ 'https://hooks.example.test/services/AAA' ],
+			\RevisionsDigest\sanitize_webhook_urls_setting( 'https://hooks.example.test/services/AAA' )
+		);
+		$this->assertSame( 1, $lookups );
+	}
 }
