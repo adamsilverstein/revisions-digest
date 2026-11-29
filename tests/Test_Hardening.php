@@ -679,4 +679,27 @@ class Test_Hardening extends TestCase {
 		$this->assertStringNotContainsString( '<script>', $output );
 		$this->assertStringNotContainsString( 'No longer configured', $output );
 	}
+
+	/**
+	 * WP_Query treats an empty post type list as "post", so an empty result
+	 * would silently switch the digest to posts.
+	 *
+	 * @dataProvider data_post_types_filtered_to_nothing
+	 *
+	 * @param array<int, mixed> $submitted The submitted post types.
+	 */
+	public function test_post_types_setting_never_stores_an_empty_list( array $submitted ): void {
+		$this->assertSame( [ 'page' ], \RevisionsDigest\sanitize_post_types_setting( $submitted ) );
+	}
+
+	/**
+	 * @return array<string, array{0: array<int, mixed>}>
+	 */
+	public function data_post_types_filtered_to_nothing(): array {
+		return [
+			'empty'             => [ [] ],
+			'unregistered type' => [ [ 'not_registered' ] ],
+			'no revisions'      => [ [ 'attachment' ] ],
+		];
+	}
 }

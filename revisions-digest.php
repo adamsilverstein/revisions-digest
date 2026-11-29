@@ -1807,7 +1807,8 @@ function sanitize_post_types_setting( $value ): array {
 		}
 	}
 
-	return $post_types;
+	// WP_Query falls back to "post" for an empty list, so use the default instead.
+	return $post_types ? $post_types : [ 'page' ];
 }
 
 /**
