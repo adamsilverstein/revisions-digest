@@ -119,6 +119,65 @@ class Test_First_Edit extends TestCase {
 		$this->assertSame( 'NEW', get_metadata( 'post', $revisions[1]->ID, 'subtitle', true ) );
 	}
 
+	/**
+	 * A post published in the period and edited after shows as an edit,
+	 * diffed from what was published, so later edits keep their author.
+	 */
+	public function test_post_created_published_in_the_period_then_edited_is_an_edit(): void {
+		$page   = self::post_factory(
+			[
+				'post_title'   => 'Holiday Hours',
+				'post_content' => 'Closed on the 25th.',
+				'post_date'    => gmdate( 'Y-m-d H:i:s', strtotime( '-2 days' ) ),
+			]
+		);
+		$editor = self::factory()->user->create( [ 'role' => 'editor' ] );
+		wp_set_current_user( $editor );
+
+		wp_update_post(
+			[
+				'ID'           => $page->ID,
+				'post_content' => 'Closed on the 25th and 26th.',
+			]
+		);
+
+		$entry = $this->entry_for( ( new Digest() )->get_changes(), $page->ID );
+
+		$this->assertSame( 'modified', $entry['type'] );
+		$this->assertSame( 'Closed on the 25th.', $entry['earliest']->post_content );
+		$this->assertSame( [ $editor ], $entry['authors'] );
+	}
+
+	public function test_draft_published_in_the_period_then_edited_is_an_edit(): void {
+		$draft = self::post_factory(
+			[
+				'post_status'  => 'draft',
+				'post_content' => 'Draft text.',
+			]
+		);
+		wp_update_post(
+			[
+				'ID'           => $draft->ID,
+				'post_content' => 'Published text.',
+				'post_status'  => 'publish',
+			]
+		);
+		$editor = self::factory()->user->create( [ 'role' => 'editor' ] );
+		wp_set_current_user( $editor );
+		wp_update_post(
+			[
+				'ID'           => $draft->ID,
+				'post_content' => 'Edited text.',
+			]
+		);
+
+		$entry = $this->entry_for( ( new Digest() )->get_changes(), $draft->ID );
+
+		$this->assertSame( 'modified', $entry['type'] );
+		$this->assertSame( 'Published text.', $entry['earliest']->post_content, 'The diff starts at what was published, not the draft.' );
+		$this->assertSame( [ $editor ], $entry['authors'] );
+	}
+
 	public function test_title_and_excerpt_only_first_edit_is_in_the_digest(): void {
 		$page = $this->old_page( [ 'post_title' => 'Team Handbook' ] );
 
