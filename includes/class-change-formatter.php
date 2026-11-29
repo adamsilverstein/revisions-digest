@@ -63,6 +63,8 @@ final class Change_Formatter {
 	 *
 	 * @param array<array<mixed>> $changes Flat list of changes.
 	 * @return list<array<string, mixed>> Formatted change items.
+	 *
+	 * @phpstan-return list<RevisionsDigestItem>
 	 */
 	public static function format_all( array $changes ): array {
 		return array_values( array_map( [ self::class, 'format' ], $changes ) );
@@ -75,6 +77,8 @@ final class Change_Formatter {
 	 *
 	 * @param array<mixed> $change A change from the digest.
 	 * @return array<string, mixed> The change item, as described by get_item_schema().
+	 *
+	 * @phpstan-return RevisionsDigestItem
 	 */
 	public static function format( array $change ): array {
 		$post_id = is_numeric( $change['post_id'] ?? null ) ? (int) $change['post_id'] : 0;

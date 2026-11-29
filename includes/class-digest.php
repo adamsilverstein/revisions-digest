@@ -1913,6 +1913,8 @@ class Digest {
 	 * @param array $change Change data.
 	 * @return string Translated sentence with author and time placeholders, or an empty
 	 *                string when neither field changed.
+	 *
+	 * @phpstan-param RevisionsDigestChange $change
 	 */
 	private function get_field_change_text( array $change ): string {
 		$title_changed   = '' !== ( $change['title_rendered'] ?? '' );

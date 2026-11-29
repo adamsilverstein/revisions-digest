@@ -19,14 +19,50 @@ parameters:
 		RevisionsDigestChange: '''
 			array{
 				post_id: int,
-				type?: string,
+				type?: 'modified'|'added'|'removed',
 				latest: \WP_Post|null,
 				earliest: \WP_Post|null,
 				diff: \Text_Diff|null,
 				rendered: string,
+				diff_format?: 'blocks'|'lines',
 				title_rendered?: string,
 				excerpt_rendered?: string,
-				authors: array<int>
+				authors: array<int>,
+				lines_added?: int,
+				lines_removed?: int,
+				group?: string
+			}
+		'''
+		# Change_Formatter::format(): one change as returned by the REST API and the get-digest ability.
+		RevisionsDigestItem: '''
+			array{
+				post_id: int,
+				type: string,
+				post_title: string,
+				post_url: string|null,
+				edit_url: string|null,
+				revision_url: string|null,
+				rendered: string,
+				diff_format: string,
+				title_rendered: string,
+				excerpt_rendered: string,
+				lines_added: int,
+				lines_removed: int,
+				authors: list<array{id: int, display_name: string}>,
+				time_ago: string,
+				modified_gmt: string|null,
+				group?: string
+			}
+		'''
+		# The REST response body and the get-digest ability output.
+		RevisionsDigestResponse: '''
+			array{
+				period: string,
+				group_by: string,
+				changes: list<RevisionsDigestItem>,
+				count: int,
+				total: int,
+				omitted: int
 			}
 		'''
 		# Digest::get_changes(): a flat list when grouped by post, otherwise lists keyed by group.
