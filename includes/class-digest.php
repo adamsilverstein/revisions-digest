@@ -94,7 +94,7 @@ class Digest {
 	 *
 	 * @var array<int, true>
 	 */
-	private static $just_published = [];
+	private static array $just_published = [];
 
 	/**
 	 * Default time period
@@ -671,7 +671,8 @@ class Digest {
 	 * Get the ID of the newest saved revision of a post.
 	 *
 	 * Goes by ID rather than date, which is site-local and can be off around a
-	 * timezone or clock change. Autosaves are left out by their post name.
+	 * timezone or clock change. Every revision counts whatever it is named,
+	 * since names changed in WordPress 3.6; only autosaves are left out.
 	 *
 	 * @since 1.0.0
 	 *
