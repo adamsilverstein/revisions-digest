@@ -43,7 +43,13 @@ The **Recent Changes** widget lists each changed post with a link to view it and
 
 ### Email
 
-The widget includes an **Email Subscriptions** form. Enter an address, pick daily, weekly or monthly, and the digest is emailed on that schedule. Each subscription can be edited, deleted or sent immediately with **Send Test**, and every email carries a one-click unsubscribe link.
+The widget includes an **Email Subscriptions** form. Pick daily, weekly or monthly, and the digest is emailed on that schedule. Each subscription can be edited, deleted or sent immediately with **Send Test**.
+
+- Digests go to your own account email address. Administrators can subscribe any address, and can see and manage every subscription.
+- Each user can have up to 5 subscriptions. Change the limit with the `revisions_digest_max_subscriptions_per_user` filter.
+- **Send Test** is limited to one email per minute, per user and per subscription. Change the wait with the `revisions_digest_test_email_throttle` filter.
+- Every email carries an unsubscribe link, which opens a page asking you to confirm. Mail clients that support one-click unsubscribe can use it too.
+- A subscription is removed when its owner is deleted, removed from the site, or can no longer edit posts.
 
 Emails are sent by an hourly WP-Cron event, so delivery depends on WP-Cron running and on the site being able to send mail.
 

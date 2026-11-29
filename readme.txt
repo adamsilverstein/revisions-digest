@@ -23,7 +23,7 @@ For the chosen period (day, week or month) a digest lists:
 = Ways to read a digest =
 
 * **Dashboard widget** - a Recent Changes widget with expandable diffs and Today, This Week and This Month views.
-* **Email** - subscribe to a daily, weekly or monthly email from the widget. Every email has a one-click unsubscribe link.
+* **Email** - subscribe to a daily, weekly or monthly email from the widget. Every email has an unsubscribe link.
 * **RSS feed** - an optional feed for logged in users.
 * **REST API** - `GET /wp-json/revisions-digest/v1/digest` for users who can edit posts.
 * **WP-CLI** - `wp revisions-digest list` with table, JSON, CSV and YAML output.
@@ -64,9 +64,13 @@ Digests are cached for up to an hour and refreshed when content is saved, so che
 
 The dashboard widget is shown to every user who can open the dashboard. Email subscriptions and the REST API need a user who can edit posts. The RSS feed needs a logged in user.
 
+= Who can receive the digest by email? =
+
+Users who can edit posts can subscribe their own account email address, up to 5 subscriptions each. Administrators can subscribe any address, and can see and manage every subscription. A subscription is removed when its owner is deleted, removed from the site, or can no longer edit posts. The unsubscribe link in each email opens a page asking you to confirm.
+
 = Emails are not arriving. What should I check? =
 
-Emails are sent by an hourly WP-Cron event using `wp_mail()`. Make sure WP-Cron is running and that the site can send email. Use Send Test next to a subscription in the widget to check delivery.
+Emails are sent by an hourly WP-Cron event using `wp_mail()`. Make sure WP-Cron is running and that the site can send email. Use Send Test next to a subscription in the widget to check delivery. Send Test is limited to one email per minute.
 
 = Can I follow only some pages? =
 
