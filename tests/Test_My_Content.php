@@ -287,6 +287,28 @@ class Test_My_Content extends TestCase {
 		$this->assertSame( 400, $this->rest( [ 'mine' => 'someone-else' ] )->get_status() );
 	}
 
+	public function test_ability_mine_matches_the_rest_parameter(): void {
+		if ( ! function_exists( 'wp_get_ability' ) ) {
+			$this->markTestSkipped( 'The Abilities API is not available.' );
+		}
+
+		$mine = $this->edited_post( self::$users['author'], self::$users['editor'], 'ability-mine' );
+		$this->edited_post( self::$users['other_author'], self::$users['editor'], 'ability-theirs' );
+		wp_set_current_user( self::$users['author'] );
+
+		$result = \RevisionsDigest\Abilities::get_digest( [ 'mine' => true ] );
+		$rest   = $this->rest(
+			[
+				'mine'     => true,
+				'per_page' => 100,
+			]
+		)->get_data();
+
+		$this->assertTrue( $result['mine'] );
+		$this->assertSame( [ $mine ], wp_list_pluck( $result['changes'], 'post_id' ) );
+		$this->assertSame( $rest, $result );
+	}
+
 	// Subscriptions.
 
 	public function test_sanitize_stores_mine_as_a_boolean(): void {
