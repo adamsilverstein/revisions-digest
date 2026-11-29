@@ -172,7 +172,8 @@
 
 			// Authors and collapsible diff
 			const authorNames = change.authors.map(function (author) {
-				return author.display_name;
+				// The REST value is entity-encoded and escapeHtml() runs on the joined list.
+				return decodeEntities(author.display_name);
 			});
 			const summaryText =
 				authorNames.length > 0
