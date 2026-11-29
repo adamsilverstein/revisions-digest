@@ -22,7 +22,7 @@ For the chosen period (day, week or month) a digest lists:
 
 = Ways to read a digest =
 
-* **Dashboard widget** - a Recent Changes widget with expandable diffs, the number of lines added and removed for each edit, and Today, This Week and This Month views, for users who can edit the content in the digest.
+* **Dashboard widget** - a Recent Changes widget with expandable diffs, the number of lines added and removed for each edit, a Mark reviewed button that hides an entry until it is edited again, and Today, This Week and This Month views, for users who can edit the content in the digest.
 * **Email** - subscribe to a daily, weekly or monthly email from the widget. Every email has an unsubscribe link.
 * **RSS feed** - an optional feed for logged in users who can edit the content in the digest.
 * **REST API** - `GET /wp-json/revisions-digest/v1/digest` for users who can edit the content in the digest.
@@ -78,6 +78,10 @@ Emails are sent by an hourly WP-Cron event using `wp_mail()`. Make sure WP-Cron 
 
 The last failed delivery for each URL is shown under the Webhooks setting on Settings > Reading. URLs that point to a local or private address, or use a port other than 80, 443 or 8080, are refused. Redirects are not followed; a redirect is reported with the address it points to. To send to a service on your own network, allow its host with the `http_request_host_is_external` filter and its port with the `http_allowed_safe_ports` filter. Both are WordPress core filters. On WordPress versions that do not block link-local addresses themselves, the plugin's own check for them is best effort.
 
+= Can I hide changes I have already looked at? =
+
+Yes. Use Mark reviewed on an entry in the dashboard widget and it is hidden for you, until the post is edited again. Check Show reviewed changes to see them. Other users, emails and feeds are not affected.
+
 = Can I follow only some pages? =
 
 Yes. Add post IDs or term IDs to the watch list under Settings > Reading and the digest only includes those posts and any post in those terms.
@@ -92,6 +96,10 @@ Only to the webhook URLs you add yourself, and to the email addresses that subsc
 2. The Revisions Digest settings on the Reading settings screen.
 
 == Changelog ==
+
+= 1.2.0 =
+
+* Mark entries in the dashboard widget as reviewed to hide them. Marks are per user, and a later edit brings the entry back. The REST API flags reviewed changes and adds a route to set the mark.
 
 = 1.1.0 =
 
