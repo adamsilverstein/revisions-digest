@@ -108,7 +108,8 @@ class REST_Controller extends WP_REST_Controller {
 			} else {
 				// Grouped bucket — merge individual changes, tagging with group key.
 				foreach ( $value as $change ) {
-					$change['group'] = $key;
+					// PHP turns numeric array keys (a user ID, a numeric term name) into ints.
+					$change['group'] = (string) $key;
 					$flat_changes[]  = $change;
 				}
 			}

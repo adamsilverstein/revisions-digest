@@ -977,6 +977,22 @@ class Digest {
 	}
 
 	/**
+	 * Get the post date field that says when a change happened.
+	 *
+	 * Added entries use the publish date, because publishing a scheduled post
+	 * leaves its modified date alone. Everything else uses the modified date.
+	 * The GMT value is in the same field with a `_gmt` suffix.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param array<mixed> $change A change entry from the digest.
+	 * @return string Either 'post_date' or 'post_modified'.
+	 */
+	public static function get_change_date_field( array $change ): string {
+		return 'added' === ( $change['type'] ?? '' ) ? 'post_date' : 'post_modified';
+	}
+
+	/**
 	 * Get grouping key for a change
 	 *
 	 * @param array $change Change data.
@@ -987,8 +1003,9 @@ class Digest {
 			case self::GROUP_BY_DATE:
 				// The site's calendar date: post_modified is stored in site time.
 				$latest = $change['latest'] ?? null;
+				$field  = self::get_change_date_field( $change );
 
-				return $latest instanceof WP_Post ? substr( $latest->post_modified, 0, 10 ) : '';
+				return $latest instanceof WP_Post ? substr( $latest->$field, 0, 10 ) : '';
 
 			case self::GROUP_BY_USER:
 				// Group by the first author (primary contributor).
@@ -1111,7 +1128,8 @@ class Digest {
 		// Revisions saved by cron or WP-CLI, or by a since deleted user, have no author to name.
 		$author_list = empty( $authors ) ? __( 'Someone', 'revisions-digest' ) : implode( ' and ', $authors );
 		$latest      = $change['latest'] ?? null;
-		$time_desc   = $latest instanceof WP_Post ? $this->get_time_description( $latest->post_modified ) : '';
+		$date_field  = self::get_change_date_field( $change );
+		$time_desc   = $latest instanceof WP_Post ? $this->get_time_description( $latest->$date_field ) : '';
 		$type        = $change['type'] ?? 'modified';
 		$title       = $latest instanceof WP_Post ? $latest->post_title : '';
 
