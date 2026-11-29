@@ -154,6 +154,7 @@ class REST_Controller extends WP_REST_Controller {
 				'edit_url'         => get_edit_post_link( $change['post_id'], 'raw' ),
 				'revision_url'     => '' === $revision_url ? null : $revision_url,
 				'rendered'         => $change['rendered'],
+				'diff_format'      => $change['diff_format'] ?? 'lines',
 				'title_rendered'   => $change['title_rendered'] ?? '',
 				'excerpt_rendered' => $change['excerpt_rendered'] ?? '',
 				'lines_added'      => $diffstat['added'],
@@ -178,6 +179,8 @@ class REST_Controller extends WP_REST_Controller {
 				'group_by' => $group_by,
 				'changes'  => $response_data,
 				'count'    => count( $response_data ),
+				'total'    => $total,
+				'omitted'  => $digest->get_omitted_count(),
 			],
 			200
 		);
@@ -293,6 +296,11 @@ class REST_Controller extends WP_REST_Controller {
 								'description' => __( 'Rendered diff of the post content.', 'revisions-digest' ),
 								'type'        => 'string',
 							],
+							'diff_format'      => [
+								'description' => __( 'How the content diff was made: "blocks" for the block diff, "lines" for the line diff of the raw content.', 'revisions-digest' ),
+								'type'        => 'string',
+								'enum'        => [ 'blocks', 'lines' ],
+							],
 							'title_rendered'   => [
 								'description' => __( 'Rendered diff of the post title.', 'revisions-digest' ),
 								'type'        => 'string',
@@ -345,6 +353,19 @@ class REST_Controller extends WP_REST_Controller {
 				'count'    => [
 					'description' => __( 'Number of changes in this page of results.', 'revisions-digest' ),
 					'type'        => 'integer',
+					'context'     => [ 'view' ],
+					'readonly'    => true,
+				],
+				'total'    => [
+					'description' => __( 'Number of changes across all pages of results.', 'revisions-digest' ),
+					'type'        => 'integer',
+					'context'     => [ 'view' ],
+					'readonly'    => true,
+				],
+				'omitted'  => [
+					'description' => __( 'Upper bound on the changes left out of the digest because a query reached its limit. Counted for the whole site.', 'revisions-digest' ),
+					'type'        => 'integer',
+					'minimum'     => 0,
 					'context'     => [ 'view' ],
 					'readonly'    => true,
 				],
