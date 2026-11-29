@@ -601,7 +601,7 @@ class Digest {
 
 		$public_since = get_post_meta( $post_id, self::PUBLIC_SINCE_META, true );
 		if ( is_string( $public_since ) && '' !== $public_since ) {
-			return max( $public_since, $post->post_date_gmt );
+			return $public_since;
 		}
 
 		return $post->post_date_gmt;

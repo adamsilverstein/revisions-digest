@@ -377,6 +377,23 @@ class Test_Access_Model extends TestCase {
 		);
 	}
 
+	public function test_public_since_wins_over_a_later_publish_date(): void {
+		// Published six days ago, edited two days ago.
+		$post_id = $this->create_post_with_history();
+		$this->age_history( $post_id, 2 * DAY_IN_SECONDS );
+
+		// The publish date is then moved to yesterday, after the edit.
+		$this->set_post_date( $post_id, strtotime( '-1 day' ) );
+		Digest::flush_cache();
+
+		$entry = $this->entry_for( ( new Digest() )->get_changes(), $post_id );
+
+		$this->assertNotNull( $entry );
+		$this->assertSame( 'modified', $entry['type'] );
+		$this->assertSame( 'PUBLISHEDONE text', $entry['earliest']->post_content );
+		$this->assertStringContainsString( 'PUBLISHEDTWO', $entry['rendered'] );
+	}
+
 	public function test_editing_a_published_post_does_not_record_public_since(): void {
 		$post_id = $this->create_post_with_history();
 		delete_post_meta( $post_id, Digest::PUBLIC_SINCE_META );
