@@ -989,7 +989,7 @@ function update_email_subscription( string $id, array $data ) {
 			$scope['post_types'] = $data['post_types'];
 		}
 
-		$scope = sanitize_subscription_scope( $scope, get_subscription_owner_id( $subscriptions[ $id ] ) );
+		$scope = sanitize_subscription_scope( $scope, get_subscription_owner_id( $subscriptions[ $id ] ), get_subscription_scope( $subscriptions[ $id ] ) );
 		if ( is_wp_error( $scope ) ) {
 			return $scope;
 		}
@@ -2558,7 +2558,7 @@ add_action(
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Validated by sanitize_subscription_scope().
 		$scope = get_submitted_subscription_scope( wp_unslash( $_POST ) );
 		if ( null !== $scope ) {
-			$data['scope'] = $scope;
+			$data['scope'] = keep_hidden_scope_values( $scope, get_subscription_scope( get_subscription( $id ) ), get_current_user_id() );
 		}
 
 		$result = update_email_subscription( $id, $data );

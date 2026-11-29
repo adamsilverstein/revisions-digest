@@ -69,10 +69,10 @@ The widget includes an **Email Subscriptions** form. Pick daily, weekly or month
 - Each digest covers the changes made since the previous one, going back at most three days, weeks or months for a daily, weekly or monthly subscription. It only includes posts the subscription's owner can edit.
 - Each subscription can be limited to some content. Open **Limit what this subscription includes** in the form (or when editing a subscription) and pick any of:
   - **Content types**: some of the post types the digest covers. A subscription can only narrow the site-wide list on Settings > Reading, and only offers types its owner can edit.
-  - **Authors**: only changes made by these users. An edit counts when one of the users who saved it is picked; a new or trashed post counts by its author.
-  - **Watch post IDs** and **Watch term IDs**: only these posts and the posts in these terms. They replace the site-wide watch list for this subscription. Watched posts must be ones the owner can edit.
+  - **Authors**: only changes made by these users. An edit counts when one of the users who saved it is picked; a new or trashed post counts by its author. The list offers users who can see the digest (up to 200).
+  - **Watch post IDs** and **Watch term IDs**: only these posts and the posts in these terms. When the site also has a watch list, a post has to be on both. Watched posts must be ones the owner can edit, and watched terms must be in a public taxonomy whose terms the owner can assign.
 
-  Leave a part empty to use the site-wide setting, so a subscription with nothing picked gets the same digest as before 1.2.0. Each part narrows the digest further, and the email still only includes posts the owner can edit. If the site stops covering a picked content type, or the owner can no longer edit it, the subscription includes nothing rather than widening back to every type. Each list holds up to 50 items.
+  Leave a part empty to use the site-wide setting, so a subscription with nothing picked gets the same digest as before 1.2.0. Each part narrows the digest further, and the email still only includes posts the owner can edit. If the site stops covering a picked content type, or the owner can no longer edit it, the subscription includes nothing rather than widening back to every type. Editing a subscription keeps any stored content type or author the form can no longer offer, and a watched post the owner can no longer edit stays on the list but no longer matches, so neither widens the subscription. Each list holds up to 50 items.
 - Each user can have up to 5 subscriptions. Change the limit with the `revisions_digest_max_subscriptions_per_user` filter.
 - **Send Test** is limited to one email per minute, per user and per subscription. Change the wait with the `revisions_digest_test_email_throttle` filter.
 - Every email carries an unsubscribe link, which opens a page asking you to confirm. Scheduled digests also carry the headers mail clients use for one-click unsubscribe.
@@ -225,7 +225,7 @@ $digest = new Digest(
 	[
 		'post_types' => [ 'post' ],          // Only within the site-wide post types.
 		'authors'    => [ 2, 5 ],            // Only changes by these users.
-		'watch'      => [                    // Replaces the site-wide watch list.
+		'watch'      => [                    // Narrows the site-wide watch list.
 			'post_ids' => [ 12 ],
 			'term_ids' => [ 7 ],
 		],

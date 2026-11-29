@@ -430,6 +430,72 @@ class Test_Subscription_Scope extends TestCase {
 		$this->assertSame( 'invalid_scope_term', $result->get_error_code() );
 	}
 
+	public function test_sanitize_rejects_terms_in_internal_taxonomies_like_missing_ones(): void {
+		$menu    = wp_create_nav_menu( 'Main menu' );
+		$hidden  = sanitize_subscription_scope( [ 'term_ids' => [ $menu ] ], self::$users['administrator'] );
+		$missing = sanitize_subscription_scope( [ 'term_ids' => [ 999999 ] ], self::$users['administrator'] );
+
+		$this->assertWPError( $hidden );
+		$this->assertSame( $missing->get_error_message(), $hidden->get_error_message(), 'An internal term looks the same as a missing one.' );
+
+		$category = self::factory()->category->create();
+		$this->assertSame( [ $category ], sanitize_subscription_scope( [ 'term_ids' => [ $category ] ], self::$users['editor'] )['term_ids'] );
+	}
+
+	public function test_sanitize_rejects_terms_the_owner_cannot_assign(): void {
+		register_taxonomy(
+			'rd_locked',
+			'post',
+			[
+				'public'       => true,
+				'capabilities' => [ 'assign_terms' => 'manage_options' ],
+			]
+		);
+		$term = self::factory()->term->create( [ 'taxonomy' => 'rd_locked' ] );
+
+		$this->assertWPError( sanitize_subscription_scope( [ 'term_ids' => [ $term ] ], self::$users['editor'] ) );
+		$this->assertSame( [ $term ], sanitize_subscription_scope( [ 'term_ids' => [ $term ] ], self::$users['administrator'] )['term_ids'] );
+
+		unregister_taxonomy( 'rd_locked' );
+	}
+
+	public function test_watched_post_the_owner_can_no_longer_edit_does_not_block_other_changes(): void {
+		$post_id = $this->edited_post( 'post', self::$users['author'], 'lost-access', self::$users['author'] );
+		$id      = $this->subscribe( self::$users['author'], [ 'post_ids' => [ $post_id ] ] );
+
+		// The post moves to another author, so the owner can no longer edit it.
+		wp_update_post(
+			[
+				'ID'          => $post_id,
+				'post_author' => self::$users['administrator'],
+			]
+		);
+		Digest::flush_cache();
+
+		$result = update_email_subscription(
+			$id,
+			[
+				'frequency' => 'weekly',
+				'scope'     => [ 'post_ids' => (string) $post_id ],
+			]
+		);
+
+		$this->assertTrue( $result );
+		$this->assertSame( [ $post_id ], get_subscription_scope( get_subscription( $id ) )['post_ids'] );
+		$this->assertSame( [], $this->digest_post_ids( $id ), 'The post no longer matches, and nothing else does either.' );
+	}
+
+	public function test_stored_items_do_not_let_new_disallowed_items_in(): void {
+		$own    = $this->edited_post( 'post', self::$users['author'], 'own-stored', self::$users['author'] );
+		$others = self::factory()->post->create( [ 'post_author' => self::$users['administrator'] ] );
+		$id     = $this->subscribe( self::$users['author'], [ 'post_ids' => [ $own ] ] );
+
+		$result = update_email_subscription( $id, [ 'scope' => [ 'post_ids' => [ $own, $others ] ] ] );
+
+		$this->assertWPError( $result );
+		$this->assertSame( [ $own ], get_subscription_scope( get_subscription( $id ) )['post_ids'] );
+	}
+
 	public function test_sanitize_limits_the_size_of_each_list(): void {
 		$result = sanitize_subscription_scope( [ 'term_ids' => range( 1, \RevisionsDigest\SCOPE_MAX_ITEMS + 1 ) ], self::$users['editor'] );
 
@@ -530,14 +596,31 @@ class Test_Subscription_Scope extends TestCase {
 		unset( $off_term );
 	}
 
-	public function test_subscription_watch_list_replaces_the_site_wide_one(): void {
-		$site_watched = $this->edited_post( 'page', self::$users['editor'], 'site-watched' );
-		$sub_watched  = $this->edited_post( 'page', self::$users['editor'], 'sub-watched' );
-		update_option( 'revisions_digest_watch', [ 'post_ids' => [ $site_watched ], 'term_ids' => [] ] );
+	public function test_subscription_watch_list_narrows_the_site_wide_one(): void {
+		$site_only = $this->edited_post( 'page', self::$users['editor'], 'site-only' );
+		$both      = $this->edited_post( 'page', self::$users['editor'], 'both' );
+		$sub_only  = $this->edited_post( 'page', self::$users['editor'], 'sub-only' );
+		update_option( 'revisions_digest_watch', [ 'post_ids' => [ $site_only, $both ], 'term_ids' => [] ] );
 
-		$id = $this->subscribe( self::$users['administrator'], [ 'post_ids' => [ $sub_watched ] ] );
+		$id = $this->subscribe( self::$users['administrator'], [ 'post_ids' => [ $both, $sub_only ] ] );
 
-		$this->assertSame( [ $sub_watched ], $this->digest_post_ids( $id ) );
+		$this->assertSame( [ $both ], $this->digest_post_ids( $id ), 'Only posts on both watch lists are included.' );
+	}
+
+	public function test_subscription_watch_list_respects_the_site_watch_filter(): void {
+		$filtered = $this->edited_post( 'page', self::$users['editor'], 'filtered' );
+		$other    = $this->edited_post( 'page', self::$users['editor'], 'other' );
+		add_filter(
+			'revisions_digest_watch',
+			static function () use ( $filtered ): array {
+				return [ 'post_ids' => [ $filtered ], 'term_ids' => [] ];
+			}
+		);
+
+		$id = $this->subscribe( self::$users['administrator'], [ 'post_ids' => [ $other ] ] );
+		$this->assertSame( [], $this->digest_post_ids( $id ) );
+
+		remove_all_filters( 'revisions_digest_watch' );
 	}
 
 	public function test_two_subscriptions_get_different_digests(): void {
@@ -683,6 +766,56 @@ class Test_Subscription_Scope extends TestCase {
 
 		$this->assertTrue( $response['success'] );
 		$this->assertSame( [ 'page' ], get_subscription_scope( get_subscription( $id ) )['post_types'] );
+	}
+
+	public function test_ajax_edit_keeps_a_post_type_the_form_no_longer_offers(): void {
+		$this->edited_post( 'page', self::$users['editor'], 'kept-page' );
+		$this->edited_post( 'post', self::$users['editor'], 'kept-post' );
+		$id = $this->subscribe( self::$users['administrator'], [ 'post_types' => [ 'post' ] ] );
+
+		// Posts leave the site-wide list, so the form shows no Posts checkbox.
+		update_option( 'revisions_digest_post_types', [ 'page' ] );
+		$this->assertSame( [], $this->digest_post_ids( $id ) );
+
+		$response = $this->do_ajax(
+			'revisions_digest_update_subscription',
+			[
+				'id'           => $id,
+				'frequency'    => 'weekly',
+				'scope_fields' => '1',
+				'post_ids'     => '',
+				'term_ids'     => '',
+			]
+		);
+
+		$this->assertTrue( $response['success'], wp_json_encode( $response ) );
+		$this->assertSame( [ 'post' ], get_subscription_scope( get_subscription( $id ) )['post_types'] );
+		$this->assertSame( [], $this->digest_post_ids( $id ), 'The scope still matches nothing instead of every type.' );
+	}
+
+	public function test_ajax_edit_keeps_an_author_the_form_no_longer_offers(): void {
+		$demoted = self::factory()->user->create( [ 'role' => 'editor' ] );
+		$this->edited_post( 'page', self::$users['editor'], 'by-someone-else' );
+		$id = $this->subscribe( self::$users['administrator'], [ 'authors' => [ $demoted ] ] );
+		( new \WP_User( $demoted ) )->set_role( 'subscriber' );
+
+		$response = $this->do_ajax(
+			'revisions_digest_update_subscription',
+			[
+				'id'           => $id,
+				'frequency'    => 'monthly',
+				'scope_fields' => '1',
+				'authors'      => [ (string) self::$users['author'] ],
+			]
+		);
+
+		$this->assertTrue( $response['success'], wp_json_encode( $response ) );
+		$authors = get_subscription_scope( get_subscription( $id ) )['authors'];
+		sort( $authors );
+		$expected = [ $demoted, self::$users['author'] ];
+		sort( $expected );
+		$this->assertSame( $expected, $authors );
+		$this->assertSame( [], $this->digest_post_ids( $id ), 'Neither author made a change, so nothing matches.' );
 	}
 
 	public function test_ajax_update_of_another_users_subscription_is_denied(): void {

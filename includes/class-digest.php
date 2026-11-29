@@ -155,7 +155,8 @@ class Digest {
 	 *   are kept, so a scope can narrow the site-wide types but never widen them.
 	 *   An empty list leaves nothing to include.
 	 * - `authors`: user IDs. Only changes by one of them are kept. Empty means any author.
-	 * - `watch`: `post_ids` and `term_ids` that replace the site-wide watch list.
+	 * - `watch`: `post_ids` and `term_ids`. Only posts on this watch list are kept,
+	 *   on top of the site-wide watch list, which still applies.
 	 *
 	 * @since 1.2.0
 	 *
@@ -300,6 +301,9 @@ class Digest {
 		// Unscoped digests keep the key they had before scopes existed.
 		if ( [] !== $this->scope['authors'] ) {
 			$parts['a'] = $this->scope['authors'];
+		}
+		if ( null !== $this->scope['watch'] ) {
+			$parts['sw'] = $this->scope['watch'];
 		}
 
 		return 'revisions_digest_' . md5( (string) wp_json_encode( $parts ) );
@@ -710,14 +714,36 @@ class Digest {
 	}
 
 	/**
-	 * Apply the configured watch list to a list of post IDs.
+	 * Apply the configured watch lists to a list of post IDs.
+	 *
+	 * The site-wide watch list applies first, then the scope's own, so a scope
+	 * can only narrow the site-wide list.
+	 *
+	 * @since 1.2.0 Also applies the scope's watch list.
 	 *
 	 * @param int[] $ids Candidate post IDs.
-	 * @return int[] The IDs, filtered to the watch list when one is set.
+	 * @return int[] The IDs, filtered to the watch lists that are set.
 	 */
 	private function apply_watch_filter( array $ids ): array {
-		$watch = $this->get_watch_config();
+		$ids = self::filter_by_watch_list( $ids, $this->get_watch_config() );
 
+		if ( null !== $this->scope['watch'] ) {
+			$ids = self::filter_by_watch_list( $ids, $this->scope['watch'] );
+		}
+
+		return $ids;
+	}
+
+	/**
+	 * Keep the post IDs on a watch list.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param int[]                                   $ids   Candidate post IDs.
+	 * @param array{post_ids: int[], term_ids: int[]} $watch Watched post and term IDs.
+	 * @return int[] The IDs, filtered to the watch list when it is not empty.
+	 */
+	private static function filter_by_watch_list( array $ids, array $watch ): array {
 		if ( empty( $watch['post_ids'] ) && empty( $watch['term_ids'] ) ) {
 			return $ids;
 		}
@@ -727,7 +753,7 @@ class Digest {
 		return array_values(
 			array_filter(
 				$ids,
-				function ( $post_id ) use ( $watch ) {
+				static function ( $post_id ) use ( $watch ) {
 					if ( in_array( $post_id, $watch['post_ids'], true ) ) {
 						return true;
 					}
@@ -754,16 +780,11 @@ class Digest {
 	 *
 	 * Returns watched post and term IDs from the `revisions_digest_watch`
 	 * option, run through the `revisions_digest_watch` filter. An empty list
-	 * (the default) means every modified post is included. A scope with its
-	 * own watch list replaces the site-wide one.
+	 * (the default) means every modified post is included.
 	 *
 	 * @return array{post_ids: int[], term_ids: int[]} Watch configuration.
 	 */
 	private function get_watch_config(): array {
-		if ( null !== $this->scope['watch'] ) {
-			return $this->scope['watch'];
-		}
-
 		$default = [
 			'post_ids' => [],
 			'term_ids' => [],

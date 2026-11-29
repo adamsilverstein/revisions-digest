@@ -19,6 +19,7 @@ defined( 'ABSPATH' ) || exit;
 
 use WP_Error;
 use WP_Post_Type;
+use WP_Taxonomy;
 use WP_Term;
 use WP_User;
 
@@ -170,6 +171,66 @@ function is_scope_author_allowed( int $user_id ): bool {
 }
 
 /**
+ * Determine whether a term may be watched by a subscription.
+ *
+ * The term must be in a public taxonomy whose terms the owner can assign, so
+ * internal taxonomies such as navigation menus are left out.
+ *
+ * @since 1.2.0
+ *
+ * @param int $term_id  The term ID.
+ * @param int $owner_id The ID of the user who owns the subscription.
+ * @return bool Whether the term may be watched.
+ */
+function is_scope_term_allowed( int $term_id, int $owner_id ): bool {
+	$term = get_term( $term_id );
+	if ( ! $term instanceof WP_Term ) {
+		return false;
+	}
+
+	$taxonomy   = get_taxonomy( $term->taxonomy );
+	$capability = $taxonomy instanceof WP_Taxonomy ? ( $taxonomy->cap->assign_terms ?? null ) : null;
+
+	return $taxonomy instanceof WP_Taxonomy && $taxonomy->public && is_string( $capability ) && user_can( $owner_id, $capability );
+}
+
+/**
+ * Keep the stored scope values a form could not show.
+ *
+ * The widget form only offers post types and authors the viewer can pick, so
+ * a stored post type that has since left the site-wide list, or an author who
+ * was demoted or is past the end of the author list, would be missing from a
+ * submitted form and silently dropped. Dropping them could widen the
+ * subscription back to the site-wide setting, so they are carried over.
+ *
+ * @since 1.2.0
+ *
+ * @param array<string, mixed> $submitted The submitted scope, from {@see get_submitted_subscription_scope()}.
+ * @param array<string, mixed> $stored    The stored scope, from {@see get_subscription_scope()}.
+ * @param int                  $viewer_id The ID of the user the form was shown to.
+ * @return array<string, mixed> The submitted scope with the hidden stored values added.
+ */
+function keep_hidden_scope_values( array $submitted, array $stored, int $viewer_id ): array {
+	$stored = get_subscription_scope( [ 'scope' => $stored ] );
+	$shown  = [
+		'post_types' => array_map( 'strval', array_keys( get_scope_post_type_choices( $viewer_id ) ) ),
+		'authors'    => array_map( 'intval', array_keys( get_scope_author_choices() ) ),
+	];
+
+	foreach ( $shown as $key => $choices ) {
+		$hidden = array_values( array_diff( $stored[ $key ], $choices ) );
+		if ( [] === $hidden ) {
+			continue;
+		}
+
+		$items             = split_scope_list( $submitted[ $key ] ?? [] );
+		$submitted[ $key ] = array_values( array_unique( array_merge( $items, array_map( 'strval', $hidden ) ) ) );
+	}
+
+	return $submitted;
+}
+
+/**
  * Split a submitted list into its items.
  *
  * @since 1.2.0
@@ -223,21 +284,29 @@ function parse_scope_ids( $value ): ?array {
 /**
  * Validate and sanitize a submitted subscription scope.
  *
- * Every item is checked against the subscription's owner, not the user
+ * Every new item is checked against the subscription's owner, not the user
  * submitting it, because the digest is built for the owner. A scope that
  * names anything the owner cannot use is rejected as a whole rather than
  * trimmed, because dropping the only item of a list would quietly widen the
  * subscription back to the site-wide setting.
  *
+ * Items already in the stored scope are kept without checking them again, so
+ * a watched post the owner can no longer edit, or an author who was since
+ * demoted, does not block an unrelated change. Such items never widen the
+ * digest: they match nothing the owner cannot see.
+ *
  * @since 1.2.0
  *
- * @param mixed $value    The submitted scope: `post_types`, `authors`, `post_ids` and
- *                        `term_ids`, each an array or a comma-separated string.
- * @param int   $owner_id The ID of the user who owns the subscription.
+ * @param mixed                $value    The submitted scope: `post_types`, `authors`, `post_ids` and
+ *                                       `term_ids`, each an array or a comma-separated string.
+ * @param int                  $owner_id The ID of the user who owns the subscription.
+ * @param array<string, mixed> $stored   Optional. The scope stored on the subscription, from
+ *                                       {@see get_subscription_scope()}.
  * @return array{post_types: string[], authors: int[], post_ids: int[], term_ids: int[]}|WP_Error The scope, or an error.
  */
-function sanitize_subscription_scope( $value, int $owner_id ) {
-	$scope = get_empty_subscription_scope();
+function sanitize_subscription_scope( $value, int $owner_id, array $stored = [] ) {
+	$stored = get_subscription_scope( [ 'scope' => $stored ] );
+	$scope  = get_empty_subscription_scope();
 
 	if ( null === $value || '' === $value ) {
 		return $scope;
@@ -267,7 +336,7 @@ function sanitize_subscription_scope( $value, int $owner_id ) {
 
 	$allowed_types = get_scope_post_type_choices( $owner_id );
 	foreach ( $post_types as $post_type ) {
-		if ( ! isset( $allowed_types[ $post_type ] ) ) {
+		if ( ! isset( $allowed_types[ $post_type ] ) && ! in_array( $post_type, $stored['post_types'], true ) ) {
 			return new WP_Error( 'invalid_scope_post_type', __( 'One or more of the selected content types cannot be included in this subscription.', 'revisions-digest' ) );
 		}
 	}
@@ -278,7 +347,7 @@ function sanitize_subscription_scope( $value, int $owner_id ) {
 		return $author_error;
 	}
 	foreach ( $authors as $author_id ) {
-		if ( ! is_scope_author_allowed( $author_id ) ) {
+		if ( ! is_scope_author_allowed( $author_id ) && ! in_array( $author_id, $stored['authors'], true ) ) {
 			return $author_error;
 		}
 	}
@@ -288,6 +357,9 @@ function sanitize_subscription_scope( $value, int $owner_id ) {
 	}
 	foreach ( $post_ids as $post_id ) {
 		// The same message for a missing post and one the owner cannot edit, so it reveals nothing.
+		if ( in_array( $post_id, $stored['post_ids'], true ) ) {
+			continue;
+		}
 		if ( ! get_post( $post_id ) || ! user_can( $owner_id, 'edit_post', $post_id ) ) {
 			return new WP_Error( 'invalid_scope_post', __( 'One or more of the watched posts do not exist or cannot be edited by the subscription owner.', 'revisions-digest' ) );
 		}
@@ -297,8 +369,9 @@ function sanitize_subscription_scope( $value, int $owner_id ) {
 		return new WP_Error( 'invalid_scope_term', __( 'Watched term IDs must be a comma-separated list of numbers.', 'revisions-digest' ) );
 	}
 	foreach ( $term_ids as $term_id ) {
-		if ( ! get_term( $term_id ) instanceof WP_Term ) {
-			return new WP_Error( 'invalid_scope_term', __( 'One or more of the watched terms do not exist.', 'revisions-digest' ) );
+		// The same message for a missing term and one that cannot be watched, so it reveals nothing.
+		if ( ! in_array( $term_id, $stored['term_ids'], true ) && ! is_scope_term_allowed( $term_id, $owner_id ) ) {
+			return new WP_Error( 'invalid_scope_term', __( 'One or more of the watched terms cannot be chosen.', 'revisions-digest' ) );
 		}
 	}
 
@@ -349,7 +422,8 @@ function get_subscription_digest_scope( array $subscription ): array {
 	 *
 	 * The result is passed to {@see Digest} as its `$scope` argument and can
 	 * only narrow the digest: post types outside the site-wide list are dropped,
-	 * and the digest is still limited to posts the owner can edit.
+	 * the site-wide watch list still applies, and the digest is still limited
+	 * to posts the owner can edit.
 	 *
 	 * @since 1.2.0
 	 *
@@ -478,7 +552,7 @@ function render_subscription_scope_fields( string $prefix ): void {
 		<p>
 			<label for="<?php echo esc_attr( $prefix ); ?>-term-ids"><?php esc_html_e( 'Watch term IDs:', 'revisions-digest' ); ?></label>
 			<input type="text" id="<?php echo esc_attr( $prefix ); ?>-term-ids" name="term_ids" inputmode="numeric" placeholder="<?php esc_attr_e( 'e.g. 7, 8', 'revisions-digest' ); ?>" aria-describedby="<?php echo esc_attr( $prefix ); ?>-watch-help" />
-			<span id="<?php echo esc_attr( $prefix ); ?>-watch-help" class="description"><?php esc_html_e( 'Watched posts and terms replace the site-wide watch list for this subscription.', 'revisions-digest' ); ?></span>
+			<span id="<?php echo esc_attr( $prefix ); ?>-watch-help" class="description"><?php esc_html_e( 'Only these posts and the posts in these terms, within the site-wide watch list.', 'revisions-digest' ); ?></span>
 		</p>
 	</details>
 	<?php
