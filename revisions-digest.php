@@ -1468,7 +1468,15 @@ add_action( 'admin_init', __NAMESPACE__ . '\register_settings' );
  * Register the RSS feed setting.
  */
 function register_settings(): void {
-	register_setting( 'reading', 'revisions_digest_rss_enabled' );
+	register_setting(
+		'reading',
+		'revisions_digest_rss_enabled',
+		[
+			'type'              => 'boolean',
+			'sanitize_callback' => 'rest_sanitize_boolean',
+			'default'           => false,
+		]
+	);
 	register_setting(
 		'reading',
 		'revisions_digest_post_types',
@@ -1555,6 +1563,9 @@ function register_settings(): void {
 /**
  * Sanitize the post types setting.
  *
+ * Keeps only registered public post types that support revisions, which is
+ * the set offered on the settings screen.
+ *
  * @param mixed $value The submitted value.
  * @return string[] Sanitized array of post type slugs.
  */
@@ -1562,7 +1573,21 @@ function sanitize_post_types_setting( $value ): array {
 	if ( ! is_array( $value ) ) {
 		return [ 'page' ];
 	}
-	return array_map( 'sanitize_key', $value );
+
+	$public     = get_post_types( [ 'public' => true ] );
+	$post_types = [];
+	foreach ( $value as $post_type ) {
+		if (
+			is_string( $post_type )
+			&& isset( $public[ $post_type ] )
+			&& post_type_supports( $post_type, 'revisions' )
+			&& ! in_array( $post_type, $post_types, true )
+		) {
+			$post_types[] = $post_type;
+		}
+	}
+
+	return $post_types;
 }
 
 /**
@@ -1691,7 +1716,7 @@ function render_post_types_setting(): void {
 	$post_types = get_post_types( [ 'public' => true ], 'objects' );
 
 	foreach ( $post_types as $post_type ) {
-		if ( 'attachment' === $post_type->name ) {
+		if ( ! post_type_supports( $post_type->name, 'revisions' ) ) {
 			continue;
 		}
 		$checked = in_array( $post_type->name, $selected, true );

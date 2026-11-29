@@ -296,4 +296,70 @@ class Test_Hardening extends TestCase {
 			$this->assertSame( [ 'stored' ], get_option( $option ) );
 		}
 	}
+
+	/**
+	 * @dataProvider data_rss_enabled_values
+	 *
+	 * @param mixed $submitted The submitted value.
+	 */
+	public function test_rss_enabled_setting_is_stored_as_boolean( $submitted, bool $expected ): void {
+		global $wp_registered_settings;
+		unset( $wp_registered_settings['revisions_digest_rss_enabled'] );
+		remove_all_filters( 'sanitize_option_revisions_digest_rss_enabled' );
+
+		\RevisionsDigest\register_settings();
+
+		$this->assertSame( $expected, sanitize_option( 'revisions_digest_rss_enabled', $submitted ) );
+	}
+
+	/**
+	 * @return array<string, array{0: mixed, 1: bool}>
+	 */
+	public function data_rss_enabled_values(): array {
+		return [
+			'checked'   => [ '1', true ],
+			'unchecked' => [ '0', false ],
+			'markup'    => [ '<script>alert(1)</script>', true ],
+			'array'     => [ [ 'x' ], true ],
+			'empty'     => [ '', false ],
+		];
+	}
+
+	public function test_post_types_setting_keeps_only_public_types_with_revisions(): void {
+		register_post_type(
+			'rd_public_rev',
+			[
+				'public'   => true,
+				'supports' => [ 'title', 'editor', 'revisions' ],
+			]
+		);
+		register_post_type(
+			'rd_public_norev',
+			[
+				'public'   => true,
+				'supports' => [ 'title', 'editor' ],
+			]
+		);
+		register_post_type(
+			'rd_private_rev',
+			[
+				'public'   => false,
+				'supports' => [ 'title', 'editor', 'revisions' ],
+			]
+		);
+
+		$result = \RevisionsDigest\sanitize_post_types_setting(
+			[ 'page', 'post', 'rd_public_rev', 'rd_public_norev', 'rd_private_rev', 'attachment', 'not_registered', '<b>x</b>', [ 'nested' ] ]
+		);
+
+		unregister_post_type( 'rd_public_rev' );
+		unregister_post_type( 'rd_public_norev' );
+		unregister_post_type( 'rd_private_rev' );
+
+		$this->assertSame( [ 'page', 'post', 'rd_public_rev' ], $result );
+	}
+
+	public function test_post_types_setting_defaults_for_non_array(): void {
+		$this->assertSame( [ 'page' ], \RevisionsDigest\sanitize_post_types_setting( 'page' ) );
+	}
 }
