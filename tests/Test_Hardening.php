@@ -241,6 +241,41 @@ class Test_Hardening extends TestCase {
 		return $names;
 	}
 
+	/**
+	 * Run the uninstall routine. The file declares functions, so it can only
+	 * be loaded once per process.
+	 */
+	private function run_uninstall(): void {
+		if ( function_exists( 'RevisionsDigest\\uninstall' ) ) {
+			\RevisionsDigest\uninstall();
+			return;
+		}
+
+		if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
+			define( 'WP_UNINSTALL_PLUGIN', 'revisions-digest/revisions-digest.php' );
+		}
+		require dirname( __DIR__ ) . '/uninstall.php';
+	}
+
+	/**
+	 * Digests cached before an external object cache was enabled are still
+	 * rows in the options table, and core's own cleanup skips them.
+	 */
+	public function test_uninstall_removes_database_transients_with_external_object_cache(): void {
+		$key = 'revisions_digest_' . md5( 'left behind' );
+		add_option( '_transient_' . $key, [ 'cached' ], '', false );
+		add_option( '_transient_timeout_' . $key, time() + HOUR_IN_SECONDS, '', false );
+		add_option( '_transient_unrelated_plugin', 'keep', '', false );
+
+		$previous = wp_using_ext_object_cache( true );
+		$this->run_uninstall();
+		wp_using_ext_object_cache( $previous );
+
+		$this->assertFalse( get_option( '_transient_' . $key ) );
+		$this->assertFalse( get_option( '_transient_timeout_' . $key ) );
+		$this->assertSame( 'keep', get_option( '_transient_unrelated_plugin' ) );
+	}
+
 	public function test_uninstall_removes_all_plugin_data(): void {
 		$names = $this->get_option_names_used_by_plugin();
 
@@ -256,15 +291,16 @@ class Test_Hardening extends TestCase {
 		set_transient( 'unrelated_transient', 'keep', HOUR_IN_SECONDS );
 		wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', 'revisions_digest_send_emails' );
 
-		if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
-			define( 'WP_UNINSTALL_PLUGIN', 'revisions-digest/revisions-digest.php' );
-		}
-		require dirname( __DIR__ ) . '/uninstall.php';
+		$this->run_uninstall();
 
 		foreach ( $names as $name ) {
 			$this->assertFalse( get_option( $name ), "$name should be deleted on uninstall." );
 		}
-		$this->assertFalse( get_transient( 'revisions_digest_' . md5( 'cached' ) ) );
+		// With an external object cache the transient lives in the cache and
+		// is left to expire, so it is only gone at once when database-backed.
+		if ( ! wp_using_ext_object_cache() ) {
+			$this->assertFalse( get_transient( 'revisions_digest_' . md5( 'cached' ) ) );
+		}
 		$this->assertFalse( wp_next_scheduled( 'revisions_digest_send_emails' ) );
 		$this->assertSame( 'keep', get_option( 'unrelated_option' ) );
 		$this->assertSame( 'keep', get_transient( 'unrelated_transient' ) );
@@ -292,7 +328,12 @@ class Test_Hardening extends TestCase {
 		\RevisionsDigest\disable_sensitive_option_autoload();
 
 		foreach ( $options as $option ) {
-			$this->assertArrayNotHasKey( $option, wp_load_alloptions( true ) );
+			// Before WordPress 6.4 there is no API for this and nothing changes.
+			if ( function_exists( 'wp_set_options_autoload' ) ) {
+				$this->assertArrayNotHasKey( $option, wp_load_alloptions( true ) );
+			} else {
+				$this->assertArrayHasKey( $option, wp_load_alloptions( true ) );
+			}
 			$this->assertSame( [ 'stored' ], get_option( $option ) );
 		}
 	}
