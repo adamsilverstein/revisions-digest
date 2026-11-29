@@ -392,10 +392,7 @@ class Test_Digest_Class extends TestCase {
 	}
 
 	/**
-	 * Text_Diff::getEdits() is not available in all WP test environments.
-	 *
 	 * @group digest
-	 * @requires function Text_Diff::getEdits
 	 */
 	public function test_grouped_changes_include_descriptions() {
 		$this->create_page_with_revisions(
@@ -413,5 +410,155 @@ class Test_Digest_Class extends TestCase {
 		$this->assertArrayHasKey( 'description', $first );
 		$this->assertArrayHasKey( 'changes', $first );
 		$this->assertNotEmpty( $first['description'] );
+	}
+
+	/**
+	 * Data provider: every grouping mode.
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public function data_group_by_modes(): array {
+		return [
+			'post'     => [ Digest::GROUP_BY_POST ],
+			'date'     => [ Digest::GROUP_BY_DATE ],
+			'user'     => [ Digest::GROUP_BY_USER ],
+			'taxonomy' => [ Digest::GROUP_BY_TAXONOMY ],
+		];
+	}
+
+	/**
+	 * A modified entry gets a size description in every grouping mode.
+	 *
+	 * @group digest
+	 * @dataProvider data_group_by_modes
+	 *
+	 * @param string $group_by Grouping mode.
+	 */
+	public function test_grouped_changes_describe_modified_entry( string $group_by ): void {
+		$author = self::factory()->user->create( [ 'display_name' => 'Ada Editor' ] );
+		wp_set_current_user( $author );
+
+		$page = $this->create_page_with_revisions(
+			'Old text',
+			'New text for descriptions',
+			strtotime( '-10 days' ),
+			strtotime( '-2 days' )
+		);
+
+		$grouped = ( new Digest( Digest::PERIOD_WEEK, $group_by ) )->get_grouped_changes();
+
+		$this->assertCount( 1, $grouped );
+		$group = reset( $grouped );
+		$this->assertSame( 'Ada Editor made small changes 2 days ago', $group['description'] );
+		$this->assertCount( 1, $group['changes'] );
+		$this->assertSame( $page->ID, $group['changes'][0]['post_id'] );
+		$this->assertSame( 'modified', $group['changes'][0]['type'] );
+	}
+
+	/**
+	 * The get_digest_with_descriptions() wrapper describes a modified entry.
+	 *
+	 * @group digest
+	 */
+	public function test_get_digest_with_descriptions_describes_modified_entry(): void {
+		$this->create_page_with_revisions(
+			'Old text',
+			'New text for descriptions',
+			strtotime( '-10 days' ),
+			strtotime( '-2 days' )
+		);
+
+		$described = \RevisionsDigest\get_digest_with_descriptions( Digest::PERIOD_WEEK, Digest::GROUP_BY_USER );
+
+		$this->assertCount( 1, $described );
+		$this->assertStringContainsString( 'made small changes', reset( $described )['description'] );
+	}
+
+	/**
+	 * A cached digest can still be described.
+	 *
+	 * @group digest
+	 * @group cache
+	 */
+	public function test_grouped_changes_describe_cached_modified_entry(): void {
+		$this->create_page_with_revisions(
+			'Old text',
+			'New text for descriptions',
+			strtotime( '-10 days' ),
+			strtotime( '-2 days' )
+		);
+
+		$digest = new Digest( Digest::PERIOD_WEEK );
+		$digest->get_changes();
+		$this->assertNotFalse( get_transient( $digest->get_cache_key() ) );
+
+		$grouped = ( new Digest( Digest::PERIOD_WEEK ) )->get_grouped_changes();
+
+		$this->assertCount( 1, $grouped );
+		$this->assertStringContainsString( 'made small changes', reset( $grouped )['description'] );
+	}
+
+	/**
+	 * Data provider: old content, new content and the expected size wording.
+	 *
+	 * @return array<string, array{string, string, string}>
+	 */
+	public function data_change_sizes(): array {
+		$lines = static function ( string $prefix, int $count ): string {
+			$lines = [];
+			for ( $i = 1; $i <= $count; $i++ ) {
+				$lines[] = $prefix . ' line ' . $i;
+			}
+			return implode( "\n", $lines );
+		};
+
+		$unchanged = $lines( 'Same', 60 );
+
+		return [
+			'one changed line among many unchanged' => [
+				$unchanged . "\nOld line",
+				$unchanged . "\nNew line",
+				'small changes',
+			],
+			'added lines only'                      => [
+				$unchanged,
+				$unchanged . "\n" . $lines( 'Added', 5 ),
+				'several changes',
+			],
+			'deleted lines only'                    => [
+				$unchanged . "\n" . $lines( 'Deleted', 20 ),
+				$unchanged,
+				'substantial changes',
+			],
+			'many replaced lines'                   => [
+				$lines( 'Old', 50 ),
+				$lines( 'New', 50 ),
+				'major changes',
+			],
+		];
+	}
+
+	/**
+	 * The size wording counts changed lines only, whichever side they are on.
+	 *
+	 * @group digest
+	 * @dataProvider data_change_sizes
+	 *
+	 * @param string $old_content Content of the older revision.
+	 * @param string $new_content Content of the newer revision.
+	 * @param string $expected    Expected size wording.
+	 */
+	public function test_description_reflects_change_size( string $old_content, string $new_content, string $expected ): void {
+		$this->create_page_with_revisions(
+			$old_content,
+			$new_content,
+			strtotime( '-10 days' ),
+			strtotime( '-2 days' )
+		);
+
+		$grouped = ( new Digest( Digest::PERIOD_WEEK ) )->get_grouped_changes();
+
+		$this->assertCount( 1, $grouped );
+		$this->assertStringContainsString( 'made ' . $expected, reset( $grouped )['description'] );
 	}
 }
