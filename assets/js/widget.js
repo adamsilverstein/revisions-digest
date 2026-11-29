@@ -228,7 +228,8 @@
 	}
 
 	/**
-	 * Escape HTML special characters.
+	 * Escape HTML special characters, including quotes so the result is
+	 * safe inside a quoted attribute value.
 	 *
 	 * @param {string} text Text to escape.
 	 * @return {string} Escaped text.
@@ -239,7 +240,7 @@
 		}
 		const div = document.createElement('div');
 		div.textContent = text;
-		return div.innerHTML;
+		return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#039;');
 	}
 
 	// Initialize when DOM is ready.
