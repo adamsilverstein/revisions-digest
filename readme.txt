@@ -62,13 +62,13 @@ Digests are cached for up to an hour and refreshed when content is saved, so che
 
 = Who can see the digest? =
 
-The dashboard widget, RSS feed and REST API need a user who can edit one of the post types in the digest, eg. pages when the digest covers pages. Each user then only sees changes to posts they are allowed to edit. Developers can change the required capabilities with the `revisions_digest_view_capability` filter. Email subscriptions need a user who can edit posts.
+The dashboard widget, email subscriptions, RSS feed and REST API need a user who can edit one of the post types in the digest, eg. pages when the digest covers pages. Each user then only sees changes to posts they are allowed to edit. Developers can change the required capabilities with the `revisions_digest_view_capability` filter.
 
 Password protected posts, autosaves, changes made before a post became public and trashed posts that were never published are left out of every digest, including emails and webhooks.
 
 = Who can receive the digest by email? =
 
-Users who can edit posts can subscribe their own account email address, up to 5 subscriptions each, and the digest follows that address if they change it. Administrators can subscribe any address, and can see and manage every subscription. They can change the frequency of another user's subscription, but not where it is sent. A subscription is paused while its owner cannot edit posts, and removed when the owner is deleted or removed from the site. The unsubscribe link in each email opens a page asking you to confirm.
+Users who can see the digest can subscribe their own account email address, up to 5 subscriptions each, and the digest follows that address if they change it. An email only includes changes to posts the subscription's owner can edit. Administrators can subscribe any address, and can see and manage every subscription. They can change the frequency of another user's subscription, but not where it is sent. A subscription is paused while its owner cannot see the digest, and removed when the owner is deleted or removed from the site. The unsubscribe link in each email opens a page asking you to confirm.
 
 = Emails are not arriving. What should I check? =
 
