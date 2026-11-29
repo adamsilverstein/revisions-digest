@@ -7,6 +7,8 @@
 (function () {
 	'use strict';
 
+	const { __, sprintf } = wp.i18n;
+
 	const STORAGE_KEY = 'revisions_digest_period';
 	let widget = null;
 	let resultsContainer = null;
@@ -156,12 +158,16 @@
 		response.changes.forEach(function (change) {
 			html += '<div class="activity-block">';
 			html += '<h3>';
-			html +=
-				'<a href="' +
-				escapeHtml(change.post_url) +
-				'">' +
-				escapeHtml(decodeEntities(change.post_title)) +
-				'</a>';
+			if (change.post_url) {
+				html +=
+					'<a href="' +
+					escapeHtml(change.post_url) +
+					'">' +
+					escapeHtml(decodeEntities(change.post_title)) +
+					'</a>';
+			} else {
+				html += escapeHtml(decodeEntities(change.post_title));
+			}
 			if (change.edit_url) {
 				html +=
 					' <a href="' +
@@ -176,8 +182,14 @@
 			});
 			const summaryText =
 				authorNames.length > 0
-					? 'Changed by ' + escapeHtml(formatAuthorList(authorNames))
-					: 'View changes';
+					? escapeHtml(
+							sprintf(
+								/* translators: %s: list of author names */
+								__('Changed by %s', 'revisions-digest'),
+								formatAuthorList(authorNames)
+							)
+						)
+					: escapeHtml(__('View changes', 'revisions-digest'));
 
 			html += '<details class="revisions-digest-details">';
 			html += '<summary>' + summaryText;

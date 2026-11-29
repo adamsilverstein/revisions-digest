@@ -211,6 +211,8 @@ function enqueue_dashboard_assets( string $hook_suffix ): void {
 		true
 	);
 
+	wp_set_script_translations( 'revisions-digest-widget', 'revisions-digest' );
+
 	wp_localize_script(
 		'revisions-digest-widget',
 		'revisionsDigestData',
@@ -322,7 +324,8 @@ function get_change_modified_gmt( array $change ): string {
 		return '';
 	}
 
-	$date = 'added' === ( $change['type'] ?? '' ) ? $latest->post_date_gmt : $latest->post_modified_gmt;
+	$field = Digest::get_change_date_field( $change ) . '_gmt';
+	$date  = $latest->$field;
 
 	return '0000-00-00 00:00:00' === $date ? '' : $date;
 }
@@ -392,13 +395,28 @@ function render_widget_content( array $changes ): void {
 		foreach ( $changes as $change ) {
 			echo '<div class="activity-block">';
 
-			printf(
-				'<h3><a href="%1$s">%2$s</a> <a href="%3$s" class="revisions-digest-edit-link">%4$s</a></h3>',
-				esc_url( get_permalink( $change['post_id'] ) ),
-				esc_html( get_the_title( $change['post_id'] ) ),
-				esc_url( get_edit_post_link( $change['post_id'] ) ),
-				esc_html__( 'Edit', 'revisions-digest' )
-			);
+			// Either URL can be missing, eg. for a post deleted while its cached entry is still served.
+			$post_url = get_permalink( $change['post_id'] );
+			$edit_url = get_edit_post_link( $change['post_id'] );
+
+			echo '<h3>';
+			if ( $post_url ) {
+				printf(
+					'<a href="%1$s">%2$s</a>',
+					esc_url( $post_url ),
+					esc_html( get_the_title( $change['post_id'] ) )
+				);
+			} else {
+				echo esc_html( get_the_title( $change['post_id'] ) );
+			}
+			if ( $edit_url ) {
+				printf(
+					' <a href="%1$s" class="revisions-digest-edit-link">%2$s</a>',
+					esc_url( $edit_url ),
+					esc_html__( 'Edit', 'revisions-digest' )
+				);
+			}
+			echo '</h3>';
 
 			$authors = array_filter(
 				array_map(
