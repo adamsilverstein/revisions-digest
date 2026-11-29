@@ -671,19 +671,54 @@ class Test_Subscription_Security extends TestCase {
 		$this->assertStringContainsString( 'quokka', $body, 'The email should carry the diff of the edit.' );
 	}
 
-	public function test_subscriptions_sent_in_one_run_record_the_same_send_time(): void {
+	public function test_each_subscription_records_the_time_its_own_digest_was_computed(): void {
 		$user   = $this->act_as( 'editor' );
 		$first  = $this->seed_subscription( $user->ID, $user->user_email );
 		$second = $this->seed_subscription( $user->ID, $user->user_email );
 
+		// Let a second pass while the first digest is computed, as in a long cron run.
+		$computed = 0;
+		add_filter(
+			'revisions_digest_cache_ttl',
+			static function ( $ttl ) use ( &$computed ) {
+				if ( 1 === ++$computed ) {
+					sleep( 1 );
+				}
+				return $ttl;
+			}
+		);
+
+		$before = time();
 		do_action( 'revisions_digest_send_emails' );
 
 		$first_sub  = \RevisionsDigest\get_subscription( $first );
 		$second_sub = \RevisionsDigest\get_subscription( $second );
 		$this->assertIsArray( $first_sub );
 		$this->assertIsArray( $second_sub );
-		$this->assertGreaterThan( 0, $first_sub['last_sent'] );
-		$this->assertSame( $first_sub['last_sent'], $second_sub['last_sent'] );
+		$this->assertSame( 2, $computed );
+		$this->assertGreaterThanOrEqual( $before, $first_sub['last_sent'] );
+		$this->assertGreaterThan( $first_sub['last_sent'], $second_sub['last_sent'], 'The second digest was computed after the pause.' );
+	}
+
+	public function test_scheduled_digest_is_not_cached(): void {
+		$user = $this->act_as( 'editor' );
+		$this->seed_subscription( $user->ID, $user->user_email );
+
+		// Without an external object cache each new transient is a new option.
+		$cached = [];
+		add_action(
+			'added_option',
+			static function ( string $option ) use ( &$cached ): void {
+				if ( 0 === strpos( $option, '_transient_revisions_digest_' ) ) {
+					$cached[] = $option;
+				}
+			}
+		);
+
+		do_action( 'revisions_digest_send_emails' );
+
+		$this->assertCount( 1, $this->get_mail_recipients() );
+		$this->assertSame( [], $cached, 'The window of a scheduled digest never recurs, so caching it only leaves rows behind.' );
 	}
 
 	/**

@@ -1174,7 +1174,6 @@ add_action(
 	'revisions_digest_send_emails',
 	function (): void {
 		$subscriptions = get_email_subscriptions();
-		$now           = time();
 
 		foreach ( $subscriptions as $id => $subscription ) {
 			/*
@@ -1187,7 +1186,7 @@ add_action(
 			}
 
 			if ( should_send_digest( $subscription ) ) {
-				send_digest_email( $id, $now );
+				send_digest_email( $id );
 			}
 		}
 	}
@@ -1837,12 +1836,22 @@ function get_digest_changes_for_timeframe( string $timeframe ): array {
  *
  * @since 1.0.0
  *
- * @param int $timestamp The Unix timestamp the digest starts at.
+ * @param int  $timestamp The Unix timestamp the digest starts at.
+ * @param bool $use_cache Optional. Whether to read and write the digest cache. Default true.
  * @return array<int|string, mixed> Array of changes.
  */
-function get_digest_changes_since( int $timestamp ): array {
+function get_digest_changes_since( int $timestamp, bool $use_cache = true ): array {
 	$digest = new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_POST, $timestamp );
-	return $digest->get_changes();
+
+	if ( $use_cache ) {
+		return $digest->get_changes();
+	}
+
+	add_filter( 'revisions_digest_cache_ttl', '__return_zero', PHP_INT_MAX );
+	$changes = $digest->get_changes();
+	remove_filter( 'revisions_digest_cache_ttl', '__return_zero', PHP_INT_MAX );
+
+	return $changes;
 }
 
 /**
@@ -1855,18 +1864,20 @@ function get_digest_changes_since( int $timestamp ): array {
  *
  * @param array<mixed> $subscription The subscription data.
  * @param int          $timestamp    The Unix timestamp the digest starts at.
+ * @param bool         $use_cache    Optional. Whether to read and write the digest cache. Default true.
  * @return array<int|string, mixed> Array of changes.
  */
-function get_subscription_changes( array $subscription, int $timestamp ): array {
-	return Digest::filter_for_user( get_digest_changes_since( $timestamp ), get_subscription_owner_id( $subscription ) );
+function get_subscription_changes( array $subscription, int $timestamp, bool $use_cache = true ): array {
+	return Digest::filter_for_user( get_digest_changes_since( $timestamp, $use_cache ), get_subscription_owner_id( $subscription ) );
 }
 
 /**
  * Get the timestamp a scheduled digest for a subscription starts at.
  *
- * A digest picks up exactly where the previous one stopped, so an edit is
- * never reported twice and never missed, however late the cron event runs.
- * The first digest covers one full interval.
+ * A digest picks up where the previous one was computed, so no edit is missed,
+ * however late the cron event runs. An edit made in the moment a digest is
+ * being computed can appear in that digest and the next. The first digest
+ * covers one full interval.
  *
  * @since 1.0.0
  *
@@ -2127,20 +2138,22 @@ function get_email_content( array $changes, string $unsubscribe_url = '' ): stri
 /**
  * Send a digest email for a subscription.
  *
- * @param string   $subscription_id The subscription ID.
- * @param int|null $now             Optional. The time to record as the send time. Subscriptions
- *                                  sent in one cron run share it, so their next digests start at
- *                                  the same moment and share one cached digest. Default now.
+ * @param string $subscription_id The subscription ID.
  * @return bool Whether the email was sent successfully.
  */
-function send_digest_email( string $subscription_id, ?int $now = null ): bool {
+function send_digest_email( string $subscription_id ): bool {
 	$subscription = get_subscription( $subscription_id );
 	if ( ! $subscription || ! is_subscription_owner_valid( $subscription ) ) {
 		return false;
 	}
 
-	$now         = $now ?? time();
-	$changes     = get_subscription_changes( $subscription, get_subscription_window_start( $subscription ) );
+	/*
+	 * Taken just before the digest is computed and recorded as the send time, so
+	 * an edit made while it is built or sent is picked up by the next digest. The
+	 * window never recurs, so the digest is not cached.
+	 */
+	$now         = time();
+	$changes     = get_subscription_changes( $subscription, get_subscription_window_start( $subscription ), false );
 	$subject     = get_email_subject( count( $changes ) );
 	$unsubscribe = get_unsubscribe_url( $subscription_id );
 	$content     = get_email_content( $changes, $unsubscribe );
