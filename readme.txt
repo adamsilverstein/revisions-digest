@@ -23,6 +23,7 @@ For the chosen period (day, week or month) a digest lists:
 = Ways to read a digest =
 
 * **Dashboard widget** - a Recent Changes widget with expandable diffs, the number of lines added and removed for each edit, and Today, This Week and This Month views, for users who can edit the content in the digest.
+* **Content Changes screen** - the whole digest under Dashboard > Content Changes, with side-by-side diffs, filters for period, content type and author, grouping by date, author or terms, and pagination.
 * **Email** - subscribe to a daily, weekly or monthly email from the widget, for all tracked content or only some content types, authors, posts or terms. Every email has an unsubscribe link.
 * **RSS feed** - an optional feed for logged in users who can edit the content in the digest.
 * **REST API** - `GET /wp-json/revisions-digest/v1/digest` for users who can edit the content in the digest.
@@ -40,6 +41,7 @@ Settings are under Settings > Reading:
 * **Watch list** - limit the digest to specific posts, or to posts in specific terms.
 * **Webhooks** - the URLs that receive the summary.
 * **RSS feed** - turn the feed on or off.
+* **AI summaries** - add an AI-generated one-sentence summary to each edited post. Off by default.
 
 = For developers =
 
@@ -102,18 +104,28 @@ Yes. Each site has its own digest, settings and subscriptions. When the plugin i
 
 = Does the plugin send data anywhere? =
 
-Only to the webhook URLs you add yourself, and to the email addresses that subscribe. Nothing is sent by default.
+Only to the webhook URLs you add yourself, to the email addresses that subscribe, and, if an administrator turns on AI summaries, to the site's AI provider. Nothing is sent by default.
+
+= How do AI summaries work? =
+
+When an administrator turns on Settings > Reading > Revisions Digest AI Summaries, each edited post gets a one-sentence summary, labelled as AI-generated, in the widget, email, feed, REST API and webhooks. The plugin ships no model and stores no API keys: summaries come from the WordPress AI client (WordPress 7.0 and later) or from a plugin using the `revisions_digest_ai_summary` filter. Without either, nothing changes.
+
+For each edited, published post without a password, the title and the changed lines (as plain text, capped at 6,000 characters together) are sent to that provider. Summaries are generated in the background by WP-Cron, a few at a time, once per change, and stored. With `DISABLE_WP_CRON` set they are generated when your server's cron runs. Test emails only include summaries that already exist. Summaries are only shown to people who can already see that change.
 
 == Screenshots ==
 
 1. The Recent Changes dashboard widget, with diffs for edited pages and the email subscription form.
 2. The Revisions Digest settings on the Reading settings screen.
+3. The Content Changes screen, filtered to the posts one author changed, with a side-by-side diff.
 
 == Changelog ==
 
 = 1.2.0 =
 
 * Add a network-wide digest for multisite: a Recent Changes Across the Network widget on the network admin dashboard and a `wp revisions-digest network` command.
+* New Content Changes screen under Dashboard, with side-by-side diffs, filters for period, content type and author, grouping and pagination. The dashboard widget links to it.
+* REST API: new `post_type`, `author` and `split_view` parameters, and `post_type` and `group_label` fields on each change.
+* Add optional AI summaries of each edited post, from the WordPress AI client or the `revisions_digest_ai_summary` filter. Off by default.
 * Each email subscription can choose its own scope: content types, authors, and watched posts and terms. Subscriptions with no scope keep using the site-wide settings.
 * Show block-aware diffs: changed text without block markup, attribute changes in words, and added, removed and moved blocks. Classic content keeps the line diff. Turn it off with the `revisions_digest_block_diffs` filter.
 * Add `diff_format` to REST API changes.

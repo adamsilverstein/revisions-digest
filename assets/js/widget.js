@@ -84,6 +84,14 @@
 		if (activeButton) {
 			activeButton.classList.add('active');
 		}
+
+		// The full-page screen opens on the period the widget shows.
+		const viewAll = widget.querySelector('.revisions-digest-view-all a');
+		if (viewAll) {
+			const url = new URL(viewAll.href);
+			url.searchParams.set('period', period);
+			viewAll.href = url.toString();
+		}
 	}
 
 	/**
@@ -246,6 +254,18 @@
 				html +=
 					'<p class="revisions-digest-diffstat">' +
 					diffstatParts.join(' ') +
+					'</p>';
+			}
+
+			// Model output: always escaped, and labelled as AI-generated.
+			if (change.ai_summary) {
+				html +=
+					'<p class="revisions-digest-ai-summary"><strong>' +
+					escapeHtml(
+						__('AI-generated summary:', 'revisions-digest')
+					) +
+					'</strong> ' +
+					escapeHtml(change.ai_summary) +
 					'</p>';
 			}
 

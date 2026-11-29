@@ -63,6 +63,14 @@ require_once __DIR__ . '/includes/subscription-scope.php';
 // Include the REST controller class.
 require_once __DIR__ . '/includes/class-rest-controller.php';
 
+// Include and register the full-page digest screen.
+require_once __DIR__ . '/includes/class-digest-screen.php';
+
+Digest_Screen::register();
+
+// Include the optional AI summaries, off unless an administrator turns them on.
+require_once __DIR__ . '/includes/class-ai-summaries.php';
+
 // Include and register the Abilities API integration.
 require_once __DIR__ . '/includes/class-abilities.php';
 
@@ -368,6 +376,12 @@ function widget( $no_idea, array $meta_box ): void {
 			render_widget_content( $shown, count( $changes ) - count( $shown ) + $digest->get_omitted_count() );
 			?>
 		</div>
+
+		<p class="revisions-digest-view-all">
+			<a href="<?php echo esc_url( Digest_Screen::get_url( [ 'period' => get_configured_period() ] ) ); ?>">
+				<?php esc_html_e( 'View all changes', 'revisions-digest' ); ?>
+			</a>
+		</p>
 	</div>
 	<?php
 }
@@ -628,6 +642,8 @@ function render_widget_content( array $changes, int $omitted = 0 ): void {
 			if ( ! empty( $diffstat_parts ) ) {
 				echo '<p class="revisions-digest-diffstat">' . implode( ' ', $diffstat_parts ) . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 			}
+
+			AI_Summaries::render_summary( $change );
 
 			$authors = array_filter(
 				array_map(
@@ -2504,6 +2520,8 @@ function get_email_content( array $changes, string $unsubscribe_url = '', int $o
 				</p>
 				<?php endif; ?>
 
+				<?php AI_Summaries::render_summary( $change, 'background: #f0f6fc; border-left: 4px solid #72aee6; padding: 8px 12px;' ); ?>
+
 				<?php $change_type = $change['type'] ?? 'modified'; ?>
 				<?php if ( 'added' === $change_type ) : ?>
 					<p class="status"><?php esc_html_e( 'New content published in this period.', 'revisions-digest' ); ?></p>
@@ -3471,6 +3489,7 @@ function render_feed(): void {
 			<?php endforeach; ?>
 			<?php $change_type = $change['type'] ?? 'modified'; ?>
 		<description><![CDATA[
+			<?php AI_Summaries::render_summary( $change ); ?>
 			<?php if ( 'added' === $change_type ) : ?>
 				<p><?php esc_html_e( 'New content published in this period.', 'revisions-digest' ); ?></p>
 			<?php elseif ( 'removed' === $change_type ) : ?>
