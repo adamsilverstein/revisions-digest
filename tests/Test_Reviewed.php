@@ -352,8 +352,10 @@ class Test_Reviewed extends TestCase {
 		render_widget_content( Digest::filter_for_user( ( new Digest() )->get_changes() ) );
 		$output = (string) ob_get_clean();
 
-		$this->assertSame( 1, substr_count( $output, 'class="activity-block is-reviewed"' ) );
-		$this->assertSame( 1, substr_count( $output, 'class="activity-block"' ) );
+		$this->assertSame( 1, substr_count( $output, 'class="activity-block is-reviewed" data-digest-entry' ) );
+		$this->assertSame( 1, substr_count( $output, 'class="activity-block" data-digest-entry' ) );
+		// The subscription form is an activity block too, but not an entry.
+		$this->assertStringContainsString( 'class="activity-block revisions-digest-subscriptions"', $output );
 		$this->assertStringContainsString( 'data-post-id="' . $page_id . '"', $output );
 		$this->assertStringContainsString( 'Mark not reviewed<span class="screen-reader-text">', $output );
 		$this->assertStringContainsString( 'Mark reviewed<span class="screen-reader-text">: Brand new</span>', $output );
@@ -369,7 +371,7 @@ class Test_Reviewed extends TestCase {
 		render_widget_content( $changes );
 		$output = (string) ob_get_clean();
 
-		$this->assertStringContainsString( 'class="activity-block"', $output );
+		$this->assertStringContainsString( 'class="activity-block" data-digest-entry>', $output );
 		$this->assertStringNotContainsString( 'revisions-digest-review-button', $output );
 		$this->assertStringNotContainsString( 'data-review-key', $output );
 	}
@@ -410,5 +412,143 @@ class Test_Reviewed extends TestCase {
 		}
 
 		$this->assertSame( '', get_user_meta( self::$editor_id, $wpdb->get_blog_prefix() . Reviewed::OPTION, true ) );
+	}
+
+	public function test_added_entry_key_survives_a_save_without_content_changes(): void {
+		$page_id = self::post_factory()->ID;
+		$key     = Reviewed::get_change_key( $this->get_only_change() );
+
+		// Closing comments updates the modified date but changes no content.
+		$this->go_forward_one_second();
+		wp_update_post(
+			[
+				'ID'             => $page_id,
+				'comment_status' => 'closed',
+			]
+		);
+
+		$change = $this->get_only_change();
+		$this->assertSame( 'added', $change['type'] );
+		$this->assertSame( $key, Reviewed::get_change_key( $change ) );
+	}
+
+	public function test_removed_entry_is_keyed_on_the_trash_time(): void {
+		$page = self::post_factory(
+			[
+				'post_date'     => gmdate( 'Y-m-d H:i:s', strtotime( '-2 months' ) ),
+				'post_modified' => gmdate( 'Y-m-d H:i:s', strtotime( '-2 months' ) ),
+			]
+		);
+		wp_trash_post( $page->ID );
+		update_post_meta( $page->ID, '_wp_trash_meta_time', 1700000000 );
+
+		$change = $this->get_only_change();
+
+		$this->assertSame( 'removed', $change['type'] );
+		$this->assertSame( 'removed:' . $page->ID . ':1700000000', Reviewed::get_change_key( $change ) );
+	}
+
+	public function test_rest_rejects_an_overlong_key(): void {
+		$page_id = $this->create_modified_page();
+
+		$response = $this->post_reviewed(
+			[
+				'post_id' => $page_id,
+				'key'     => 'added:' . $page_id . ':' . str_repeat( '9', 21 ),
+			]
+		);
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertFalse( get_user_option( Reviewed::OPTION, self::$editor_id ) );
+	}
+
+	public function test_rest_rejects_a_key_for_another_post(): void {
+		$page_id  = $this->create_modified_page();
+		$other_id = self::post_factory()->ID;
+
+		$response = $this->post_reviewed(
+			[
+				'post_id' => $page_id,
+				'key'     => 'added:' . $other_id . ':1',
+			]
+		);
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertFalse( get_user_option( Reviewed::OPTION, self::$editor_id ) );
+	}
+
+	public function test_rest_rejects_a_revision_of_another_post(): void {
+		$page_id     = $this->create_modified_page();
+		$other_id    = $this->create_modified_page();
+		$revision_id = array_key_first( wp_get_post_revisions( $other_id ) );
+
+		$response = $this->post_reviewed(
+			[
+				'post_id' => $page_id,
+				'key'     => 'modified:' . $revision_id . ':1',
+			]
+		);
+
+		$this->assertSame( 400, $response->get_status() );
+	}
+
+	public function test_rest_accepts_the_post_itself_as_the_key_id(): void {
+		$page_id = self::post_factory()->ID;
+
+		$response = $this->post_reviewed(
+			[
+				'post_id' => $page_id,
+				'key'     => 'added:' . $page_id . ':1',
+			]
+		);
+
+		$this->assertSame( 200, $response->get_status() );
+	}
+
+	public function test_all_reviewed_notice_waits_for_changes_left_out(): void {
+		ob_start();
+		Reviewed::render_widget_controls( 2, 2, 3 );
+		$output = (string) ob_get_clean();
+
+		$this->assertStringContainsString( '<p class="revisions-digest-all-reviewed" hidden>', $output );
+
+		ob_start();
+		Reviewed::render_widget_controls( 2, 2, 0 );
+		$output = (string) ob_get_clean();
+
+		$this->assertStringContainsString( '<p class="revisions-digest-all-reviewed">', $output );
+	}
+
+	public function test_widget_hides_the_notice_when_entries_are_past_the_limit(): void {
+		$page_id = $this->create_modified_page();
+		self::post_factory(
+			[
+				'post_date' => gmdate( 'Y-m-d H:i:s', strtotime( '-6 days' ) ),
+			]
+		);
+		Reviewed::set_reviewed( self::$editor_id, $page_id, Reviewed::get_change_key( Digest::filter_for_user( ( new Digest() )->get_changes() )[0] ), true );
+
+		$limit = static function (): int {
+			return 1;
+		};
+		add_filter( 'revisions_digest_widget_limit', $limit );
+		Digest::flush_cache();
+
+		ob_start();
+		widget( null, [] );
+		$output = (string) ob_get_clean();
+
+		remove_filter( 'revisions_digest_widget_limit', $limit );
+
+		$this->assertStringContainsString( 'Show 1 reviewed change', $output );
+		$this->assertStringContainsString( 'revisions-digest-omitted', $output );
+		$this->assertStringContainsString( '<p class="revisions-digest-all-reviewed" hidden>', $output );
+	}
+
+	/**
+	 * Move the clock used for post dates forward, so a save gets a new modified time.
+	 */
+	private function go_forward_one_second(): void {
+		sleep( 1 );
 	}
 }
