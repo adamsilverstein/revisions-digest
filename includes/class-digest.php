@@ -660,7 +660,12 @@ class Digest {
 	 * @return string Description.
 	 */
 	private function generate_group_description( array $changes ): string {
-		$count   = count( $changes );
+		$count = count( $changes );
+
+		if ( 1 === $count ) {
+			return $this->generate_single_description( $changes[0] );
+		}
+
 		$authors = [];
 
 		foreach ( $changes as $change ) {
@@ -675,27 +680,57 @@ class Digest {
 		$unique_authors = array_unique( $authors );
 		$author_count   = count( $unique_authors );
 
-		if ( 1 === $count ) {
-			return $this->generate_single_description( $changes[0] );
-		}
-
-		$period_desc = $this->get_period_description();
-
 		if ( 1 === $author_count ) {
-			return sprintf(
-				'%s made %d changes %s',
-				reset( $unique_authors ),
-				$count,
-				$period_desc
-			);
+			return sprintf( $this->get_single_author_group_text( $count ), reset( $unique_authors ), $count );
 		}
 
-		return sprintf(
-			'%d authors made %d changes %s',
-			$author_count,
-			$count,
-			$period_desc
-		);
+		return sprintf( $this->get_multiple_authors_group_text( $count ), $author_count, $count );
+	}
+
+	/**
+	 * Get the sentence for several changes by one author, for the digest period.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param int $count Number of changes, used to pick the plural form.
+	 * @return string Translated sentence with author name and change count placeholders.
+	 */
+	private function get_single_author_group_text( int $count ): string {
+		switch ( $this->period ) {
+			case self::PERIOD_DAY:
+				/* translators: 1: Author name, 2: Number of changes. */
+				return _n( '%1$s made %2$d change in the last day', '%1$s made %2$d changes in the last day', $count, 'revisions-digest' );
+			case self::PERIOD_MONTH:
+				/* translators: 1: Author name, 2: Number of changes. */
+				return _n( '%1$s made %2$d change in the last month', '%1$s made %2$d changes in the last month', $count, 'revisions-digest' );
+			case self::PERIOD_WEEK:
+			default:
+				/* translators: 1: Author name, 2: Number of changes. */
+				return _n( '%1$s made %2$d change in the last week', '%1$s made %2$d changes in the last week', $count, 'revisions-digest' );
+		}
+	}
+
+	/**
+	 * Get the sentence for several changes by several authors, for the digest period.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param int $count Number of changes, used to pick the plural form.
+	 * @return string Translated sentence with author count and change count placeholders.
+	 */
+	private function get_multiple_authors_group_text( int $count ): string {
+		switch ( $this->period ) {
+			case self::PERIOD_DAY:
+				/* translators: 1: Number of authors, always two or more, 2: Number of changes. */
+				return _n( '%1$d authors made %2$d change in the last day', '%1$d authors made %2$d changes in the last day', $count, 'revisions-digest' );
+			case self::PERIOD_MONTH:
+				/* translators: 1: Number of authors, always two or more, 2: Number of changes. */
+				return _n( '%1$d authors made %2$d change in the last month', '%1$d authors made %2$d changes in the last month', $count, 'revisions-digest' );
+			case self::PERIOD_WEEK:
+			default:
+				/* translators: 1: Number of authors, always two or more, 2: Number of changes. */
+				return _n( '%1$d authors made %2$d change in the last week', '%1$d authors made %2$d changes in the last week', $count, 'revisions-digest' );
+		}
 	}
 
 	/**
@@ -713,45 +748,55 @@ class Digest {
 			}
 		}
 
-		$author_list = implode( ' and ', $authors );
+		$author_list = $this->get_author_list( $authors );
 		$latest      = $change['latest'] ?? null;
-		$time_desc   = $latest instanceof WP_Post ? $this->get_time_description( $latest->post_modified ) : '';
+		$time_desc   = $this->get_time_description( $latest instanceof WP_Post ? $latest->post_modified : '' );
 		$type        = $change['type'] ?? 'modified';
 		$title       = $latest instanceof WP_Post ? $latest->post_title : '';
 
 		if ( 'added' === $type ) {
-			return trim( sprintf( '%s added "%s" %s', $author_list, $title, $time_desc ) );
+			/* translators: 1: Author name or list of names, 2: Post title, 3: Relative time, eg. "today" or "3 days ago". */
+			return sprintf( __( '%1$s added "%2$s" %3$s', 'revisions-digest' ), $author_list, $title, $time_desc );
 		}
 
 		if ( 'removed' === $type ) {
-			return trim( sprintf( '%s removed "%s" %s', $author_list, $title, $time_desc ) );
+			/* translators: 1: Author name or list of names, 2: Post title, 3: Relative time, eg. "today" or "3 days ago". */
+			return sprintf( __( '%1$s removed "%2$s" %3$s', 'revisions-digest' ), $author_list, $title, $time_desc );
 		}
 
-		$size_desc = $this->get_change_size_description( $change['diff'] );
+		$total_changes = $this->count_changed_lines( $change['diff'] );
 
-		return sprintf(
-			'%s made %s %s',
-			$author_list,
-			$size_desc,
-			$time_desc
-		);
+		if ( $total_changes < 5 ) {
+			/* translators: 1: Author name or list of names, 2: Relative time, eg. "today" or "3 days ago". */
+			$text = __( '%1$s made small changes %2$s', 'revisions-digest' );
+		} elseif ( $total_changes < 20 ) {
+			/* translators: 1: Author name or list of names, 2: Relative time, eg. "today" or "3 days ago". */
+			$text = __( '%1$s made several changes %2$s', 'revisions-digest' );
+		} elseif ( $total_changes < 50 ) {
+			/* translators: 1: Author name or list of names, 2: Relative time, eg. "today" or "3 days ago". */
+			$text = __( '%1$s made substantial changes %2$s', 'revisions-digest' );
+		} else {
+			/* translators: 1: Author name or list of names, 2: Relative time, eg. "today" or "3 days ago". */
+			$text = __( '%1$s made major changes %2$s', 'revisions-digest' );
+		}
+
+		return sprintf( $text, $author_list, $time_desc );
 	}
 
 	/**
-	 * Get period description
+	 * Join author names into a list for the current locale.
 	 *
-	 * @return string Period description.
+	 * @since 1.1.0
+	 *
+	 * @param string[] $authors Author display names.
+	 * @return string The list, eg. "Ada and Grace", or a stand-in when no author is known.
 	 */
-	private function get_period_description(): string {
-		switch ( $this->period ) {
-			case self::PERIOD_DAY:
-				return 'in the last day';
-			case self::PERIOD_MONTH:
-				return 'in the last month';
-			case self::PERIOD_WEEK:
-			default:
-				return 'in the last week';
+	private function get_author_list( array $authors ): string {
+		if ( empty( $authors ) ) {
+			return _x( 'Someone', 'unknown author of a change', 'revisions-digest' );
 		}
+
+		return wp_sprintf( '%l', $authors );
 	}
 
 	/**
@@ -761,28 +806,36 @@ class Digest {
 	 * @return string Time description.
 	 */
 	private function get_time_description( string $modified_time ): string {
-		$time_diff = time() - strtotime( $modified_time );
+		$modified = strtotime( $modified_time );
+
+		if ( false === $modified ) {
+			return _x( 'recently', 'when a change was made', 'revisions-digest' );
+		}
+
+		$now       = time();
+		$time_diff = $now - $modified;
 
 		if ( $time_diff < DAY_IN_SECONDS ) {
-			return 'today';
-		} elseif ( $time_diff < 2 * DAY_IN_SECONDS ) {
-			return 'yesterday';
-		} elseif ( $time_diff < WEEK_IN_SECONDS ) {
-			$days = floor( $time_diff / DAY_IN_SECONDS );
-			return sprintf( '%d days ago', $days );
-		} else {
-			$weeks = floor( $time_diff / WEEK_IN_SECONDS );
-			return sprintf( '%d week%s ago', $weeks, $weeks > 1 ? 's' : '' );
+			return _x( 'today', 'when a change was made', 'revisions-digest' );
 		}
+
+		if ( $time_diff < 2 * DAY_IN_SECONDS ) {
+			return _x( 'yesterday', 'when a change was made', 'revisions-digest' );
+		}
+
+		/* translators: %s: Human-readable time difference, eg. "3 days". */
+		return sprintf( __( '%s ago', 'revisions-digest' ), human_time_diff( $modified, $now ) );
 	}
 
 	/**
-	 * Get change size description
+	 * Count the lines a diff changes.
+	 *
+	 * @since 1.1.0
 	 *
 	 * @param Text_Diff $diff Diff object.
-	 * @return string Size description.
+	 * @return int Number of changed lines.
 	 */
-	private function get_change_size_description( Text_Diff $diff ): string {
+	private function count_changed_lines( Text_Diff $diff ): int {
 		/**
 		 * The diff operations.
 		 *
@@ -804,14 +857,6 @@ class Digest {
 			);
 		}
 
-		if ( $total_changes < 5 ) {
-			return 'small changes';
-		} elseif ( $total_changes < 20 ) {
-			return 'several changes';
-		} elseif ( $total_changes < 50 ) {
-			return 'substantial changes';
-		} else {
-			return 'major changes';
-		}
+		return $total_changes;
 	}
 }
