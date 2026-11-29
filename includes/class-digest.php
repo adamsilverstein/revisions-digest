@@ -279,6 +279,32 @@ class Digest {
 	}
 
 	/**
+	 * Resolve author IDs to display names.
+	 *
+	 * IDs that do not belong to a user are left out: 0 for a revision saved by
+	 * cron or WP-CLI, or the ID of a since deleted user.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param array<int|string, mixed> $author_ids User IDs, as stored in a change's `authors`.
+	 * @return array<int, string> Display names keyed by user ID, in the order given.
+	 */
+	public static function get_author_names( array $author_ids ): array {
+		$names = [];
+
+		foreach ( $author_ids as $author_id ) {
+			$author_id = is_numeric( $author_id ) ? (int) $author_id : 0;
+			$user      = $author_id > 0 ? get_userdata( $author_id ) : false;
+
+			if ( $user ) {
+				$names[ $author_id ] = $user->display_name;
+			}
+		}
+
+		return $names;
+	}
+
+	/**
 	 * Get grouped changes with intelligent descriptions
 	 *
 	 * @return array Grouped changes with descriptions.
@@ -670,12 +696,7 @@ class Digest {
 		$authors = [];
 
 		foreach ( $changes as $change ) {
-			foreach ( $change['authors'] as $author_id ) {
-				$user = get_userdata( $author_id );
-				if ( $user ) {
-					$authors[ $author_id ] = $user->display_name;
-				}
-			}
+			$authors += self::get_author_names( (array) $change['authors'] );
 		}
 
 		$unique_authors = array_unique( $authors );
@@ -741,15 +762,7 @@ class Digest {
 	 * @return string Description.
 	 */
 	private function generate_single_description( array $change ): string {
-		$authors = [];
-		foreach ( $change['authors'] as $author_id ) {
-			$user = get_userdata( $author_id );
-			if ( $user ) {
-				$authors[] = $user->display_name;
-			}
-		}
-
-		$author_list = $this->get_author_list( $authors );
+		$author_list = $this->get_author_list( array_values( self::get_author_names( (array) $change['authors'] ) ) );
 		$latest      = $change['latest'] ?? null;
 		$time_desc   = $this->get_time_description( $latest instanceof WP_Post ? $this->get_modified_timestamp( $latest ) : null );
 		$type        = $change['type'] ?? 'modified';

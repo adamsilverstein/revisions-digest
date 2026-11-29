@@ -1031,4 +1031,23 @@ class Test_Digest_Class extends TestCase {
 
 		$this->assertSame( '0', $key() );
 	}
+
+	/**
+	 * Author IDs resolve to display names, skipping unknown users and repeats.
+	 *
+	 * @group digest
+	 */
+	public function test_get_author_names_skips_unresolvable_ids(): void {
+		$ada   = self::factory()->user->create( [ 'display_name' => 'Ada Editor' ] );
+		$grace = self::factory()->user->create( [ 'display_name' => 'Grace Writer' ] );
+
+		$this->assertSame(
+			[
+				$grace => 'Grace Writer',
+				$ada   => 'Ada Editor',
+			],
+			Digest::get_author_names( [ $grace, 0, $ada, 999999, $grace ] )
+		);
+		$this->assertSame( [], Digest::get_author_names( [ 0 ] ) );
+	}
 }

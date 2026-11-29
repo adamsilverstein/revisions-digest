@@ -891,7 +891,7 @@ function build_webhook_payload( array $changes ): array {
 			'post_id' => (int) $change['post_id'],
 			'title'   => $latest instanceof \WP_Post ? $latest->post_title : '',
 			'link'    => get_edit_post_link( (int) $change['post_id'], 'raw' ) ?? '',
-			'authors' => count( (array) ( $change['authors'] ?? [] ) ),
+			'authors' => count( Digest::get_author_names( (array) ( $change['authors'] ?? [] ) ) ),
 		];
 	}
 
