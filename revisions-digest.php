@@ -428,20 +428,29 @@ function get_change_time_html( array $change ): string {
  *
  * Only edits are "changed by" someone. Added and removed entries name the
  * post author, who wrote the content but did not necessarily publish or
- * trash it.
+ * trash it. With no author to name, the line says what kind of change it is.
+ * Matches getSummaryText() in assets/js/widget.js.
  *
  * @since 1.1.0
  *
  * @param array<mixed>  $change  A change entry from the digest.
  * @param array<string> $authors Display names of the change's authors.
- * @return string The unescaped line, or an empty string when no author is known.
+ * @return string The unescaped line.
  */
 function get_change_byline( array $change, array $authors ): string {
+	$type = $change['type'] ?? 'modified';
+
 	if ( empty( $authors ) ) {
-		return '';
+		if ( 'added' === $type ) {
+			return __( 'New content', 'revisions-digest' );
+		}
+		if ( 'removed' === $type ) {
+			return __( 'Removed content', 'revisions-digest' );
+		}
+		return __( 'View changes', 'revisions-digest' );
 	}
 
-	switch ( $change['type'] ?? 'modified' ) {
+	switch ( $type ) {
 		case 'added':
 			/* translators: %l: comma-separated list of author names */
 			return wp_sprintf( __( 'New content by %l', 'revisions-digest' ), $authors );
@@ -549,19 +558,7 @@ function render_widget_content( array $changes ): void {
 
 			$change_type = $change['type'] ?? 'modified';
 
-			if ( empty( $authors ) ) {
-				// No author could be resolved, so there is nobody to name. Added
-				// and removed entries have no diff to view, only a status line.
-				if ( 'added' === $change_type ) {
-					$changes_by = __( 'New content', 'revisions-digest' );
-				} elseif ( 'removed' === $change_type ) {
-					$changes_by = __( 'Removed content', 'revisions-digest' );
-				} else {
-					$changes_by = __( 'View changes', 'revisions-digest' );
-				}
-			} else {
-				$changes_by = get_change_byline( $change, $authors );
-			}
+			$changes_by = get_change_byline( $change, $authors );
 			echo '<details class="revisions-digest-details">';
 			printf(
 				'<summary>%1$s%2$s</summary>',

@@ -328,12 +328,6 @@
 	}
 
 	/**
-	 * Format a list of author names.
-	 *
-	 * @param {Array} names Array of author names.
-	 * @return {string} Formatted string.
-	 */
-	/**
 	 * Get the summary line naming who is behind a change.
 	 *
 	 * Only edits are "changed by" someone; added and removed entries name the
@@ -390,6 +384,12 @@
 		return '';
 	}
 
+	/**
+	 * Format a list of author names.
+	 *
+	 * @param {Array} names Array of author names.
+	 * @return {string} Formatted string.
+	 */
 	function formatAuthorList(names) {
 		if (names.length === 0) {
 			return '';
