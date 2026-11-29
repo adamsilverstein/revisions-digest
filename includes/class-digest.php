@@ -51,17 +51,9 @@ class Digest {
 	const CACHE_SCHEMA = 2;
 
 	/**
-	 * Post meta key holding the GMT time a post last became publicly readable:
-	 * published without a password, or had its password removed.
-	 *
-	 * @since 1.0.0
-	 */
-	const PUBLIC_SINCE_META = '_revisions_digest_public_since';
-
-	/**
-	 * Post meta key holding the ID of the revision that was current when the
-	 * post last became public. Several revisions can share one second, so the
-	 * ID is what identifies the baseline; the time is the fallback.
+	 * Post meta key holding the lowest revision ID that is safe to diff for a
+	 * post: revisions below it were saved before the post last became public
+	 * (published without a password, or had its password removed).
 	 *
 	 * @since 1.0.0
 	 */
@@ -549,9 +541,8 @@ class Digest {
 	 *
 	 * Returns the revisions saved within the timeframe plus the one before
 	 * them to diff against, newest first. Autosaves are skipped because they
-	 * hold edits that were never saved to the post, and the walk back stops at
-	 * the revision that was current when the post became public, so content
-	 * from before then is never diffed.
+	 * hold edits that were never saved to the post, and revisions from before
+	 * the post became public are never used.
 	 *
 	 * @param int $post_id   A post ID.
 	 * @param int $timeframe Fetch revisions since this timestamp.
@@ -559,9 +550,9 @@ class Digest {
 	 */
 	private function get_post_revisions( int $post_id, int $timeframe ): array {
 		$earliest      = gmdate( 'Y-m-d H:i:s', $timeframe );
-		$public_since  = self::get_public_since( $post_id );
+		$floor         = self::get_public_revision_floor( $post_id );
+		$published     = null === $floor ? self::get_publish_date( $post_id ) : null;
 		$revisions     = wp_get_post_revisions( $post_id );
-		$baseline_id   = self::get_public_revision_id( $post_id, $revisions );
 		$use_revisions = [];
 
 		foreach ( $revisions as $revision ) {
@@ -569,10 +560,9 @@ class Digest {
 				continue;
 			}
 
-			// The recorded baseline no longer exists, so nothing from that time
-			// or before can be told apart from what came before publication.
-			if ( $baseline_id < 0 && null !== $public_since && $revision->post_modified_gmt <= $public_since ) {
-				break;
+			// Saved before the post became public.
+			if ( null !== $floor && $revision->ID < $floor ) {
+				continue;
 			}
 
 			$use_revisions[] = $revision;
@@ -582,16 +572,9 @@ class Digest {
 				break;
 			}
 
-			// The revision that was current when the post became public is the baseline.
-			if ( $baseline_id > 0 ) {
-				if ( $revision->ID === $baseline_id ) {
-					break;
-				}
-				continue;
-			}
-
-			// Without a recorded revision, the newest one from that time or before is.
-			if ( null !== $public_since && $revision->post_modified_gmt <= $public_since ) {
+			// Nothing was recorded for this post, so go by its publish date: the
+			// newest revision from then or before is what went public.
+			if ( null !== $published && $revision->post_modified_gmt <= $published ) {
 				break;
 			}
 		}
@@ -604,101 +587,197 @@ class Digest {
 	}
 
 	/**
-	 * Get the GMT time from which a post's revisions may be diffed.
+	 * Get the lowest revision ID that may be diffed for a post.
 	 *
-	 * This is the time recorded when the post last became public. The publish
-	 * date is only the fallback for posts with nothing recorded, such as those
-	 * published before the plugin was active: it can be backdated or moved,
-	 * and it stays put when a private post is made public or a password is
-	 * removed.
+	 * @since 1.0.0
+	 *
+	 * @param int $post_id A post ID.
+	 * @return int|null The revision ID floor, or null when nothing is recorded,
+	 *                  as for a post published before the plugin was active.
+	 */
+	private static function get_public_revision_floor( int $post_id ): ?int {
+		$floor = get_post_meta( $post_id, self::PUBLIC_REVISION_META, true );
+
+		return is_numeric( $floor ) ? (int) $floor : null;
+	}
+
+	/**
+	 * Get a post's publish date in GMT.
 	 *
 	 * @since 1.0.0
 	 *
 	 * @param int $post_id A post ID.
 	 * @return string|null MySQL datetime, or null when the post does not exist.
 	 */
-	private static function get_public_since( int $post_id ): ?string {
+	private static function get_publish_date( int $post_id ): ?string {
 		$post = get_post( $post_id );
-		if ( ! $post instanceof WP_Post ) {
-			return null;
-		}
 
-		$public_since = get_post_meta( $post_id, self::PUBLIC_SINCE_META, true );
-		if ( is_string( $public_since ) && '' !== $public_since ) {
-			return $public_since;
-		}
-
-		return $post->post_date_gmt;
+		return $post instanceof WP_Post ? $post->post_date_gmt : null;
 	}
 
 	/**
-	 * Get the ID of the revision that was current when a post became public.
+	 * Get the newest saved revision of a post, by ID.
+	 *
+	 * The ID is used rather than the order revisions are listed in, which goes
+	 * by site-local date and can be off around a timezone or clock change.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param int                $post_id   A post ID.
-	 * @param array<int|WP_Post> $revisions The post's revisions.
-	 * @return int The revision ID, 0 when none is recorded, or -1 when the
-	 *             recorded revision no longer exists.
+	 * @param int $post_id A post ID.
+	 * @return WP_Post|null The revision, or null when the post has none.
 	 */
-	private static function get_public_revision_id( int $post_id, array $revisions ): int {
-		$revision_id = get_post_meta( $post_id, self::PUBLIC_REVISION_META, true );
-		$revision_id = is_numeric( $revision_id ) ? (int) $revision_id : 0;
-		if ( $revision_id <= 0 ) {
-			return 0;
-		}
+	private static function get_newest_revision( int $post_id ): ?WP_Post {
+		$newest = null;
 
-		foreach ( $revisions as $revision ) {
-			if ( $revision instanceof WP_Post && $revision->ID === $revision_id ) {
-				return $revision_id;
+		foreach ( wp_get_post_revisions( $post_id, [ 'check_enabled' => false ] ) as $revision ) {
+			if ( ! $revision instanceof WP_Post || wp_is_post_autosave( $revision ) ) {
+				continue;
+			}
+
+			if ( null === $newest || $revision->ID > $newest->ID ) {
+				$newest = $revision;
 			}
 		}
 
-		return -1;
+		return $newest;
 	}
 
 	/**
-	 * Record when a post becomes public, and forget it when it stops being so.
+	 * Store or clear a post's public revision floor.
 	 *
-	 * A post becomes public when it is published without a password or when a
-	 * published post has its password removed. The time and the revision that
-	 * is current at that point are stored; both are dropped when a password is
-	 * added. Runs after the revision for the save has been written.
+	 * Cached digests were built against the old value, so a change drops them.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param int      $post_id A post ID.
+	 * @param int|null $floor   The revision ID floor, or null to clear it.
+	 * @return void
+	 */
+	private static function set_public_revision_floor( int $post_id, ?int $floor ): void {
+		if ( self::get_public_revision_floor( $post_id ) === $floor ) {
+			return;
+		}
+
+		if ( null === $floor ) {
+			delete_post_meta( $post_id, self::PUBLIC_REVISION_META );
+		} else {
+			update_post_meta( $post_id, self::PUBLIC_REVISION_META, $floor );
+		}
+
+		self::flush_cache();
+	}
+
+	/**
+	 * Follow a post into and out of the published state.
+	 *
+	 * Leaving it clears the floor, so nothing stale is left behind however the
+	 * post comes back. Entering it sets the floor above every revision saved
+	 * so far, all of which predate publication; this runs before the revision
+	 * for the save itself is written. {@see Digest::track_public_state()} then
+	 * lowers it by one when the newest of those revisions is what went public.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param string  $new_status The new post status.
+	 * @param string  $old_status The previous post status.
+	 * @param WP_Post $post       The post.
+	 * @return void
+	 */
+	public static function track_status_change( string $new_status, string $old_status, WP_Post $post ): void {
+		if ( $new_status === $old_status || ! post_type_supports( $post->post_type, 'revisions' ) ) {
+			return;
+		}
+
+		if ( 'publish' === $old_status ) {
+			self::set_public_revision_floor( $post->ID, null );
+			return;
+		}
+
+		if ( 'publish' !== $new_status ) {
+			return;
+		}
+
+		if ( '' !== $post->post_password ) {
+			self::set_public_revision_floor( $post->ID, null );
+			return;
+		}
+
+		$newest = self::get_newest_revision( $post->ID );
+		self::set_public_revision_floor( $post->ID, $newest ? $newest->ID + 1 : 0 );
+	}
+
+	/**
+	 * Settle the revision floor once a save has finished.
+	 *
+	 * Runs after the revision for the save has been written, and covers what
+	 * {@see Digest::track_status_change()} cannot see:
+	 *
+	 * - A password being added, which clears the floor, or removed, which sets
+	 *   it. Neither changes the post status.
+	 * - A post published without its content changing. No revision is written
+	 *   for that save, so the newest earlier revision is what went public and
+	 *   the floor drops to include it.
+	 *
+	 * A revision only counts as what went public when it matches the post. A
+	 * leftover from before publication that differs stays below the floor.
 	 *
 	 * @since 1.0.0
 	 *
 	 * @param int          $post_id     The post ID.
 	 * @param WP_Post      $post        The post after the save.
 	 * @param bool         $update      Whether an existing post was updated.
-	 * @param WP_Post|null $post_before The post before the save, or null for a new post.
+	 * @param WP_Post|null $post_before The post before the save, when known.
 	 * @return void
 	 */
-	public static function track_public_state( int $post_id, WP_Post $post, bool $update, ?WP_Post $post_before ): void {
+	public static function track_public_state( int $post_id, WP_Post $post, bool $update = false, ?WP_Post $post_before = null ): void {
 		if ( 'publish' !== $post->post_status || ! post_type_supports( $post->post_type, 'revisions' ) ) {
 			return;
 		}
 
 		if ( '' !== $post->post_password ) {
-			delete_post_meta( $post_id, self::PUBLIC_SINCE_META );
-			delete_post_meta( $post_id, self::PUBLIC_REVISION_META );
+			self::set_public_revision_floor( $post_id, null );
 			return;
 		}
 
-		$was_public = $post_before instanceof WP_Post && 'publish' === $post_before->post_status && '' === $post_before->post_password;
-		if ( $was_public ) {
+		$newest         = self::get_newest_revision( $post_id );
+		$newest_is_live = $newest instanceof WP_Post && self::revision_matches_post( $newest, $post );
+
+		$password_removed = $post_before instanceof WP_Post && 'publish' === $post_before->post_status && '' !== $post_before->post_password;
+		if ( $password_removed ) {
+			if ( ! $newest instanceof WP_Post ) {
+				self::set_public_revision_floor( $post_id, 0 );
+			} else {
+				self::set_public_revision_floor( $post_id, $newest_is_live ? $newest->ID : $newest->ID + 1 );
+			}
 			return;
 		}
 
-		update_post_meta( $post_id, self::PUBLIC_SINCE_META, $post->post_modified_gmt );
+		// The floor set on publication sits above every earlier revision. If the
+		// save added none, the newest earlier one holds the published content.
+		$floor = self::get_public_revision_floor( $post_id );
+		if ( null !== $floor && $newest instanceof WP_Post && $newest_is_live && $newest->ID < $floor ) {
+			self::set_public_revision_floor( $post_id, $newest->ID );
+		}
+	}
 
-		foreach ( wp_get_post_revisions( $post_id ) as $revision ) {
-			if ( $revision instanceof WP_Post && ! wp_is_post_autosave( $revision ) ) {
-				update_post_meta( $post_id, self::PUBLIC_REVISION_META, $revision->ID );
-				return;
+	/**
+	 * Determine whether a revision holds the same title, content and excerpt
+	 * as its post.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param WP_Post $revision The revision.
+	 * @param WP_Post $post     The post.
+	 * @return bool Whether the three fields match.
+	 */
+	private static function revision_matches_post( WP_Post $revision, WP_Post $post ): bool {
+		foreach ( [ 'post_title', 'post_content', 'post_excerpt' ] as $field ) {
+			if ( normalize_whitespace( $revision->$field ) !== normalize_whitespace( $post->$field ) ) {
+				return false;
 			}
 		}
 
-		delete_post_meta( $post_id, self::PUBLIC_REVISION_META );
+		return true;
 	}
 
 	/**
