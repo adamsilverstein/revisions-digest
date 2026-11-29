@@ -66,7 +66,7 @@ class Digest {
 	 *
 	 * @since 1.0.0
 	 */
-	const CACHE_SCHEMA = 5;
+	const CACHE_SCHEMA = 6;
 
 	/**
 	 * Post meta key holding the lowest revision ID that is safe to diff for a
@@ -118,6 +118,15 @@ class Digest {
 	private $custom_timeframe = null;
 
 	/**
+	 * Narrower scope for this digest, normalized by {@see Digest::normalize_scope()}.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @var array{post_types: string[]|null, authors: int[], watch: array{post_ids: int[], term_ids: int[]}|null}
+	 */
+	private array $scope;
+
+	/**
 	 * Number of changed posts left out because a query reached its limit.
 	 *
 	 * Null until the changes have been computed or read from the cache.
@@ -140,16 +149,93 @@ class Digest {
 	/**
 	 * Constructor
 	 *
-	 * @param string   $period    Time period (day, week, month). Unknown values fall back to week.
-	 * @param string   $group_by  How to group results. Unknown values fall back to post.
-	 * @param int|null $timeframe Custom timeframe timestamp.
+	 * @since 1.2.0 Added the `$scope` parameter.
+	 *
+	 * @param string       $period    Time period (day, week, month). Unknown values fall back to week.
+	 * @param string       $group_by  How to group results. Unknown values fall back to post.
+	 * @param int|null     $timeframe Custom timeframe timestamp.
+	 * @param array<mixed> $scope     Optional. Narrows the digest. See {@see Digest::normalize_scope()}.
 	 */
-	public function __construct( string $period = self::PERIOD_WEEK, string $group_by = self::GROUP_BY_POST, ?int $timeframe = null ) {
+	public function __construct( string $period = self::PERIOD_WEEK, string $group_by = self::GROUP_BY_POST, ?int $timeframe = null, array $scope = [] ) {
 		// Both values feed the cache key, so unknown ones fall back to the
 		// defaults rather than creating a cached digest per arbitrary string.
 		$this->period           = in_array( $period, self::PERIODS, true ) ? $period : self::PERIOD_WEEK;
 		$this->group_by         = in_array( $group_by, self::GROUPINGS, true ) ? $group_by : self::GROUP_BY_POST;
 		$this->custom_timeframe = $timeframe;
+		$this->scope            = self::normalize_scope( $scope );
+	}
+
+	/**
+	 * Normalize a digest scope.
+	 *
+	 * Each key narrows the digest on its own, and a missing key leaves that part
+	 * of the digest at the site-wide setting:
+	 *
+	 * - `post_types`: post type slugs. Only types in {@see Digest::get_post_types()}
+	 *   are kept, so a scope can narrow the site-wide types but never widen them.
+	 *   An empty list leaves nothing to include.
+	 * - `authors`: user IDs. Only changes by one of them are kept. Empty means any author.
+	 * - `watch`: `post_ids` and `term_ids`. Only posts on this watch list are kept,
+	 *   on top of the site-wide watch list, which still applies.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param array<mixed> $scope The scope to normalize.
+	 * @return array{post_types: string[]|null, authors: int[], watch: array{post_ids: int[], term_ids: int[]}|null} The normalized scope.
+	 */
+	public static function normalize_scope( array $scope ): array {
+		$post_types = null;
+		if ( isset( $scope['post_types'] ) && is_array( $scope['post_types'] ) ) {
+			$post_types = array_values( array_intersect( self::get_post_types(), array_filter( $scope['post_types'], 'is_string' ) ) );
+		}
+
+		$watch = null;
+		if ( isset( $scope['watch'] ) && is_array( $scope['watch'] ) ) {
+			$watch = [
+				'post_ids' => self::to_ids( $scope['watch']['post_ids'] ?? [] ),
+				'term_ids' => self::to_ids( $scope['watch']['term_ids'] ?? [] ),
+			];
+		}
+
+		return [
+			'post_types' => $post_types,
+			'authors'    => self::to_ids( $scope['authors'] ?? [] ),
+			'watch'      => $watch,
+		];
+	}
+
+	/**
+	 * Turn a list of IDs into sorted, unique positive integers.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param mixed $ids The IDs.
+	 * @return int[] The IDs.
+	 */
+	private static function to_ids( $ids ): array {
+		$clean = [];
+
+		foreach ( (array) $ids as $id ) {
+			if ( is_numeric( $id ) && (int) $id > 0 ) {
+				$clean[] = (int) $id;
+			}
+		}
+
+		$clean = array_values( array_unique( $clean ) );
+		sort( $clean );
+
+		return $clean;
+	}
+
+	/**
+	 * Get the post types this digest queries.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @return string[] Post type slugs. Empty when the scope leaves none.
+	 */
+	private function get_query_post_types(): array {
+		return $this->scope['post_types'] ?? self::get_post_types();
 	}
 
 	/**
@@ -168,10 +254,14 @@ class Digest {
 	 *         @type WP_Post   $earliest      The earliest revision.
 	 *         @type WP_Post   $latest        The latest revision.
 	 *         @type Text_Diff $diff          The diff object.
-	 *         @type string    $rendered      The rendered diff.
+	 *         @type string    $rendered      The rendered diff, as rows of a `table.diff`.
+	 *         @type string    $diff_format   How `rendered` was made: 'blocks' for the
+	 *                                        block diff, 'lines' for the line diff.
 	 *         @type int[]     $authors       The IDs of authors of the changes.
 	 *         @type int       $lines_added   Lines added across the content, title and excerpt.
 	 *         @type int       $lines_removed Lines removed across the content, title and excerpt.
+	 *                                        With a block diff, the content's lines are
+	 *                                        the text lines the block diff shows.
 	 *     }
 	 * }
 	 */
@@ -356,7 +446,7 @@ class Digest {
 				[
 					'fields'         => 'ids',
 					'posts_per_page' => 1,
-					'post_type'      => self::get_post_types(),
+					'post_type'      => $this->get_query_post_types(),
 					'post_status'    => 'publish',
 					'has_password'   => false,
 					'date_query'     => [
@@ -396,9 +486,17 @@ class Digest {
 			'g'  => $this->group_by,
 			't'  => $this->custom_timeframe,
 			'm'  => $this->get_max_posts(),
-			'pt' => self::get_post_types(),
+			'pt' => $this->get_query_post_types(),
 			'w'  => $this->get_watch_config(),
 		];
+
+		// Unscoped digests keep the key they had before scopes existed.
+		if ( [] !== $this->scope['authors'] ) {
+			$parts['a'] = $this->scope['authors'];
+		}
+		if ( null !== $this->scope['watch'] ) {
+			$parts['sw'] = $this->scope['watch'];
+		}
 
 		return 'revisions_digest_' . md5( (string) wp_json_encode( $parts ) );
 	}
@@ -478,6 +576,13 @@ class Digest {
 	private function compute_changes(): array {
 		$this->query_results = [];
 
+		// WP_Query reads an empty post type list as "post", so stop here instead.
+		if ( [] === $this->get_query_post_types() ) {
+			$this->omitted_count = 0;
+
+			return $this->group_changes( [] );
+		}
+
 		$timeframe = $this->get_timeframe();
 		$modified  = $this->get_updated_posts( $timeframe );
 		$changes   = [];
@@ -498,21 +603,43 @@ class Digest {
 			$bounds  = $this->get_bound_revisions( $revisions );
 			$diff    = $this->get_diff( $bounds['latest'], $bounds['earliest'] );
 
-			$renderer = new WP_Text_Diff_Renderer_Table(
+			$renderer      = new WP_Text_Diff_Renderer_Table(
 				[
 					'show_split_view'        => false,
 					'leading_context_lines'  => 1,
 					'trailing_context_lines' => 1,
 				]
 			);
-			$rendered = $this->render_diff( $diff, $renderer );
+			$rendered      = null;
+			$diff_format   = 'lines';
+			$content_diffs = [ $diff ];
+
+			if ( Block_Diff::is_enabled( $modified_post_id ) ) {
+				$block_diff = Block_Diff::build( $bounds['earliest']->post_content, $bounds['latest']->post_content );
+
+				// No block changed but the raw content did, eg. whitespace inside
+				// a block's markup: the line diff shows what that was.
+				if ( null !== $block_diff && '' !== $block_diff['rendered'] ) {
+					$rendered      = $block_diff['rendered'];
+					$diff_format   = 'blocks';
+					$content_diffs = $block_diff['text_diffs'];
+				}
+			}
+
+			// The line diff also covers content without blocks and posts with
+			// too many blocks to pair.
+			if ( null === $rendered ) {
+				$rendered = $this->render_diff( $diff, $renderer );
+			}
 
 			$title_diff       = $this->get_field_diff( $bounds['latest'], $bounds['earliest'], 'post_title' );
 			$excerpt_diff     = $this->get_field_diff( $bounds['latest'], $bounds['earliest'], 'post_excerpt' );
 			$title_rendered   = $title_diff ? $this->render_diff( $title_diff, $renderer ) : '';
 			$excerpt_rendered = $excerpt_diff ? $this->render_diff( $excerpt_diff, $renderer ) : '';
 
-			$line_counts = $this->get_line_counts( $diff, $title_diff, $excerpt_diff );
+			// Count the lines shown, so the counts agree with the diff: the
+			// text lines of a block diff, or the raw lines of a line diff.
+			$line_counts = $this->get_line_counts( $title_diff, $excerpt_diff, ...$content_diffs );
 
 			$data = [
 				'post_id'          => $modified_post_id,
@@ -521,6 +648,7 @@ class Digest {
 				'earliest'         => $bounds['earliest'],
 				'diff'             => $diff,
 				'rendered'         => $rendered,
+				'diff_format'      => $diff_format,
 				'title_rendered'   => $title_rendered,
 				'excerpt_rendered' => $excerpt_rendered,
 				'authors'          => $authors,
@@ -551,6 +679,8 @@ class Digest {
 			$seen[]    = $removed_id;
 		}
 
+		$changes = $this->apply_author_filter( $changes );
+
 		// Most recently changed content first, whatever the type of change.
 		// Changes made at the same moment fall back to the newest post ID, so
 		// the order does not depend on the sort being stable.
@@ -566,6 +696,34 @@ class Digest {
 		$this->omitted_count = $this->count_omitted( $timeframe );
 
 		return $this->group_changes( $changes );
+	}
+
+	/**
+	 * Keep only the changes made by one of the scope's authors.
+	 *
+	 * A modified post matches when any of the authors credited with the change
+	 * is in the scope; an added or removed post when its author is.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param array<int, array<mixed>> $changes Flat list of changes.
+	 * @return array<int, array<mixed>> The matching changes.
+	 */
+	private function apply_author_filter( array $changes ): array {
+		$authors = $this->scope['authors'];
+
+		if ( [] === $authors ) {
+			return $changes;
+		}
+
+		return array_values(
+			array_filter(
+				$changes,
+				static function ( array $change ) use ( $authors ): bool {
+					return [] !== array_intersect( array_map( 'intval', (array) ( $change['authors'] ?? [] ) ), $authors );
+				}
+			)
+		);
 	}
 
 	/**
@@ -605,6 +763,7 @@ class Digest {
 			'earliest'         => null,
 			'diff'             => null,
 			'rendered'         => '',
+			'diff_format'      => 'lines',
 			'title_rendered'   => '',
 			'excerpt_rendered' => '',
 			'authors'          => $post instanceof WP_Post ? [ (int) $post->post_author ] : [],
@@ -681,7 +840,7 @@ class Digest {
 		return $this->query_post_ids(
 			'updated',
 			[
-				'post_type'    => self::get_post_types(),
+				'post_type'    => $this->get_query_post_types(),
 				'post_status'  => 'publish',
 				'has_password' => false,
 				'orderby'      => [
@@ -706,7 +865,7 @@ class Digest {
 		return $this->query_post_ids(
 			'added',
 			[
-				'post_type'    => self::get_post_types(),
+				'post_type'    => $this->get_query_post_types(),
 				'post_status'  => 'publish',
 				'has_password' => false,
 				'orderby'      => [
@@ -734,7 +893,7 @@ class Digest {
 		return $this->query_post_ids(
 			'removed',
 			[
-				'post_type'    => self::get_post_types(),
+				'post_type'    => $this->get_query_post_types(),
 				'post_status'  => 'trash',
 				'has_password' => false,
 				'meta_key'     => '_wp_trash_meta_status', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
@@ -775,14 +934,36 @@ class Digest {
 	}
 
 	/**
-	 * Apply the configured watch list to a list of post IDs.
+	 * Apply the configured watch lists to a list of post IDs.
+	 *
+	 * The site-wide watch list applies first, then the scope's own, so a scope
+	 * can only narrow the site-wide list.
+	 *
+	 * @since 1.2.0 Also applies the scope's watch list.
 	 *
 	 * @param int[] $ids Candidate post IDs.
-	 * @return int[] The IDs, filtered to the watch list when one is set.
+	 * @return int[] The IDs, filtered to the watch lists that are set.
 	 */
 	private function apply_watch_filter( array $ids ): array {
-		$watch = $this->get_watch_config();
+		$ids = self::filter_by_watch_list( $ids, $this->get_watch_config() );
 
+		if ( null !== $this->scope['watch'] ) {
+			$ids = self::filter_by_watch_list( $ids, $this->scope['watch'] );
+		}
+
+		return $ids;
+	}
+
+	/**
+	 * Keep the post IDs on a watch list.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param int[]                                   $ids   Candidate post IDs.
+	 * @param array{post_ids: int[], term_ids: int[]} $watch Watched post and term IDs.
+	 * @return int[] The IDs, filtered to the watch list when it is not empty.
+	 */
+	private static function filter_by_watch_list( array $ids, array $watch ): array {
 		if ( empty( $watch['post_ids'] ) && empty( $watch['term_ids'] ) ) {
 			return $ids;
 		}
@@ -792,7 +973,7 @@ class Digest {
 		return array_values(
 			array_filter(
 				$ids,
-				function ( $post_id ) use ( $watch ) {
+				static function ( $post_id ) use ( $watch ) {
 					if ( in_array( $post_id, $watch['post_ids'], true ) ) {
 						return true;
 					}
@@ -820,13 +1001,68 @@ class Digest {
 	 * Applying the watch list in the query, not only afterwards, means the
 	 * query limit and the omitted count are about watched content.
 	 *
+	 * A scope's watch list applies on top of the site-wide one: when both are
+	 * set, the query is limited to the posts on both.
+	 *
 	 * @since 1.1.0
+	 * @since 1.2.0 Also applies the scope's watch list.
 	 *
 	 * @return array<string, mixed> WP_Query arguments, empty when nothing is watched.
 	 */
 	private function get_watch_query_args(): array {
-		$watch = $this->get_watch_config();
+		$site  = $this->get_watch_config();
+		$scope = $this->scope['watch'] ?? [
+			'post_ids' => [],
+			'term_ids' => [],
+		];
 
+		$site_set  = ! empty( $site['post_ids'] ) || ! empty( $site['term_ids'] );
+		$scope_set = ! empty( $scope['post_ids'] ) || ! empty( $scope['term_ids'] );
+
+		if ( $site_set && $scope_set ) {
+			$both = array_values( array_intersect( self::get_watched_post_ids( $site ), self::get_watched_post_ids( $scope ) ) );
+
+			return [ 'post__in' => $both ? $both : [ 0 ] ];
+		}
+
+		return self::watch_list_query_args( $scope_set ? $scope : $site );
+	}
+
+	/**
+	 * Get the IDs of the posts on a watch list, including the posts in its terms.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param array{post_ids: int[], term_ids: int[]} $watch Watched post and term IDs.
+	 * @return int[] The post IDs.
+	 */
+	private static function get_watched_post_ids( array $watch ): array {
+		$post_ids = $watch['post_ids'];
+
+		foreach ( $watch['term_ids'] as $term_id ) {
+			$term = get_term( $term_id );
+			if ( ! $term instanceof \WP_Term ) {
+				continue;
+			}
+
+			$in_term = get_objects_in_term( $term->term_id, $term->taxonomy );
+			if ( is_array( $in_term ) ) {
+				$post_ids = array_merge( $post_ids, array_map( 'intval', $in_term ) );
+			}
+		}
+
+		return array_values( array_unique( $post_ids ) );
+	}
+
+	/**
+	 * Get the query arguments that limit a digest query to one watch list.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param array{post_ids: int[], term_ids: int[]} $watch Watched post and term IDs.
+	 * @return array<string, mixed> WP_Query arguments, empty when nothing is watched.
+	 */
+	private static function watch_list_query_args( array $watch ): array {
 		if ( empty( $watch['post_ids'] ) && empty( $watch['term_ids'] ) ) {
 			return [];
 		}
