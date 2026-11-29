@@ -173,6 +173,7 @@
 				) +
 				'</p>' +
 				renderOmittedNotice(countNotShown(response));
+			syncReviewed();
 			return;
 		}
 
