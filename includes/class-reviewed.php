@@ -47,11 +47,20 @@ class Reviewed {
 
 	/**
 	 * Pattern a change key must match: type, latest post or revision ID, and
-	 * the Unix time of its last modification.
+	 * a Unix time. Digit counts are capped so a key stays small in storage.
 	 *
 	 * @since 1.2.0
 	 */
-	const KEY_PATTERN = '^(modified|added|removed):[0-9]+:[0-9]+$';
+	const KEY_PATTERN = '^(modified|added|removed):[0-9]{1,20}:[0-9]{1,20}$';
+
+	/**
+	 * Validated records per user, with the stored value they came from.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @var array<int, array{stored: mixed, records: array<int, array{key: string, time: int}>}>
+	 */
+	private static $records_cache = [];
 
 	/**
 	 * Hook the REST route.
@@ -65,9 +74,11 @@ class Reviewed {
 	/**
 	 * Get the key identifying a change's current state.
 	 *
-	 * Edits are keyed on the latest revision, so a later edit gets a new key.
-	 * Added and removed entries have no revision of their own, so the post's
-	 * modified time stands in for it.
+	 * Edits are keyed on the latest revision and its date, so a later edit
+	 * gets a new key. Added and removed entries have no revision of their own,
+	 * so they are keyed on the post and the time it was published or trashed.
+	 * The post's modified time would not do: saves that change no content,
+	 * such as closing comments, update it too.
 	 *
 	 * @since 1.2.0
 	 *
@@ -85,9 +96,17 @@ class Reviewed {
 			return '';
 		}
 
-		$modified = strtotime( $latest->post_modified_gmt . ' +0000' );
+		if ( 'added' === $type ) {
+			$time = strtotime( $latest->post_date_gmt . ' +0000' );
+		} elseif ( 'removed' === $type && is_numeric( get_post_meta( $latest->ID, '_wp_trash_meta_time', true ) ) ) {
+			// Set by wp_trash_post(), and reset when the post is trashed again.
+			$time = (int) get_post_meta( $latest->ID, '_wp_trash_meta_time', true );
+		} else {
+			// A revision's dates never change after it is saved.
+			$time = strtotime( $latest->post_modified_gmt . ' +0000' );
+		}
 
-		return sprintf( '%s:%d:%d', $type, $latest->ID, false === $modified ? 0 : $modified );
+		return sprintf( '%s:%d:%d', $type, $latest->ID, false === $time ? 0 : $time );
 	}
 
 	/**
@@ -166,6 +185,8 @@ class Reviewed {
 			unset( $records[ $post_id ] );
 		}
 
+		unset( self::$records_cache[ $user_id ] );
+
 		if ( empty( $records ) ) {
 			delete_user_option( $user_id, self::OPTION );
 			return;
@@ -187,7 +208,13 @@ class Reviewed {
 			return [];
 		}
 
+		// The option itself comes from the meta cache. Validating it for every
+		// entry is what this saves, and only while the stored value is unchanged.
 		$stored = get_user_option( self::OPTION, $user_id );
+		if ( isset( self::$records_cache[ $user_id ] ) && self::$records_cache[ $user_id ]['stored'] === $stored ) {
+			return self::$records_cache[ $user_id ]['records'];
+		}
+
 		if ( ! is_array( $stored ) ) {
 			return [];
 		}
@@ -202,6 +229,11 @@ class Reviewed {
 			}
 		}
 
+		self::$records_cache[ $user_id ] = [
+			'stored'  => $stored,
+			'records' => $records,
+		];
+
 		return $records;
 	}
 
@@ -215,11 +247,11 @@ class Reviewed {
 	 */
 	public static function get_block_open_tag( array $change ): string {
 		if ( ! self::current_user_can_mark( $change ) ) {
-			return '<div class="activity-block">';
+			return '<div class="activity-block" data-digest-entry>';
 		}
 
 		return sprintf(
-			'<div class="%1$s" data-post-id="%2$d" data-review-key="%3$s">',
+			'<div class="%1$s" data-digest-entry data-post-id="%2$d" data-review-key="%3$s">',
 			esc_attr( self::is_reviewed( $change ) ? 'activity-block is-reviewed' : 'activity-block' ),
 			is_numeric( $change['post_id'] ?? null ) ? (int) $change['post_id'] : 0,
 			esc_attr( self::get_change_key( $change ) )
@@ -274,10 +306,12 @@ class Reviewed {
 	 *
 	 * @since 1.2.0
 	 *
-	 * @param int $reviewed Number of reviewed entries.
-	 * @param int $total    Number of entries.
+	 * @param int $reviewed  Number of reviewed entries.
+	 * @param int $total     Number of entries shown.
+	 * @param int $not_shown Number of changes left out of the list. The notice
+	 *                       only claims every change is reviewed when this is 0.
 	 */
-	public static function render_widget_controls( int $reviewed, int $total ): void {
+	public static function render_widget_controls( int $reviewed, int $total, int $not_shown = 0 ): void {
 		printf(
 			'<p class="revisions-digest-reviewed-toggle"%1$s><label><input type="checkbox" class="revisions-digest-show-reviewed" /> <span class="revisions-digest-reviewed-label">%2$s</span></label></p>',
 			0 === $reviewed ? ' hidden' : '',
@@ -286,7 +320,7 @@ class Reviewed {
 
 		printf(
 			'<p class="revisions-digest-all-reviewed"%1$s>%2$s</p>',
-			$reviewed > 0 && $reviewed === $total ? '' : ' hidden',
+			$reviewed > 0 && $reviewed === $total && 0 === $not_shown ? '' : ' hidden',
 			esc_html__( 'Every change in this period is marked reviewed.', 'revisions-digest' )
 		);
 	}
@@ -385,13 +419,22 @@ class Reviewed {
 	 *
 	 * @param WP_REST_Request $request Request.
 	 * @phpstan-param WP_REST_Request<array<string, mixed>> $request
-	 * @return WP_REST_Response Response with the stored state.
+	 * @return WP_REST_Response|WP_Error Response with the stored state, or an
+	 *                                    error when the key is for another post.
 	 */
-	public static function rest_set_reviewed( WP_REST_Request $request ): WP_REST_Response {
+	public static function rest_set_reviewed( WP_REST_Request $request ) {
 		$post_id  = self::get_int_param( $request, 'post_id' );
 		$key      = $request->get_param( 'key' );
 		$key      = is_string( $key ) ? $key : '';
 		$reviewed = (bool) $request->get_param( 'reviewed' );
+
+		if ( ! self::key_belongs_to_post( $key, $post_id ) ) {
+			return new WP_Error(
+				'rest_invalid_param',
+				__( 'The key does not belong to this post.', 'revisions-digest' ),
+				[ 'status' => 400 ]
+			);
+		}
 
 		self::set_reviewed( get_current_user_id(), $post_id, $key, $reviewed );
 
@@ -420,5 +463,30 @@ class Reviewed {
 		$value = $request->get_param( $name );
 
 		return is_numeric( $value ) ? (int) $value : 0;
+	}
+
+	/**
+	 * Check that a change key names the post itself or one of its revisions.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param string $key     Change key.
+	 * @param int    $post_id Post ID.
+	 * @return bool Whether the key is for this post.
+	 */
+	private static function key_belongs_to_post( string $key, int $post_id ): bool {
+		$parts = explode( ':', $key );
+		if ( 3 !== count( $parts ) || ! is_numeric( $parts[1] ) ) {
+			return false;
+		}
+
+		$id = (int) $parts[1];
+		if ( $id === $post_id ) {
+			return true;
+		}
+
+		$revision = wp_get_post_revision( $id );
+
+		return $revision instanceof WP_Post && (int) $revision->post_parent === $post_id;
 	}
 }
