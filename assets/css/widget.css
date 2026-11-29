@@ -164,3 +164,20 @@
 	background: #68de7c;
 	text-decoration: none;
 }
+
+/* Block diff: a heading row per changed block, then notes and text lines. */
+.revisions-digest-widget table.diff .revisions-digest-block-heading {
+	padding-left: 8px;
+	background: #f0f0f1;
+	font-weight: 600;
+}
+
+.revisions-digest-widget table.diff tr + .revisions-digest-block-change .revisions-digest-block-heading {
+	border-top: 8px solid #fff;
+}
+
+.revisions-digest-widget table.diff .revisions-digest-block-note {
+	padding-left: 8px;
+	color: #50575e;
+	font-style: italic;
+}

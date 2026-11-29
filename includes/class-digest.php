@@ -66,7 +66,7 @@ class Digest {
 	 *
 	 * @since 1.0.0
 	 */
-	const CACHE_SCHEMA = 4;
+	const CACHE_SCHEMA = 5;
 
 	/**
 	 * Post meta key holding the lowest revision ID that is safe to diff for a
@@ -148,7 +148,9 @@ class Digest {
 	 *         @type WP_Post   $earliest The earliest revision.
 	 *         @type WP_Post   $latest   The latest revision.
 	 *         @type Text_Diff $diff     The diff object.
-	 *         @type string    $rendered The rendered diff.
+	 *         @type string    $rendered The rendered diff, as rows of a `table.diff`.
+	 *         @type string    $diff_format How `rendered` was made: 'blocks' for the
+	 *                                      block diff, 'lines' for the line diff.
 	 *         @type int[]     $authors  The IDs of authors of the changes.
 	 *     }
 	 * }
@@ -306,14 +308,28 @@ class Digest {
 			$bounds  = $this->get_bound_revisions( $revisions );
 			$diff    = $this->get_diff( $bounds['latest'], $bounds['earliest'] );
 
-			$renderer = new WP_Text_Diff_Renderer_Table(
+			$renderer    = new WP_Text_Diff_Renderer_Table(
 				[
 					'show_split_view'        => false,
 					'leading_context_lines'  => 1,
 					'trailing_context_lines' => 1,
 				]
 			);
-			$rendered = $this->render_diff( $diff, $renderer );
+			$rendered    = null;
+			$diff_format = 'lines';
+
+			if ( Block_Diff::is_enabled( $modified_post_id ) ) {
+				$rendered = Block_Diff::render( $bounds['earliest']->post_content, $bounds['latest']->post_content );
+			}
+
+			// The line diff covers content without blocks, posts with too many
+			// blocks to pair, and changes the block diff cannot see, such as
+			// whitespace or the order of keys in a block's attributes.
+			if ( null === $rendered || '' === $rendered ) {
+				$rendered = $this->render_diff( $diff, $renderer );
+			} else {
+				$diff_format = 'blocks';
+			}
 
 			$title_diff       = $this->get_field_diff( $bounds['latest'], $bounds['earliest'], 'post_title' );
 			$excerpt_diff     = $this->get_field_diff( $bounds['latest'], $bounds['earliest'], 'post_excerpt' );
@@ -327,6 +343,7 @@ class Digest {
 				'earliest'         => $bounds['earliest'],
 				'diff'             => $diff,
 				'rendered'         => $rendered,
+				'diff_format'      => $diff_format,
 				'title_rendered'   => $title_rendered,
 				'excerpt_rendered' => $excerpt_rendered,
 				'authors'          => $authors,
@@ -407,6 +424,7 @@ class Digest {
 			'earliest'         => null,
 			'diff'             => null,
 			'rendered'         => '',
+			'diff_format'      => 'lines',
 			'title_rendered'   => '',
 			'excerpt_rendered' => '',
 			'authors'          => $post instanceof WP_Post ? [ (int) $post->post_author ] : [],
