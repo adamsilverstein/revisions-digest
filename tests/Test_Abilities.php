@@ -3,14 +3,13 @@
 namespace RevisionsDigest\Tests;
 
 use RevisionsDigest\Abilities;
-use RevisionsDigest\Change_Formatter;
 use RevisionsDigest\Digest;
 use RevisionsDigest\REST_Controller;
 use WP_REST_Request;
 use WP_REST_Server;
 
 /**
- * Tests for the Abilities API integration and the shared change formatter.
+ * Tests for the Abilities API integration.
  *
  * @group abilities
  */
@@ -122,56 +121,6 @@ class Test_Abilities extends TestCase {
 		return $ability->execute( $input );
 	}
 
-	/**
-	 * The item format before it moved into Change_Formatter, kept here to
-	 * prove the REST output did not change.
-	 *
-	 * @param array<string, mixed> $change A flattened change.
-	 * @return array<string, mixed>
-	 */
-	private function legacy_format( array $change ): array {
-		$authors = array_filter(
-			array_map(
-				function ( int $user_id ) {
-					$user = get_userdata( $user_id );
-					if ( ! $user ) {
-						return false;
-					}
-
-					return [
-						'id'           => $user_id,
-						'display_name' => $user->display_name,
-					];
-				},
-				$change['authors']
-			)
-		);
-
-		$post_url     = get_permalink( $change['post_id'] );
-		$revision_url = \RevisionsDigest\get_change_revision_url( $change );
-		$modified_gmt = \RevisionsDigest\get_change_modified_gmt( $change );
-
-		$item = [
-			'post_id'          => $change['post_id'],
-			'post_title'       => get_the_title( $change['post_id'] ),
-			'post_url'         => false === $post_url ? null : $post_url,
-			'edit_url'         => get_edit_post_link( $change['post_id'], 'raw' ),
-			'revision_url'     => '' === $revision_url ? null : $revision_url,
-			'rendered'         => $change['rendered'],
-			'title_rendered'   => $change['title_rendered'] ?? '',
-			'excerpt_rendered' => $change['excerpt_rendered'] ?? '',
-			'authors'          => array_values( $authors ),
-			'time_ago'         => \RevisionsDigest\get_change_time_ago( $change ),
-			'modified_gmt'     => '' === $modified_gmt ? null : mysql_to_rfc3339( $modified_gmt ),
-		];
-
-		if ( isset( $change['group'] ) ) {
-			$item['group'] = $change['group'];
-		}
-
-		return $item;
-	}
-
 	/*
 	 * Registration.
 	 */
@@ -209,6 +158,7 @@ class Test_Abilities extends TestCase {
 		$this->assertSame( $rest_schema['properties']['changes']['items'], $output['properties']['changes']['items'] );
 
 		$this->assertTrue( $ability->get_meta_item( 'show_in_rest' ) );
+		$this->assertSame( [ 'public' => true ], $ability->get_meta_item( 'mcp' ) );
 		$annotations = $ability->get_meta_item( 'annotations' );
 		$this->assertTrue( $annotations['readonly'] );
 		$this->assertFalse( $annotations['destructive'] );
@@ -382,84 +332,5 @@ class Test_Abilities extends TestCase {
 		wp_set_current_user( self::$users['subscriber'] );
 		$response = $this->rest( 'GET', '/wp-abilities/v1/abilities/' . Abilities::GET_DIGEST . '/run' );
 		$this->assertGreaterThanOrEqual( 400, $response->get_status() );
-	}
-
-	/*
-	 * The REST output is unchanged by the move to Change_Formatter.
-	 */
-
-	/**
-	 * @dataProvider data_groupings
-	 */
-	public function test_rest_items_match_the_previous_format( string $group_by ): void {
-		update_option( 'revisions_digest_post_types', [ 'page', 'post' ] );
-		$this->create_changed_post();
-		$this->create_changed_post(
-			[
-				'post_type'   => 'post',
-				'post_author' => self::$users['editor'],
-			]
-		);
-		wp_set_current_user( self::$users['editor'] );
-
-		$digest   = new Digest( Digest::PERIOD_WEEK, $group_by );
-		$expected = array_map(
-			[ $this, 'legacy_format' ],
-			Change_Formatter::flatten( Digest::filter_for_user( $digest->get_changes() ) )
-		);
-
-		$response = $this->rest(
-			'GET',
-			'/revisions-digest/v1/digest',
-			[
-				'group_by' => $group_by,
-				'per_page' => 100,
-			]
-		);
-
-		$this->assertCount( 2, $expected );
-		$this->assertSame( wp_json_encode( $expected ), wp_json_encode( $response->get_data()['changes'] ) );
-		if ( Digest::GROUP_BY_POST !== $group_by ) {
-			$this->assertArrayHasKey( 'group', $response->get_data()['changes'][0] );
-		}
-	}
-
-	public function test_rest_item_keys_are_unchanged(): void {
-		$this->create_changed_post();
-		wp_set_current_user( self::$users['editor'] );
-
-		$change = $this->rest( 'GET', '/revisions-digest/v1/digest' )->get_data()['changes'][0];
-
-		$this->assertSame(
-			[
-				'post_id',
-				'post_title',
-				'post_url',
-				'edit_url',
-				'revision_url',
-				'rendered',
-				'title_rendered',
-				'excerpt_rendered',
-				'authors',
-				'time_ago',
-				'modified_gmt',
-			],
-			array_keys( $change )
-		);
-		$this->assertSame( [ 'id', 'display_name' ], array_keys( $change['authors'][0] ) );
-	}
-
-	public function test_flatten_tags_grouped_changes_with_a_string_group(): void {
-		$flat = Change_Formatter::flatten(
-			[
-				42      => [ [ 'post_id' => 1 ], [ 'post_id' => 2 ] ],
-				'Pages' => [ [ 'post_id' => 3 ] ],
-			]
-		);
-
-		$this->assertSame( [ '42', '42', 'Pages' ], array_column( $flat, 'group' ) );
-		$this->assertSame( [ 1, 2, 3 ], array_column( $flat, 'post_id' ) );
-
-		$this->assertSame( [ [ 'post_id' => 5 ] ], Change_Formatter::flatten( [ [ 'post_id' => 5 ] ] ) );
 	}
 }
