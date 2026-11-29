@@ -147,6 +147,10 @@ class REST_Controller extends WP_REST_Controller {
 				'authors'          => array_values( $authors ),
 			];
 
+			$latest               = $change['latest'] ?? null;
+			$item['modified_gmt'] = $latest instanceof \WP_Post ? mysql_to_rfc3339( $latest->post_modified_gmt ) : '';
+			$item['time_ago']     = get_change_time_ago( $change );
+
 			if ( isset( $change['group'] ) ) {
 				$item['group'] = $change['group'];
 			}

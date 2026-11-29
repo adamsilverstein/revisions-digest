@@ -180,7 +180,14 @@
 					: 'View changes';
 
 			html += '<details class="revisions-digest-details">';
-			html += '<summary>' + summaryText + '</summary>';
+			html += '<summary>' + summaryText;
+			if (change.time_ago) {
+				html +=
+					' <span class="revisions-digest-time">' +
+					escapeHtml(change.time_ago) +
+					'</span>';
+			}
+			html += '</summary>';
 
 			if (change.title_rendered) {
 				html += '<h4>Title</h4>';

@@ -204,6 +204,27 @@ function widget( $no_idea, array $meta_box ): void {
 }
 
 /**
+ * Get a human readable description of how long ago a change was made.
+ *
+ * @param array<mixed> $change A change entry from the digest.
+ * @return string Text such as "3 hours ago", or an empty string when unknown.
+ */
+function get_change_time_ago( array $change ): string {
+	$latest = $change['latest'] ?? null;
+	if ( ! $latest instanceof \WP_Post ) {
+		return '';
+	}
+
+	$modified = strtotime( $latest->post_modified_gmt . ' +0000' );
+	if ( false === $modified ) {
+		return '';
+	}
+
+	/* translators: %s: human readable time difference, eg. "3 hours" */
+	return sprintf( __( '%s ago', 'revisions-digest' ), human_time_diff( $modified, time() ) );
+}
+
+/**
  * Render the widget content from changes array.
  *
  * @param array $changes Array of changes to render.
@@ -245,10 +266,13 @@ function render_widget_content( array $changes ): void {
 				__( 'Changed by %l', 'revisions-digest' ),
 				$authors
 			);
+
+			$time_ago = get_change_time_ago( $change );
 			echo '<details class="revisions-digest-details">';
 			printf(
-				'<summary>%1$s</summary>',
-				esc_html( $changes_by )
+				'<summary>%1$s%2$s</summary>',
+				esc_html( $changes_by ),
+				'' !== $time_ago ? ' <span class="revisions-digest-time">' . esc_html( $time_ago ) . '</span>' : ''
 			);
 
 			$change_type = $change['type'] ?? 'modified';

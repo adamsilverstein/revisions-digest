@@ -118,6 +118,11 @@
 	color: #2271b1;
 }
 
+.revisions-digest-time::before {
+	content: "\00b7";
+	margin-right: 4px;
+}
+
 .revisions-digest-details h4 {
 	margin: 8px 0 4px;
 	font-size: 12px;
