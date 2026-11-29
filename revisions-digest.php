@@ -247,9 +247,18 @@ function render_widget_content( array $changes ): void {
 				)
 			);
 
+			$change_type = $change['type'] ?? 'modified';
+
 			if ( empty( $authors ) ) {
-				// No author could be resolved, so there is nobody to name.
-				$changes_by = __( 'View changes', 'revisions-digest' );
+				// No author could be resolved, so there is nobody to name. Added
+				// and removed entries have no diff to view, only a status line.
+				if ( 'added' === $change_type ) {
+					$changes_by = __( 'New content', 'revisions-digest' );
+				} elseif ( 'removed' === $change_type ) {
+					$changes_by = __( 'Removed content', 'revisions-digest' );
+				} else {
+					$changes_by = __( 'View changes', 'revisions-digest' );
+				}
 			} else {
 				/* translators: %l: comma-separated list of author names */
 				$changes_by = wp_sprintf(
@@ -263,7 +272,6 @@ function render_widget_content( array $changes ): void {
 				esc_html( $changes_by )
 			);
 
-			$change_type = $change['type'] ?? 'modified';
 			if ( 'added' === $change_type ) {
 				echo '<p class="revisions-digest-status">' . esc_html__( 'New content published in this period.', 'revisions-digest' ) . '</p>';
 			} elseif ( 'removed' === $change_type ) {
