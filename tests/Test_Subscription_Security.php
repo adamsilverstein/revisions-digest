@@ -266,21 +266,138 @@ class Test_Subscription_Security extends TestCase {
 		$this->assertSame( [ $user->user_email ], $this->get_mail_recipients() );
 	}
 
-	public function test_cron_sends_to_a_subscription_created_without_a_user(): void {
+	public function test_subscription_cannot_be_created_without_an_owner(): void {
+		wp_set_current_user( 0 );
+
+		$result = \RevisionsDigest\add_email_subscription(
+			[
+				'email'     => 'cli-created@example.test',
+				'frequency' => 'daily',
+			]
+		);
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'invalid_owner', $result->get_error_code() );
+		$this->assertSame( [], \RevisionsDigest\get_email_subscriptions() );
+	}
+
+	public function test_subscription_cannot_be_created_for_a_user_that_does_not_exist(): void {
+		wp_set_current_user( 0 );
+
+		$result = \RevisionsDigest\add_email_subscription(
+			[
+				'email'     => 'cli-created@example.test',
+				'frequency' => 'daily',
+				'user_id'   => 999999,
+			]
+		);
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'invalid_owner', $result->get_error_code() );
+	}
+
+	public function test_code_can_create_a_subscription_for_an_explicit_owner(): void {
+		$admin = $this->act_as( 'administrator' );
 		wp_set_current_user( 0 );
 
 		$id = \RevisionsDigest\add_email_subscription(
 			[
 				'email'     => 'cli-created@example.test',
 				'frequency' => 'daily',
+				'user_id'   => $admin->ID,
 			]
 		);
+
 		$this->assertIsString( $id );
+
+		$stored = \RevisionsDigest\get_subscription( $id );
+		$this->assertIsArray( $stored );
+		$this->assertSame( $admin->ID, $stored['user_id'] );
 
 		do_action( 'revisions_digest_send_emails' );
 
 		$this->assertSame( [ 'cli-created@example.test' ], $this->get_mail_recipients() );
-		$this->assertIsArray( \RevisionsDigest\get_subscription( $id ) );
+	}
+
+	public function test_explicit_owner_is_still_held_to_their_own_address(): void {
+		$contributor = $this->act_as( 'contributor' );
+		wp_set_current_user( 0 );
+
+		$result = \RevisionsDigest\add_email_subscription(
+			[
+				'email'     => 'victim@external.test',
+				'frequency' => 'daily',
+				'user_id'   => $contributor->ID,
+			]
+		);
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'email_not_allowed', $result->get_error_code() );
+	}
+
+	public function test_ajax_request_cannot_choose_another_owner(): void {
+		$admin = $this->act_as( 'administrator' );
+		$user  = $this->act_as( 'contributor' );
+
+		$response = $this->do_ajax(
+			'revisions_digest_add_subscription',
+			[
+				'email'     => 'victim@external.test',
+				'frequency' => 'daily',
+				'user_id'   => (string) $admin->ID,
+			]
+		);
+
+		$this->assertFalse( $response['success'] );
+		$this->assertSame( [], \RevisionsDigest\get_user_subscription_ids( $admin->ID ) );
+		$this->assertSame( [], \RevisionsDigest\get_user_subscription_ids( $user->ID ) );
+	}
+
+	/**
+	 * @dataProvider data_ownerless_records
+	 *
+	 * @param array<string, mixed> $record The stored subscription.
+	 */
+	public function test_cron_skips_but_keeps_an_ownerless_subscription( array $record ): void {
+		update_option( 'revisions_digest_subscriptions', [ 'sub_legacy' => $record ] );
+
+		$this->assertFalse( \RevisionsDigest\is_subscription_owner_valid( $record ) );
+
+		do_action( 'revisions_digest_send_emails' );
+
+		$this->assertSame( [], $this->get_mail_recipients() );
+		$this->assertFalse( \RevisionsDigest\send_digest_email( 'sub_legacy' ) );
+		$this->assertSame( [], $this->get_mail_recipients() );
+		$this->assertIsArray( \RevisionsDigest\get_subscription( 'sub_legacy' ), 'Cron must not delete the record.' );
+	}
+
+	/**
+	 * @return array<string, array{0: array<string, mixed>}>
+	 */
+	public function data_ownerless_records(): array {
+		$record = [
+			'email'      => 'legacy@external.test',
+			'frequency'  => 'daily',
+			'post_types' => [ 'page' ],
+			'created'    => 1700000000,
+			'last_sent'  => 0,
+		];
+
+		return [
+			'no user_id key'      => [ $record ],
+			'user_id zero'        => [ $record + [ 'user_id' => 0 ] ],
+			'user_id not numeric' => [ $record + [ 'user_id' => 'admin' ] ],
+			'user_id negative'    => [ $record + [ 'user_id' => -1 ] ],
+		];
+	}
+
+	public function test_ownerless_subscription_cannot_be_given_a_new_address(): void {
+		$id = $this->seed_subscription( 0, 'legacy@external.test' );
+
+		$result = \RevisionsDigest\update_email_subscription( $id, [ 'email' => 'other@external.test' ] );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'invalid_owner', $result->get_error_code() );
 	}
 
 	public function test_cron_still_sends_to_a_valid_owner(): void {

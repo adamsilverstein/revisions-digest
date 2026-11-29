@@ -544,9 +544,12 @@ function get_subscription( string $id ): ?array {
  * @param array $data {
  *     Subscription data.
  *
- *     @type string $email     The email address.
- *     @type string $frequency The frequency (daily, weekly, monthly).
+ *     @type string $email      The email address.
+ *     @type string $frequency  The frequency (daily, weekly, monthly).
  *     @type array  $post_types The post types to include.
+ *     @type int    $user_id    The ID of the user who owns the subscription. Defaults to the
+ *                              current user. Code that runs without a logged-in user, such as
+ *                              WP-CLI, must pass it.
  * }
  * @return string|WP_Error The subscription ID on success, WP_Error on failure.
  */
@@ -561,7 +564,8 @@ function add_email_subscription( array $data ) {
 		$frequency = 'weekly';
 	}
 
-	$user_id = get_current_user_id();
+	$user_id = $data['user_id'] ?? get_current_user_id();
+	$user_id = is_numeric( $user_id ) ? (int) $user_id : 0;
 	$allowed = check_subscription_recipient( $email, $user_id );
 	if ( is_wp_error( $allowed ) ) {
 		return $allowed;
@@ -569,7 +573,7 @@ function add_email_subscription( array $data ) {
 
 	$post_types = $data['post_types'] ?? [ 'page' ];
 
-	if ( $user_id > 0 && count( get_user_subscription_ids( $user_id ) ) >= get_max_subscriptions_per_user( $user_id ) ) {
+	if ( count( get_user_subscription_ids( $user_id ) ) >= get_max_subscriptions_per_user( $user_id ) ) {
 		return new WP_Error( 'subscription_limit', __( 'You have reached the maximum number of subscriptions.', 'revisions-digest' ) );
 	}
 
@@ -663,29 +667,28 @@ function delete_email_subscription( string $id ) {
 /**
  * Check whether a subscription owned by a user may send to an email address.
  *
- * Only users who manage the site may own a subscription for an address other
- * than their own, so that the digest cannot be pointed at arbitrary
- * recipients. Subscriptions created without a logged-in user (WP-CLI, a
- * migration) have no owner and are not restricted.
+ * Every subscription must be owned by an existing user. Only users who manage
+ * the site may own a subscription for an address other than their own, so
+ * that the digest cannot be pointed at arbitrary recipients.
  *
  * @since 1.0.0
  *
  * @param string $email    The recipient email address.
- * @param int    $owner_id The ID of the user who owns the subscription, or 0 for none.
+ * @param int    $owner_id The ID of the user who owns the subscription.
  * @return true|WP_Error True if allowed, WP_Error otherwise.
  */
 function check_subscription_recipient( string $email, int $owner_id ) {
-	if ( $owner_id <= 0 ) {
+	$owner = $owner_id > 0 ? get_userdata( $owner_id ) : false;
+
+	if ( ! $owner instanceof WP_User ) {
+		return new WP_Error( 'invalid_owner', __( 'A subscription must be owned by an existing user.', 'revisions-digest' ) );
+	}
+
+	if ( user_can( $owner, 'manage_options' ) ) {
 		return true;
 	}
 
-	$owner = get_userdata( $owner_id );
-
-	if ( $owner instanceof WP_User && user_can( $owner, 'manage_options' ) ) {
-		return true;
-	}
-
-	if ( $owner instanceof WP_User && 0 === strcasecmp( $email, $owner->user_email ) ) {
+	if ( 0 === strcasecmp( $email, $owner->user_email ) ) {
 		return true;
 	}
 
@@ -780,8 +783,7 @@ function get_subscription_owner_id( $subscription ): int {
  * Check whether the owner of a subscription may currently receive digests.
  *
  * The owner must exist and be able to edit posts on this site. A subscription
- * with no owner can only be created from code (WP-CLI, a migration), so it is
- * trusted and always allowed.
+ * with no owner, or with an owner ID that is not a user, is never sent.
  *
  * @since 1.0.0
  *
@@ -790,11 +792,7 @@ function get_subscription_owner_id( $subscription ): int {
  */
 function is_subscription_owner_valid( $subscription ): bool {
 	$owner_id = get_subscription_owner_id( $subscription );
-	if ( $owner_id <= 0 ) {
-		return true;
-	}
-
-	$user = get_userdata( $owner_id );
+	$user     = $owner_id > 0 ? get_userdata( $owner_id ) : false;
 
 	return $user instanceof WP_User && user_can( $user, 'edit_posts' );
 }
@@ -1010,9 +1008,9 @@ add_action(
 
 		foreach ( $subscriptions as $id => $subscription ) {
 			/*
-			 * Skip, but keep, subscriptions whose owner cannot edit posts right now,
-			 * so a temporary role change does not lose them. They are deleted when
-			 * the owner is deleted or removed from the site.
+			 * Skip, but keep, subscriptions with no valid owner or whose owner cannot
+			 * edit posts right now, so a temporary role change does not lose them.
+			 * They are deleted when the owner is deleted or removed from the site.
 			 */
 			if ( ! is_subscription_owner_valid( $subscription ) ) {
 				continue;
