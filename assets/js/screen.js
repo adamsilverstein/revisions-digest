@@ -58,14 +58,16 @@
 		const periods = valuesOf(config.periods);
 		const groupings = valuesOf(config.groupings);
 		const postTypes = valuesOf(config.postTypes);
-		const author = parseInt(args.author, 10);
+		const author = parseInt(args.changed_by, 10);
 		const page = parseInt(args.paged, 10);
 		const defaultPeriod =
 			(config.defaults && config.defaults.period) || 'week';
 
 		return {
 			period: periods.includes(args.period) ? args.period : defaultPeriod,
-			postType: postTypes.includes(args.post_type) ? args.post_type : '',
+			postType: postTypes.includes(args.content_type)
+				? args.content_type
+				: '',
 			author: author > 0 ? author : 0,
 			groupBy: groupings.includes(args.group_by) ? args.group_by : 'post',
 			splitView: args.split !== '0',
@@ -83,8 +85,8 @@
 		const url = addQueryArgs(window.location.pathname, {
 			page: getQueryArgs(window.location.href).page,
 			period: state.period,
-			post_type: state.postType || undefined,
-			author: state.author || undefined,
+			content_type: state.postType || undefined,
+			changed_by: state.author || undefined,
 			group_by: 'post' === state.groupBy ? undefined : state.groupBy,
 			split: state.splitView ? undefined : '0',
 			paged: state.page > 1 ? state.page : undefined,
