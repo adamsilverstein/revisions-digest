@@ -204,4 +204,69 @@ class Test_Hardening extends TestCase {
 
 		return $data;
 	}
+
+	public function test_deactivation_clears_every_scheduled_event(): void {
+		wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', 'revisions_digest_send_emails' );
+		wp_schedule_single_event( time() + DAY_IN_SECONDS, 'revisions_digest_send_emails' );
+
+		\RevisionsDigest\deactivate_cron_events();
+
+		$this->assertFalse( wp_next_scheduled( 'revisions_digest_send_emails' ) );
+	}
+
+	/**
+	 * Every option name the plugin reads or writes.
+	 *
+	 * Collected from the source so an option added later without uninstall
+	 * cleanup fails the test below.
+	 *
+	 * @return string[]
+	 */
+	private function get_option_names_used_by_plugin(): array {
+		$root   = dirname( __DIR__ );
+		$source = '';
+		foreach ( array_merge( [ $root . '/revisions-digest.php' ], (array) glob( $root . '/includes/*.php' ) ) as $file ) {
+			$source .= file_get_contents( (string) $file );
+		}
+
+		preg_match_all(
+			"/(?:(?:get|update|add|delete)_option\\(\\s*|register_setting\\(\\s*'[a-z_]+',\\s*|_OPTION\\s*=\\s*)'(revisions_digest_[a-z0-9_]+)'/",
+			$source,
+			$matches
+		);
+
+		$names = array_values( array_unique( $matches[1] ) );
+		sort( $names );
+
+		return $names;
+	}
+
+	public function test_uninstall_removes_all_plugin_data(): void {
+		$names = $this->get_option_names_used_by_plugin();
+
+		$this->assertContains( 'revisions_digest_subscriptions', $names );
+		$this->assertContains( 'revisions_digest_webhook_urls', $names );
+		$this->assertContains( 'revisions_digest_cache_version', $names );
+
+		foreach ( $names as $name ) {
+			update_option( $name, 'value' );
+		}
+		update_option( 'unrelated_option', 'keep' );
+		set_transient( 'revisions_digest_' . md5( 'cached' ), [ 'cached' ], HOUR_IN_SECONDS );
+		set_transient( 'unrelated_transient', 'keep', HOUR_IN_SECONDS );
+		wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', 'revisions_digest_send_emails' );
+
+		if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
+			define( 'WP_UNINSTALL_PLUGIN', 'revisions-digest/revisions-digest.php' );
+		}
+		require dirname( __DIR__ ) . '/uninstall.php';
+
+		foreach ( $names as $name ) {
+			$this->assertFalse( get_option( $name ), "$name should be deleted on uninstall." );
+		}
+		$this->assertFalse( get_transient( 'revisions_digest_' . md5( 'cached' ) ) );
+		$this->assertFalse( wp_next_scheduled( 'revisions_digest_send_emails' ) );
+		$this->assertSame( 'keep', get_option( 'unrelated_option' ) );
+		$this->assertSame( 'keep', get_transient( 'unrelated_transient' ) );
+	}
 }

@@ -729,10 +729,7 @@ register_activation_hook( __FILE__, __NAMESPACE__ . '\activate_cron_events' );
  * Clear cron events on plugin deactivation.
  */
 function deactivate_cron_events(): void {
-	$timestamp = wp_next_scheduled( 'revisions_digest_send_emails' );
-	if ( $timestamp ) {
-		wp_unschedule_event( $timestamp, 'revisions_digest_send_emails' );
-	}
+	wp_clear_scheduled_hook( 'revisions_digest_send_emails' );
 }
 register_deactivation_hook( __FILE__, __NAMESPACE__ . '\deactivate_cron_events' );
 

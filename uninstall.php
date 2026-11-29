@@ -1,0 +1,90 @@
+<?php
+/**
+ * Removes everything the plugin stored when it is deleted.
+ *
+ * @package revisions-digest
+ * @since   1.0.0
+ */
+
+declare( strict_types=1 );
+
+namespace RevisionsDigest;
+
+defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
+
+/**
+ * Removes the plugin's options, cached digests and cron events from the current site.
+ *
+ * @since 1.0.0
+ */
+function uninstall_site(): void {
+	/**
+	 * WordPress database abstraction object.
+	 *
+	 * @var \wpdb $wpdb
+	 */
+	global $wpdb;
+
+	$options = [
+		'revisions_digest_subscriptions',
+		'revisions_digest_webhook_urls',
+		'revisions_digest_webhook_last_sent',
+		'revisions_digest_watch',
+		'revisions_digest_post_types',
+		'revisions_digest_period',
+		'revisions_digest_rss_enabled',
+		'revisions_digest_cache_version',
+	];
+
+	foreach ( $options as $option ) {
+		delete_option( $option );
+	}
+
+	wp_clear_scheduled_hook( 'revisions_digest_send_emails' );
+
+	// Cached digests are keyed by a hash, so they can only be found by prefix.
+	// With an external object cache they are not in the database and expire
+	// on their own within the cache lifetime.
+	if ( ! wp_using_ext_object_cache() ) {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$transients = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s",
+				$wpdb->esc_like( '_transient_revisions_digest_' ) . '%'
+			)
+		);
+
+		foreach ( $transients as $transient ) {
+			if ( is_string( $transient ) ) {
+				delete_transient( substr( $transient, strlen( '_transient_' ) ) );
+			}
+		}
+	}
+}
+
+/**
+ * Runs the cleanup on the current site, or on every site of a network.
+ *
+ * @since 1.0.0
+ */
+function uninstall(): void {
+	if ( ! is_multisite() ) {
+		uninstall_site();
+		return;
+	}
+
+	$site_ids = get_sites(
+		[
+			'fields' => 'ids',
+			'number' => 0,
+		]
+	);
+
+	foreach ( $site_ids as $site_id ) {
+		switch_to_blog( (int) $site_id );
+		uninstall_site();
+		restore_current_blog();
+	}
+}
+
+uninstall();
