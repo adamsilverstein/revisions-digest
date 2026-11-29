@@ -66,7 +66,7 @@ The **Recent Changes** widget lists each changed post with a link to view it and
 The widget includes an **Email Subscriptions** form. Pick daily, weekly or monthly, and the digest is emailed on that schedule. Each subscription can be edited, deleted or sent immediately with **Send Test**.
 
 - Digests go to your own account email address, and follow it if you change it. Administrators can subscribe any address, and can see and manage every subscription. They can change the frequency of another user's subscription, but not where it is sent.
-- Each digest covers the changes made since the previous one, and only includes posts the subscription's owner can edit.
+- Each digest covers the changes made since the previous one, going back at most three days, weeks or months for a daily, weekly or monthly subscription. It only includes posts the subscription's owner can edit.
 - Each user can have up to 5 subscriptions. Change the limit with the `revisions_digest_max_subscriptions_per_user` filter.
 - **Send Test** is limited to one email per minute, per user and per subscription. Change the wait with the `revisions_digest_test_email_throttle` filter.
 - Every email carries an unsubscribe link, which opens a page asking you to confirm. Scheduled digests also carry the headers mail clients use for one-click unsubscribe.

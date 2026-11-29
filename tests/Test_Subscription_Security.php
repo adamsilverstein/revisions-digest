@@ -1278,4 +1278,32 @@ class Test_Subscription_Security extends TestCase {
 		$this->assertSame( 'monthly', $stored['frequency'] );
 		$this->assertSame( 'legacy@external.test', $stored['email'] );
 	}
+
+	/**
+	 * @dataProvider data_window_limits
+	 *
+	 * @param string $frequency The subscription frequency.
+	 * @param int    $limit     The furthest back a digest may reach, in seconds.
+	 */
+	public function test_digest_window_is_capped_after_a_long_pause( string $frequency, int $limit ): void {
+		$start = \RevisionsDigest\get_subscription_window_start(
+			[
+				'frequency' => $frequency,
+				'last_sent' => time() - YEAR_IN_SECONDS,
+			]
+		);
+
+		$this->assertEqualsWithDelta( time() - $limit, $start, 5 );
+	}
+
+	/**
+	 * @return array<string, array{0: string, 1: int}>
+	 */
+	public function data_window_limits(): array {
+		return [
+			'daily'   => [ 'daily', 3 * DAY_IN_SECONDS ],
+			'weekly'  => [ 'weekly', 3 * WEEK_IN_SECONDS ],
+			'monthly' => [ 'monthly', 3 * MONTH_IN_SECONDS ],
+		];
+	}
 }

@@ -1877,7 +1877,9 @@ function get_subscription_changes( array $subscription, int $timestamp, bool $us
  * A digest picks up where the previous one was computed, so no edit is missed,
  * however late the cron event runs. An edit made in the moment a digest is
  * being computed can appear in that digest and the next. The first digest
- * covers one full interval.
+ * covers one full interval, and no digest reaches further back than three
+ * intervals, so a subscription resuming after a long pause stays a sensible
+ * size.
  *
  * @since 1.0.0
  *
@@ -1885,13 +1887,21 @@ function get_subscription_changes( array $subscription, int $timestamp, bool $us
  * @return int The Unix timestamp.
  */
 function get_subscription_window_start( array $subscription ): int {
+	$frequency = $subscription['frequency'] ?? 'weekly';
+	$frequency = is_string( $frequency ) ? $frequency : 'weekly';
 	$last_sent = $subscription['last_sent'] ?? 0;
+
 	if ( is_numeric( $last_sent ) && (int) $last_sent > 0 ) {
-		return (int) $last_sent;
+		$intervals = [
+			'daily'   => DAY_IN_SECONDS,
+			'weekly'  => WEEK_IN_SECONDS,
+			'monthly' => MONTH_IN_SECONDS,
+		];
+
+		return max( (int) $last_sent, time() - 3 * ( $intervals[ $frequency ] ?? WEEK_IN_SECONDS ) );
 	}
 
-	$frequency = $subscription['frequency'] ?? 'weekly';
-	$start     = strtotime( get_timeframe_for_frequency( is_string( $frequency ) ? $frequency : 'weekly' ) );
+	$start = strtotime( get_timeframe_for_frequency( $frequency ) );
 
 	return false === $start ? time() - WEEK_IN_SECONDS : $start;
 }
