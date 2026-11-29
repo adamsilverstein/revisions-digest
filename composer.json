@@ -1,19 +1,23 @@
 {
-	"name"       : "johnbillion/revisions-digest",
-	"description": "Digests of revisions.",
-	"homepage"   : "https://github.com/johnbillion/revisions-digest",
+	"name"       : "adamsilverstein/revisions-digest",
+	"description": "Digests of content changes, built from WordPress revisions.",
+	"homepage"   : "https://github.com/adamsilverstein/revisions-digest",
 	"type"       : "wordpress-plugin",
-	"license"    : "GPL-2.0+",
+	"license"    : "GPL-2.0-or-later",
 	"authors"    : [
 		{
 			"name"    : "John Blackbourn",
 			"homepage": "https://johnblackbourn.com/"
+		},
+		{
+			"name"    : "Adam Silverstein",
+			"homepage": "https://github.com/adamsilverstein"
 		}
 	],
 	"support": {
-		"issues": "https://github.com/johnbillion/revisions-digest/issues",
+		"issues": "https://github.com/adamsilverstein/revisions-digest/issues",
 		"forum": "https://wordpress.org/support/plugin/revisions-digest",
-		"source": "https://github.com/johnbillion/revisions-digest"
+		"source": "https://github.com/adamsilverstein/revisions-digest"
 	},
 	"require": {
 		"php": ">=7.1",
