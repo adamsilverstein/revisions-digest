@@ -22,51 +22,145 @@ class Test_Diffstat extends TestCase {
 	}
 
 	/**
+	 * Create a page whose latest revision differs from an older one.
+	 *
+	 * The page is backdated so it shows up as modified, not as newly added.
+	 *
+	 * @param array<string, string> $old Post fields for the older revision.
+	 * @param array<string, string> $new Post fields for the newer revision.
+	 * @return int Page ID.
+	 */
+	private function create_modified_page( array $old, array $new ): int {
+		$page = self::post_factory(
+			array_merge(
+				[
+					'post_date'     => gmdate( 'Y-m-d H:i:s', strtotime( '-2 months' ) ),
+					'post_modified' => gmdate( 'Y-m-d H:i:s', strtotime( '-4 days' ) ),
+				],
+				$old
+			)
+		);
+
+		wp_save_post_revision( $page->ID );
+		wp_update_post( array_merge( [ 'ID' => $page->ID ], $new ) );
+
+		return $page->ID;
+	}
+
+	/**
 	 * Create a page whose content went from two lines to three, one of them reworded.
 	 *
 	 * @return int Page ID.
 	 */
 	private function create_changed_page(): int {
-		$page = self::post_factory(
-			[
-				'post_content'  => "First line\nSecond line",
-				'post_date'     => gmdate( 'Y-m-d H:i:s', strtotime( '-2 months' ) ),
-				'post_modified' => gmdate( 'Y-m-d H:i:s', strtotime( '-4 days' ) ),
-			]
+		return $this->create_modified_page(
+			[ 'post_content' => "First line\nSecond line" ],
+			[ 'post_content' => "First line\nSecond line reworded\nThird line" ]
 		);
-
-		wp_save_post_revision( $page->ID );
-		wp_update_post(
-			[
-				'ID'           => $page->ID,
-				'post_content' => "First line\nSecond line reworded\nThird line",
-			]
-		);
-
-		return $page->ID;
 	}
 
-	public function test_counts_added_and_removed_lines(): void {
-		$this->create_changed_page();
-
+	/**
+	 * Get the line counts for the only change in the digest.
+	 *
+	 * @return array{added: int, removed: int} Line counts.
+	 */
+	private function get_only_diffstat(): array {
 		$changes = ( new Digest() )->get_changes();
 
 		$this->assertCount( 1, $changes );
+
+		return get_change_diffstat( $changes[0] );
+	}
+
+	/**
+	 * A reworded line counts as one addition plus one deletion.
+	 */
+	public function test_counts_added_and_removed_lines(): void {
+		$this->create_changed_page();
+
 		$this->assertSame(
 			[
 				'added'   => 2,
 				'removed' => 1,
 			],
-			get_change_diffstat( $changes[0] )
+			$this->get_only_diffstat()
 		);
 	}
 
-	public function test_counts_title_changes(): void {
-		$counts = get_change_diffstat(
+	/**
+	 * Title and excerpt changes are part of the totals.
+	 */
+	public function test_counts_title_and_excerpt_changes(): void {
+		$this->create_modified_page(
 			[
-				'rendered'       => '',
-				'title_rendered' => "<td class='diff-deletedline'>Old</td><td class='diff-addedline'>New</td>",
+				'post_title'   => 'Old title',
+				'post_excerpt' => 'Old excerpt',
+				'post_content' => 'Unchanged content',
+			],
+			[
+				'post_title'   => 'New title',
+				'post_excerpt' => 'New excerpt',
 			]
+		);
+
+		$this->assertSame(
+			[
+				'added'   => 2,
+				'removed' => 2,
+			],
+			$this->get_only_diffstat()
+		);
+	}
+
+	/**
+	 * An empty field has no lines, so filling it in removes nothing.
+	 */
+	public function test_filling_an_empty_excerpt_is_not_a_deletion(): void {
+		$this->create_modified_page(
+			[
+				'post_excerpt' => '',
+				'post_content' => 'Unchanged content',
+			],
+			[ 'post_excerpt' => 'A new excerpt' ]
+		);
+
+		$this->assertSame(
+			[
+				'added'   => 1,
+				'removed' => 0,
+			],
+			$this->get_only_diffstat()
+		);
+	}
+
+	/**
+	 * Clearing a field adds nothing.
+	 */
+	public function test_clearing_an_excerpt_is_not_an_addition(): void {
+		$this->create_modified_page(
+			[
+				'post_excerpt' => 'Old excerpt',
+				'post_content' => 'Unchanged content',
+			],
+			[ 'post_excerpt' => '' ]
+		);
+
+		$this->assertSame(
+			[
+				'added'   => 0,
+				'removed' => 1,
+			],
+			$this->get_only_diffstat()
+		);
+	}
+
+	/**
+	 * Post text that mentions the diff table's class names does not change the counts.
+	 */
+	public function test_diff_class_names_in_content_are_not_counted(): void {
+		$this->create_modified_page(
+			[ 'post_content' => "Use the diff-addedline class\nand diff-deletedline too\nLine three" ],
+			[ 'post_content' => "Use the diff-addedline class\nand diff-deletedline too\nLine 3" ]
 		);
 
 		$this->assertSame(
@@ -74,17 +168,64 @@ class Test_Diffstat extends TestCase {
 				'added'   => 1,
 				'removed' => 1,
 			],
-			$counts
+			$this->get_only_diffstat()
 		);
 	}
 
-	public function test_entry_without_a_diff_counts_nothing(): void {
+	/**
+	 * Added content has no diff, so it has no counts.
+	 */
+	public function test_added_entry_counts_nothing(): void {
+		self::post_factory( [ 'post_content' => "Line one\nLine two" ] );
+
+		$changes = ( new Digest() )->get_changes();
+
+		$this->assertCount( 1, $changes );
+		$this->assertSame( 'added', $changes[0]['type'] );
 		$this->assertSame(
 			[
 				'added'   => 0,
 				'removed' => 0,
 			],
-			get_change_diffstat( [ 'rendered' => '' ] )
+			get_change_diffstat( $changes[0] )
+		);
+	}
+
+	/**
+	 * Entries cached before the counts existed have no count keys.
+	 */
+	public function test_entry_without_stored_counts_counts_nothing(): void {
+		$this->assertSame(
+			[
+				'added'   => 0,
+				'removed' => 0,
+			],
+			get_change_diffstat( [ 'rendered' => "<td class='diff-addedline'>New</td>" ] )
+		);
+	}
+
+	/**
+	 * The counts are part of the cached payload.
+	 *
+	 * @group cache
+	 */
+	public function test_counts_survive_the_cache(): void {
+		$this->create_changed_page();
+
+		$digest = new Digest();
+		$digest->get_changes();
+
+		$stored = get_transient( $digest->get_cache_key() );
+		$this->assertIsArray( $stored );
+		$this->assertSame( 2, $stored[0]['lines_added'] );
+		$this->assertSame( 1, $stored[0]['lines_removed'] );
+
+		$this->assertSame(
+			[
+				'added'   => 2,
+				'removed' => 1,
+			],
+			$this->get_only_diffstat()
 		);
 	}
 
@@ -99,6 +240,23 @@ class Test_Diffstat extends TestCase {
 		$this->assertSame( 1, substr_count( $output, 'revisions-digest-diffstat' ) );
 		$this->assertStringContainsString( '<span class="revisions-digest-added">2 additions</span>', $output );
 		$this->assertStringContainsString( '<span class="revisions-digest-removed">1 deletion</span>', $output );
+	}
+
+	/**
+	 * A widget rendered from entries cached before the upgrade shows no counts and raises no notice.
+	 */
+	public function test_widget_renders_entry_without_stored_counts(): void {
+		$this->create_changed_page();
+
+		$changes = ( new Digest() )->get_changes();
+		unset( $changes[0]['lines_added'], $changes[0]['lines_removed'] );
+
+		ob_start();
+		render_widget_content( $changes );
+		$output = (string) ob_get_clean();
+
+		$this->assertStringContainsString( '<summary>', $output );
+		$this->assertStringNotContainsString( 'revisions-digest-diffstat', $output );
 	}
 
 	public function test_rest_response_includes_line_counts(): void {

@@ -12,6 +12,8 @@ namespace RevisionsDigest;
 use WP_Query;
 use WP_Post;
 use Text_Diff;
+use Text_Diff_Op;
+use Text_Diff_Op_copy;
 use Text_Diff_Renderer;
 use WP_Text_Diff_Renderer_Table;
 
@@ -91,6 +93,8 @@ class Digest {
 	 *         @type Text_Diff $diff     The diff object.
 	 *         @type string    $rendered The rendered diff.
 	 *         @type int[]     $authors  The IDs of authors of the changes.
+	 *         @type int       $lines_added   Lines added across the content, title and excerpt.
+	 *         @type int       $lines_removed Lines removed across the content, title and excerpt.
 	 *     }
 	 * }
 	 */
@@ -212,6 +216,8 @@ class Digest {
 			$title_rendered   = $title_diff ? $this->render_diff( $title_diff, $renderer ) : '';
 			$excerpt_rendered = $excerpt_diff ? $this->render_diff( $excerpt_diff, $renderer ) : '';
 
+			$line_counts = $this->count_changed_lines( $diff, $title_diff, $excerpt_diff );
+
 			$data = [
 				'post_id'          => $modified_post_id,
 				'type'             => 'modified',
@@ -222,6 +228,8 @@ class Digest {
 				'title_rendered'   => $title_rendered,
 				'excerpt_rendered' => $excerpt_rendered,
 				'authors'          => $authors,
+				'lines_added'      => $line_counts['added'],
+				'lines_removed'    => $line_counts['removed'],
 			];
 
 			$changes[] = $data;
@@ -272,6 +280,8 @@ class Digest {
 			'title_rendered'   => '',
 			'excerpt_rendered' => '',
 			'authors'          => $post instanceof WP_Post ? [ (int) $post->post_author ] : [],
+			'lines_added'      => 0,
+			'lines_removed'    => 0,
 		];
 	}
 
@@ -544,6 +554,62 @@ class Digest {
 		}
 
 		return new Text_Diff( explode( "\n", $left ), explode( "\n", $right ) );
+	}
+
+	/**
+	 * Count the lines added and removed across a set of diffs.
+	 *
+	 * A changed line counts as one addition plus one deletion. Empty lines are
+	 * skipped, so filling in an empty field is not also counted as a deletion.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param Text_Diff|null ...$diffs Diffs to count, with null for unchanged fields.
+	 * @return array{added: int, removed: int} Line counts.
+	 */
+	private function count_changed_lines( ?Text_Diff ...$diffs ): array {
+		$added   = 0;
+		$removed = 0;
+
+		foreach ( $diffs as $diff ) {
+			if ( null === $diff ) {
+				continue;
+			}
+
+			foreach ( (array) $diff->getDiff() as $edit ) {
+				if ( ! $edit instanceof Text_Diff_Op || $edit instanceof Text_Diff_Op_copy ) {
+					continue;
+				}
+
+				$removed += $this->count_lines( $edit->orig );
+				$added   += $this->count_lines( $edit->final );
+			}
+		}
+
+		return compact( 'added', 'removed' );
+	}
+
+	/**
+	 * Count the non-empty lines on one side of a diff edit.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param mixed $lines The lines, or false when the edit has none on this side.
+	 * @return int Number of non-empty lines.
+	 */
+	private function count_lines( $lines ): int {
+		if ( ! is_array( $lines ) ) {
+			return 0;
+		}
+
+		return count(
+			array_filter(
+				$lines,
+				static function ( $line ): bool {
+					return '' !== $line;
+				}
+			)
+		);
 	}
 
 	/**

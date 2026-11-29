@@ -312,22 +312,20 @@ function render_widget_content( array $changes ): void {
 }
 
 /**
- * Count the lines added and removed across a change's rendered diffs.
+ * Get the lines added and removed for a change.
+ *
+ * The counts are stored on the entry when the digest is computed. Entries
+ * cached before the counts existed report zero for both.
+ *
+ * @since 1.1.0
  *
  * @param array<mixed> $change A change entry from the digest.
  * @return array{added: int, removed: int} Line counts.
  */
 function get_change_diffstat( array $change ): array {
-	$rendered = '';
-	foreach ( [ 'rendered', 'title_rendered', 'excerpt_rendered' ] as $field ) {
-		if ( isset( $change[ $field ] ) && is_string( $change[ $field ] ) ) {
-			$rendered .= $change[ $field ];
-		}
-	}
-
 	return [
-		'added'   => substr_count( $rendered, 'diff-addedline' ),
-		'removed' => substr_count( $rendered, 'diff-deletedline' ),
+		'added'   => is_numeric( $change['lines_added'] ?? null ) ? (int) $change['lines_added'] : 0,
+		'removed' => is_numeric( $change['lines_removed'] ?? null ) ? (int) $change['lines_removed'] : 0,
 	];
 }
 
