@@ -54,6 +54,7 @@ Custom code that shows a digest to a user should pass it through `Digest::filter
 | Email | Subscribe from the dashboard widget | Users who can edit the digest's post types, for the posts they can edit |
 | RSS feed | `/feed/revisions-digest/` once enabled | Logged in users who can edit the digest's post types, for the posts they can edit |
 | REST API | `GET /wp-json/revisions-digest/v1/digest` | Logged in users who can edit the digest's post types, for the posts they can edit |
+| Abilities API | `revisions-digest/get-digest`, for AI agents and MCP clients (WordPress 6.9 or later) | Logged in users who can edit the digest's post types, for the posts they can edit |
 | WP-CLI | `wp revisions-digest list` | Anyone with shell access |
 | Webhooks | JSON `POST` to the URLs you configure | Slack or any service that accepts a webhook |
 
@@ -92,6 +93,31 @@ GET /wp-json/revisions-digest/v1/digest?period=week&group_by=post&page=1&per_pag
 | `per_page` | 1 to 100 | `10` |
 
 The response holds `period`, `group_by`, `count` and a `changes` array. Each change has `post_id`, `post_title`, `post_url`, `edit_url`, `authors`, `time_ago`, `modified_gmt` and the rendered diffs (`rendered`, `title_rendered`, `excerpt_rendered`). `time_ago` is a translated relative time for the latest change, eg. "3 hours ago", computed for each response; it is an empty string when the date is unknown. `modified_gmt` is the date of that change in GMT, without a timezone offset (eg. `2026-11-29T15:04:05`), or `null` when unknown. `post_url` and `edit_url` are `null` when there is no URL to give, eg. for a post that no longer exists. `post_title` is the rendered title, like `title.rendered` in the core REST API: it may contain HTML entities and markup, so escape it before inserting it as HTML. Totals are in the `X-WP-Total` and `X-WP-TotalPages` headers. Requests must be authenticated as a user who can edit the digest's post types.
+
+### Abilities API
+
+On WordPress 6.9 or later the digest is registered with the [Abilities API](https://developer.wordpress.org/apis/abilities-api/) as `revisions-digest/get-digest`, in the `revisions-digest` category, so AI agents and MCP clients can discover it and ask a site what changed. On older versions nothing is registered.
+
+| Input | Values | Default |
+| --- | --- | --- |
+| `period` | `day`, `week`, `month` | `week` |
+| `group_by` | `post`, `date`, `user`, `taxonomy` | `post` |
+
+The output has the same `period`, `group_by`, `count` and `changes` as the REST response, and each change has the same fields, built by the same code. There is no paging: every change in the period is returned. The permission check is the same as the REST endpoint's, and changes are limited to posts the current user can edit. The ability is marked read-only and is shown in the REST API:
+
+```bash
+# Describe the ability, with its input and output schemas
+curl -u editor:application-password https://example.com/wp-json/wp-abilities/v1/abilities/revisions-digest/get-digest
+
+# Run it
+curl -u editor:application-password 'https://example.com/wp-json/wp-abilities/v1/abilities/revisions-digest/get-digest/run?input[period]=day'
+```
+
+From PHP:
+
+```php
+$digest = wp_get_ability( 'revisions-digest/get-digest' )->execute( [ 'period' => 'month' ] );
+```
 
 ### WP-CLI
 
