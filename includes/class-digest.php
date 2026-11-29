@@ -195,8 +195,9 @@ class Digest {
 				require_once ABSPATH . WPINC . '/wp-diff.php';
 			}
 
-			// @TODO this includes the author of the first revision, which it should not
-			$authors = array_unique( array_map( 'intval', wp_list_pluck( $revisions, 'post_author' ) ) );
+			// The earliest revision is the baseline the diff starts from, so its
+			// author made no change in the period.
+			$authors = array_values( array_unique( array_map( 'intval', wp_list_pluck( array_slice( $revisions, 0, -1 ), 'post_author' ) ) ) );
 			$bounds  = $this->get_bound_revisions( $revisions );
 			$diff    = $this->get_diff( $bounds['latest'], $bounds['earliest'] );
 

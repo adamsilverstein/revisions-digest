@@ -597,4 +597,54 @@ class Test_Digest_Class extends TestCase {
 		// Four changed lines. Counting the deletes and adds separately gives seven.
 		$this->assertSame( 'small changes', $describe() );
 	}
+
+	/**
+	 * The author of the baseline revision made no change in the period, so is
+	 * not credited in the stored change, the description or the widget.
+	 *
+	 * @group digest
+	 */
+	public function test_baseline_revision_author_is_not_credited(): void {
+		global $wpdb;
+
+		$bob = self::factory()->user->create( [ 'display_name' => 'Bob Baseline' ] );
+		$ada = self::factory()->user->create(
+			[
+				'display_name' => 'Ada Editor',
+				'role'         => 'editor',
+			]
+		);
+
+		wp_set_current_user( $ada );
+		$page = $this->create_page_with_revisions(
+			'Old text',
+			'New text',
+			strtotime( '-1 month' ),
+			strtotime( '-2 days' )
+		);
+
+		// Bob saved the page a month ago, Ada edited it this week.
+		$revisions = wp_get_post_revisions( $page->ID );
+		$baseline  = end( $revisions );
+		$this->assertInstanceOf( \WP_Post::class, $baseline );
+		$wpdb->update( $wpdb->posts, [ 'post_author' => $bob ], [ 'ID' => $baseline->ID ] );
+		clean_post_cache( $baseline->ID );
+		Digest::flush_cache();
+
+		$digest  = new Digest( Digest::PERIOD_WEEK );
+		$changes = $digest->get_changes();
+
+		$this->assertCount( 1, $changes );
+		$this->assertSame( [ $ada ], $changes[0]['authors'] );
+
+		$grouped = $digest->get_grouped_changes();
+		$this->assertSame( 'Ada Editor made small changes 2 days ago', reset( $grouped )['description'] );
+
+		ob_start();
+		\RevisionsDigest\render_widget_content( $changes );
+		$widget = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'Changed by Ada Editor<', $widget );
+		$this->assertStringNotContainsString( 'Bob Baseline', $widget );
+	}
 }
