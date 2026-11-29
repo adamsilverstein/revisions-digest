@@ -605,7 +605,7 @@ class Digest {
 
 			case self::GROUP_BY_USER:
 				// Group by the first author (primary contributor).
-				return (string) $change['authors'][0];
+				return (string) ( $change['authors'][0] ?? 0 );
 
 			case self::GROUP_BY_TAXONOMY:
 				// Get all taxonomies for the post.
@@ -689,10 +689,10 @@ class Digest {
 
 		$period_desc = $this->get_period_description();
 
-		if ( 1 === $author_count ) {
+		if ( $author_count <= 1 ) {
 			return sprintf(
 				'%s made %d changes %s',
-				reset( $unique_authors ),
+				$author_count ? reset( $unique_authors ) : 'Someone',
 				$count,
 				$period_desc
 			);
@@ -721,7 +721,8 @@ class Digest {
 			}
 		}
 
-		$author_list = implode( ' and ', $authors );
+		// Revisions saved by cron or WP-CLI, or by a since deleted user, have no author to name.
+		$author_list = empty( $authors ) ? 'Someone' : implode( ' and ', $authors );
 		$latest      = $change['latest'] ?? null;
 		$time_desc   = $latest instanceof WP_Post ? $this->get_time_description( $latest->post_modified ) : '';
 		$type        = $change['type'] ?? 'modified';

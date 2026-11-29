@@ -682,4 +682,75 @@ class Test_Digest_Class extends TestCase {
 		$this->assertCount( 1, $changes );
 		$this->assertSame( [ $ada, $bob ], $changes[0]['authors'] );
 	}
+
+	/**
+	 * A change whose author cannot be resolved gets a neutral subject and no
+	 * dangling "Changed by" line.
+	 *
+	 * @group digest
+	 */
+	public function test_change_without_resolvable_author(): void {
+		global $wpdb;
+
+		$bob = self::factory()->user->create( [ 'display_name' => 'Bob Baseline' ] );
+
+		// The in-period revision is saved with no user, as cron or WP-CLI would.
+		wp_set_current_user( 0 );
+		$page = $this->create_page_with_revisions(
+			'Old text',
+			'New text',
+			strtotime( '-1 month' ),
+			strtotime( '-2 days' )
+		);
+
+		$revisions = wp_get_post_revisions( $page->ID );
+		$baseline  = end( $revisions );
+		$this->assertInstanceOf( \WP_Post::class, $baseline );
+		$wpdb->update( $wpdb->posts, [ 'post_author' => $bob ], [ 'ID' => $baseline->ID ] );
+		clean_post_cache( $baseline->ID );
+		Digest::flush_cache();
+
+		// An editor views the widget, so the edit link resolves.
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
+
+		$digest  = new Digest( Digest::PERIOD_WEEK );
+		$changes = $digest->get_changes();
+
+		$this->assertCount( 1, $changes );
+		$this->assertSame( [ 0 ], $changes[0]['authors'] );
+
+		$grouped = $digest->get_grouped_changes();
+		$this->assertSame( 'Someone made small changes 2 days ago', reset( $grouped )['description'] );
+
+		ob_start();
+		\RevisionsDigest\render_widget_content( $changes );
+		$widget = (string) ob_get_clean();
+
+		$this->assertStringNotContainsString( 'Changed by', $widget );
+		$this->assertStringContainsString( '<summary>View changes</summary>', $widget );
+
+		$this->assertStringNotContainsString( 'Changed by', \RevisionsDigest\get_email_content( $changes ) );
+	}
+
+	/**
+	 * Grouping by user copes with an entry that has no authors.
+	 *
+	 * @group digest
+	 */
+	public function test_grouping_by_user_without_authors(): void {
+		$key = \Closure::bind(
+			function (): string {
+				return $this->get_grouping_key(
+					[
+						'post_id' => 1,
+						'authors' => [],
+					]
+				);
+			},
+			new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_USER ),
+			Digest::class
+		);
+
+		$this->assertSame( '0', $key() );
+	}
 }
