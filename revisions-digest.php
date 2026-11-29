@@ -975,7 +975,7 @@ function get_webhook_url_status( string $url ): string {
 		$allowed_ports = apply_filters( 'http_allowed_safe_ports', [ 80, 443, 8080 ], $host, $url );
 		$port_allowed  = is_array( $allowed_ports ) && in_array( $parts['port'], $allowed_ports, true );
 
-		if ( ! $port_allowed && ! ( $same_host && is_array( $home ) && isset( $home['port'] ) && $home['port'] === $parts['port'] ) ) {
+		if ( ! $port_allowed && ! ( $same_host && isset( $home['port'] ) && $home['port'] === $parts['port'] ) ) {
 			return 'unsafe';
 		}
 	}
