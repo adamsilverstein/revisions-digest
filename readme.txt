@@ -22,8 +22,8 @@ For the chosen period (day, week or month) a digest lists:
 
 = Ways to read a digest =
 
-* **Dashboard widget** - a Recent Changes widget with expandable diffs, the number of lines added and removed for each edit, and Today, This Week and This Month views, for users who can edit the content in the digest.
-* **Email** - subscribe to a daily, weekly or monthly email from the widget, for all tracked content or only some content types, authors, posts or terms. Every email has an unsubscribe link.
+* **Dashboard widget** - a Recent Changes widget with expandable diffs, the number of lines added and removed for each edit, Today, This Week and This Month views, and a My content toggle that shows only changes other people made to your posts, for users who can edit the content in the digest.
+* **Email** - subscribe to a daily, weekly or monthly email from the widget, for all tracked content, only some content types, authors, posts or terms, or only changes other people made to your content. Every email has an unsubscribe link.
 * **RSS feed** - an optional feed for logged in users who can edit the content in the digest.
 * **REST API** - `GET /wp-json/revisions-digest/v1/digest` for users who can edit the content in the digest.
 * **WP-CLI** - `wp revisions-digest list` with table, JSON, CSV and YAML output.
@@ -90,6 +90,10 @@ The last failed delivery for each URL is shown under the Webhooks setting on Set
 
 Yes. Add post IDs or term IDs to the watch list under Settings > Reading and the digest only includes those posts and any post in those terms.
 
+= Can I see only changes other people made to my posts? =
+
+Yes. Turn on My content in the dashboard widget, or tick "Only changes other people made to my content" on an email subscription. It includes edits to posts you wrote when someone else was involved, and your posts that were trashed. Edits only you made, and posts you just published, are left out.
+
 = Can an email subscription cover only some content? =
 
 Yes. When adding or editing a subscription in the widget, open "Limit what this subscription includes" and pick content types, authors, or post and term IDs to watch. Parts left empty use the site-wide settings. A subscription can only narrow the content types set under Settings > Reading, and still only includes posts its owner can edit.
@@ -108,6 +112,7 @@ Only to the webhook URLs you add yourself, and to the email addresses that subsc
 = 1.2.0 =
 
 * Each email subscription can choose its own scope: content types, authors, and watched posts and terms. Subscriptions with no scope keep using the site-wide settings.
+* Add a My content view: a widget toggle, an email subscription option and a `mine` REST API parameter that show only changes other people made to your content.
 * Show block-aware diffs: changed text without block markup, attribute changes in words, and added, removed and moved blocks. Classic content keeps the line diff. Turn it off with the `revisions_digest_block_diffs` filter.
 * Add `diff_format` to REST API changes.
 

@@ -64,6 +64,8 @@ Custom code that shows a digest to a user should pass it through `Digest::filter
 
 The **Recent Changes** widget lists each changed post with a link to view it and a link to edit it. Edited entries show how many lines were added and removed, eg. "3 lines added 1 line removed", so the size of a change is visible before you expand the entry to see the diff. A side with no lines is left out, and new or removed content shows no counts. The **Today**, **This Week** and **This Month** buttons switch the period without reloading the page.
 
+The **My content** toggle next to them limits the widget to changes other people made to posts you wrote, so you can see at a glance whether anyone touched your content. See [My content](#my-content) for what counts.
+
 The widget shows the 20 most recent changes. When there are more, a note at the bottom says how many are not shown, eg. "Up to 12 more changes are not shown." Change the limit with the `revisions_digest_widget_limit` filter, up to 100 (`-1` also means 100). This limit only applies to the widget: emails, the RSS feed, the REST API, WP-CLI and webhooks are not cut to 20. Every channel is still subject to the per-query limit described in [How a digest is built](#how-a-digest-is-built).
 
 ### Email
@@ -76,6 +78,7 @@ The widget includes an **Email Subscriptions** form. Pick daily, weekly or month
   - **Content types**: some of the post types the digest covers. A subscription can only narrow the site-wide list on Settings > Reading, and only offers types its owner can edit.
   - **Authors**: only changes made by these users. An edit counts when one of the users who saved it is picked; a new or trashed post counts by its author. The list offers users who can see the digest (up to 200).
   - **Watch post IDs** and **Watch term IDs**: only these posts and the posts in these terms. When the site also has a watch list, a post has to be on both. Watched posts must be ones the owner can edit, and watched terms must be in a public taxonomy whose terms the owner can assign.
+  - **Only changes other people made to my content**: see [My content](#my-content). It always means the subscription owner's content, also when an administrator sets it up for someone else.
 
   Leave a part empty to use the site-wide setting, so a subscription with nothing picked gets the same digest as before 1.2.0. Each part narrows the digest further, and the email still only includes posts the owner can edit. If the site stops covering a picked content type, or the owner can no longer edit it, the subscription includes nothing rather than widening back to every type. Editing a subscription keeps any stored content type or author the form can no longer offer, and a watched post the owner can no longer edit stays on the list but no longer matches, so neither widens the subscription. Each list holds up to 50 items.
 - Each user can have up to 5 subscriptions. Change the limit with the `revisions_digest_max_subscriptions_per_user` filter.
@@ -101,8 +104,19 @@ GET /wp-json/revisions-digest/v1/digest?period=week&group_by=post&page=1&per_pag
 | `group_by` | `post`, `date`, `user`, `taxonomy` | `post` |
 | `page` | 1 or higher | `1` |
 | `per_page` | 1 to 100 | `10` |
+| `mine` | `true` to only include changes other people made to the current user's content (see [My content](#my-content)) | `false` |
 
-The response holds `period`, `group_by`, `count`, `total`, `omitted` and a `changes` array. `count` is the number of changes in this page of results and `total` the number across all pages. `omitted` is an upper bound on the changes left out of the digest because a query reached the `revisions_digest_max_posts` limit (see [How a digest is built](#how-a-digest-is-built)); it is counted for the whole site, not just the posts the requester can edit. Each change has `post_id`, `post_title`, `post_url`, `edit_url`, `authors`, `time_ago`, `modified_gmt`, the rendered diffs (`rendered`, `title_rendered`, `excerpt_rendered`), `diff_format` and the line counts (`lines_added`, `lines_removed`). `diff_format` is `blocks` when `rendered` holds a [block diff](#block-diffs) and `lines` when it holds the line diff of the raw content. Each rendered diff is a set of `<tr>` rows for a `<table class="diff">`. The line counts cover the content, title and excerpt diffs together, skip blank lines, and are `0` for new and removed content. When `diff_format` is `blocks` the content's lines are the text lines the block diff shows, not lines of the raw markup. `time_ago` is a translated relative time for the latest change, eg. "3 hours ago", computed for each response; it is an empty string when the date is unknown. `modified_gmt` is the date of that change in GMT, without a timezone offset (eg. `2026-11-29T15:04:05`), or `null` when unknown. `post_url` and `edit_url` are `null` when there is no URL to give, eg. for a post that no longer exists. `post_title` is the rendered title, like `title.rendered` in the core REST API: it may contain HTML entities and markup, so escape it before inserting it as HTML. Totals are in the `X-WP-Total` and `X-WP-TotalPages` headers. Requests must be authenticated as a user who can edit the digest's post types.
+The response holds `period`, `group_by`, `mine`, `count`, `total`, `omitted` and a `changes` array. `count` is the number of changes in this page of results and `total` the number across all pages. `omitted` is an upper bound on the changes left out of the digest because a query reached the `revisions_digest_max_posts` limit (see [How a digest is built](#how-a-digest-is-built)); it is counted for the whole site, not just the posts the requester can edit. Each change has `post_id`, `post_title`, `post_url`, `edit_url`, `authors`, `time_ago`, `modified_gmt`, the rendered diffs (`rendered`, `title_rendered`, `excerpt_rendered`), `diff_format` and the line counts (`lines_added`, `lines_removed`). `diff_format` is `blocks` when `rendered` holds a [block diff](#block-diffs) and `lines` when it holds the line diff of the raw content. Each rendered diff is a set of `<tr>` rows for a `<table class="diff">`. The line counts cover the content, title and excerpt diffs together, skip blank lines, and are `0` for new and removed content. When `diff_format` is `blocks` the content's lines are the text lines the block diff shows, not lines of the raw markup. `time_ago` is a translated relative time for the latest change, eg. "3 hours ago", computed for each response; it is an empty string when the date is unknown. `modified_gmt` is the date of that change in GMT, without a timezone offset (eg. `2026-11-29T15:04:05`), or `null` when unknown. `post_url` and `edit_url` are `null` when there is no URL to give, eg. for a post that no longer exists. `post_title` is the rendered title, like `title.rendered` in the core REST API: it may contain HTML entities and markup, so escape it before inserting it as HTML. Totals are in the `X-WP-Total` and `X-WP-TotalPages` headers. Requests must be authenticated as a user who can edit the digest's post types.
+
+### My content
+
+The widget toggle, the `mine` REST parameter and the subscription option all apply the same rule, for the current user (or the subscription's owner):
+
+- **Edited posts** are included when the user wrote the post and at least one of the people credited with the change is someone else. Edits only the user made are left out.
+- **Trashed posts** the user wrote are always included. WordPress does not record who trashed a post, and losing one is worth hearing about.
+- **Newly published posts** are left out. Their author is the user, so nobody else changed them.
+
+"Wrote" means the post's author, found with WP_Query's `author` argument. Plugins that add co-authors usually extend that argument, so their co-authored posts count too. Use the `revisions_digest_my_content_query_args` filter to change what counts as a user's content, and `revisions_digest_my_content_change` to change which changes are included.
 
 ### WP-CLI
 
@@ -281,6 +295,7 @@ $digest = new Digest(
 			'post_ids' => [ 12 ],
 			'term_ids' => [ 7 ],
 		],
+		'mine'       => 5,                   // Only others' changes to user 5's posts.
 	]
 );
 ```
@@ -301,7 +316,9 @@ $changes = \RevisionsDigest\get_digest_with_descriptions( Digest::PERIOD_WEEK, D
 | --- | --- |
 | `revisions_digest_post_types` | Change the post types included in the digest. |
 | `revisions_digest_watch` | Change the watch list (`post_ids` and `term_ids`). |
-| `revisions_digest_subscription_scope` | Change the scope an email subscription's digest is built with (`post_types`, `authors`, `watch`). Receives the scope and the subscription. It can only narrow the digest. |
+| `revisions_digest_subscription_scope` | Change the scope an email subscription's digest is built with (`post_types`, `authors`, `watch`, `mine`). Receives the scope and the subscription. It can only narrow the digest. |
+| `revisions_digest_my_content_query_args` | Change the WP_Query arguments that find a user's posts for [My content](#my-content). Receives `[ 'author' => $user_id ]` and the user ID. |
+| `revisions_digest_my_content_change` | Change whether a change belongs in a user's [My content](#my-content) digest. Receives the decision, the change and the user ID. |
 | `revisions_digest_block_diffs` | Return `false` to show the line diff of the raw content instead of the [block diff](#block-diffs). Receives the post ID. |
 | `revisions_digest_block_diff_max_blocks` | Change how many blocks per side may be left to pair before the line diff is used instead. Default `300`. |
 | `revisions_digest_max_posts` | Change how many posts each digest query returns (edited, published and trashed are queried separately). Default `100`, at most the ceiling below. `-1` uses the ceiling. |
