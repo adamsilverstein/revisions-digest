@@ -211,7 +211,10 @@
 			formData.append('action', 'revisions_digest_update_subscription');
 			formData.append('nonce', nonce);
 			formData.append('id', id);
-			formData.append('email', email);
+			// A locked address is resolved by the server, so do not submit it.
+			if (!lockedEmail) {
+				formData.append('email', email);
+			}
 			formData.append('frequency', frequency);
 
 			fetch(ajaxurl, {
