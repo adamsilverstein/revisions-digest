@@ -46,6 +46,9 @@ function uninstall_site(): void {
 	// because the plugin's classes are not loaded during uninstall.
 	delete_post_meta_by_key( '_revisions_digest_public_revision' );
 
+	// Snapshots of terms, the featured image and tracked fields on revisions.
+	delete_post_meta_by_key( '_revisions_digest_snapshot' );
+
 	wp_clear_scheduled_hook( 'revisions_digest_send_emails' );
 
 	// Cached digests are keyed by a hash, so they can only be found by prefix.

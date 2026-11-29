@@ -16,12 +16,19 @@ class Test_Meta_Changes extends TestCase {
 		parent::set_up();
 		update_option( 'revisions_digest_post_types', [ 'page', 'post' ] );
 		add_theme_support( 'post-thumbnails' );
+		// Most tests save term-only changes, which need their own revision.
+		add_filter( 'revisions_digest_revision_on_meta_change', '__return_true' );
 		Digest::flush_cache();
 	}
 
 	public function tear_down(): void {
 		unregister_meta_key( 'post', 'subtitle', 'post' );
 		unregister_meta_key( 'post', '_secret', 'post' );
+		remove_filter( 'revisions_digest_revision_on_meta_change', '__return_true' );
+		remove_all_filters( 'wp_revisions_to_keep' );
+		if ( taxonomy_exists( 'genre' ) ) {
+			unregister_taxonomy( 'genre' );
+		}
 		parent::tear_down();
 	}
 
@@ -378,5 +385,185 @@ class Test_Meta_Changes extends TestCase {
 		}
 
 		$this->assertStringContainsString( 'changed terms, the featured image or custom fields', $description );
+	}
+
+	private function opt_out(): void {
+		remove_filter( 'revisions_digest_revision_on_meta_change', '__return_true' );
+	}
+
+	private function keep_revisions( int $count ): void {
+		add_filter(
+			'wp_revisions_to_keep',
+			static function () use ( $count ): int {
+				return $count;
+			}
+		);
+	}
+
+	public function test_by_default_a_term_only_save_writes_no_revision(): void {
+		$this->opt_out();
+		$post   = $this->old_post();
+		$before = count( wp_get_post_revisions( $post->ID ) );
+
+		wp_update_post(
+			[
+				'ID'         => $post->ID,
+				'tags_input' => [ 'launch' ],
+			]
+		);
+
+		$this->assertCount( $before, wp_get_post_revisions( $post->ID ) );
+		$this->assertNull( $this->entry_for( $post->ID ) );
+	}
+
+	public function test_by_default_a_term_change_saved_with_a_content_edit_is_reported(): void {
+		$this->opt_out();
+		$post = $this->old_post();
+		$news = self::factory()->category->create( [ 'name' => 'News' ] );
+
+		wp_update_post(
+			[
+				'ID'            => $post->ID,
+				'post_content'  => 'Hello again.',
+				'post_category' => [ $news ],
+			]
+		);
+
+		$change = $this->find( $this->entry_for( $post->ID )['meta_changes'], 'terms', 'category' );
+		$this->assertSame( [ 'News' ], $change['added'] );
+	}
+
+	public function test_by_default_a_term_change_before_a_content_edit_is_reported(): void {
+		$this->opt_out();
+		$post = $this->old_post();
+
+		wp_update_post(
+			[
+				'ID'         => $post->ID,
+				'tags_input' => [ 'launch' ],
+			]
+		);
+		wp_update_post(
+			[
+				'ID'           => $post->ID,
+				'post_content' => 'Hello again.',
+			]
+		);
+
+		$entry = $this->entry_for( $post->ID );
+		$this->assertStringContainsString( 'again', $entry['rendered'] );
+		$this->assertSame( [ 'launch' ], $this->find( $entry['meta_changes'], 'terms', 'post_tag' )['added'] );
+	}
+
+	/**
+	 * Under a revision limit, term-only saves must not push out the content
+	 * revisions the diff is built from.
+	 */
+	public function test_by_default_term_only_saves_keep_content_revisions_under_a_limit(): void {
+		$this->opt_out();
+		$this->keep_revisions( 3 );
+		$post = $this->old_post();
+
+		wp_update_post(
+			[
+				'ID'           => $post->ID,
+				'post_content' => 'Hello again.',
+			]
+		);
+		foreach ( [ 'A', 'B', 'C' ] as $name ) {
+			wp_update_post(
+				[
+					'ID'            => $post->ID,
+					'post_category' => [ self::factory()->category->create( [ 'name' => $name ] ) ],
+				]
+			);
+		}
+
+		$entry = $this->entry_for( $post->ID );
+		$this->assertSame( 'Hello.', $entry['earliest']->post_content );
+		$this->assertStringContainsString( 'again', $entry['rendered'] );
+	}
+
+	/**
+	 * Opted in, each term-only save is a revision, so a low limit drops the
+	 * oldest ones. The trade-off is documented; this pins it.
+	 */
+	public function test_opted_in_term_only_saves_count_towards_the_revision_limit(): void {
+		$this->keep_revisions( 3 );
+		$post = $this->old_post();
+
+		wp_update_post(
+			[
+				'ID'           => $post->ID,
+				'post_content' => 'Hello again.',
+			]
+		);
+		foreach ( [ 'A', 'B', 'C' ] as $name ) {
+			wp_update_post(
+				[
+					'ID'            => $post->ID,
+					'post_category' => [ self::factory()->category->create( [ 'name' => $name ] ) ],
+				]
+			);
+		}
+
+		$entry = $this->entry_for( $post->ID );
+		$this->assertCount( 3, wp_get_post_revisions( $post->ID ) );
+		$this->assertSame( 'Hello again.', $entry['earliest']->post_content, 'The content edit was pushed out of the kept revisions.' );
+		$this->assertSame( [ 'C' ], $this->find( $entry['meta_changes'], 'terms', 'category' )['added'] );
+	}
+
+	public function test_registering_a_taxonomy_does_not_make_a_no_op_save_a_change(): void {
+		$post   = $this->old_post();
+		$before = count( wp_get_post_revisions( $post->ID ) );
+
+		register_taxonomy( 'genre', 'post', [ 'public' => true, 'show_ui' => true ] );
+		wp_update_post( [ 'ID' => $post->ID ] );
+
+		$this->assertCount( $before, wp_get_post_revisions( $post->ID ) );
+	}
+
+	public function test_tracking_a_new_meta_key_does_not_make_a_no_op_save_a_change(): void {
+		$post = $this->old_post();
+		update_post_meta( $post->ID, 'price', '10' );
+		$before = count( wp_get_post_revisions( $post->ID ) );
+
+		$filter = static function ( array $keys ): array {
+			return array_merge( $keys, [ 'price' ] );
+		};
+		add_filter( 'revisions_digest_tracked_meta_keys', $filter );
+		wp_update_post( [ 'ID' => $post->ID ] );
+		remove_filter( 'revisions_digest_tracked_meta_keys', $filter );
+
+		$this->assertCount( $before, wp_get_post_revisions( $post->ID ) );
+	}
+
+	public function test_unregistered_taxonomy_is_not_reported_as_removed(): void {
+		register_taxonomy( 'genre', 'post', [ 'public' => true, 'show_ui' => true ] );
+		$post = $this->old_post();
+		wp_set_object_terms( $post->ID, [ 'jazz' ], 'genre' );
+		$this->save_backdated_revision( $post->ID );
+
+		unregister_taxonomy( 'genre' );
+		wp_update_post(
+			[
+				'ID'           => $post->ID,
+				'post_content' => 'Hello again.',
+			]
+		);
+
+		$this->assertNull( $this->find( $this->entry_for( $post->ID )['meta_changes'], 'terms', 'genre' ) );
+	}
+
+	public function test_long_values_are_shortened_for_display(): void {
+		$text = Meta_Changes::describe(
+			[
+				'kind'   => 'meta',
+				'before' => str_repeat( 'a', 500 ),
+				'after'  => 'b',
+			]
+		);
+
+		$this->assertSame( 'changed from "' . str_repeat( 'a', 200 ) . "\u{2026}" . '" to "b"', $text );
 	}
 }

@@ -43,6 +43,23 @@ class Meta_Changes {
 	const SNAPSHOT_VERSION = 1;
 
 	/**
+	 * Most characters of a value shown in a change description.
+	 *
+	 * @since 1.2.0
+	 * @var int
+	 */
+	const MAX_VALUE_LENGTH = 200;
+
+	/**
+	 * Snapshots built while deciding to save a revision, keyed by post ID,
+	 * for the revision saved right after.
+	 *
+	 * @since 1.2.0
+	 * @var array<int, array{v: int, terms: array<string, array<int, string>>, thumbnail: array{id: int, title: string}, meta: array<string, string>}>
+	 */
+	private static array $pending = [];
+
+	/**
 	 * Hook into revision saving.
 	 *
 	 * @since 1.2.0
@@ -75,14 +92,21 @@ class Meta_Changes {
 
 		// Stored with the meta API rather than update_post_meta(), which would
 		// write to the parent post when given a revision ID.
-		add_metadata( 'post', $revision->ID, self::SNAPSHOT_META, wp_slash( self::get_snapshot( $post ) ), true );
+		$snapshot = self::$pending[ $post->ID ] ?? self::get_snapshot( $post );
+		unset( self::$pending[ $post->ID ] );
+
+		add_metadata( 'post', $revision->ID, self::SNAPSHOT_META, wp_slash( $snapshot ), true );
 	}
 
 	/**
 	 * Save a revision when only terms, the featured image or a tracked field changed.
 	 *
-	 * Core only compares the title, content and excerpt, so without this a
-	 * change to a category alone would leave no revision to compare.
+	 * Off by default: core compares only the title, content and excerpt, and
+	 * every extra revision counts towards `WP_POST_REVISIONS`, so on a site
+	 * that keeps few revisions, term-only saves would push out the content
+	 * revisions the digest and the revisions screen rely on. With it off,
+	 * snapshots still ride along on content revisions, so term changes saved
+	 * with or before a content edit are reported.
 	 *
 	 * @since 1.2.0
 	 *
@@ -100,13 +124,37 @@ class Meta_Changes {
 			return $post_has_changed;
 		}
 
+		/**
+		 * Filters whether a save that changes only terms, the featured image or
+		 * a tracked custom field writes a revision.
+		 *
+		 * Each such revision counts towards `WP_POST_REVISIONS`, so on sites
+		 * that keep few revisions it can push older content revisions out.
+		 *
+		 * @since 1.2.0
+		 *
+		 * @param bool    $enabled Whether to write the revision. Default false.
+		 * @param WP_Post $post    The post being saved.
+		 */
+		if ( true !== apply_filters( 'revisions_digest_revision_on_meta_change', false, $post ) ) {
+			return $post_has_changed;
+		}
+
 		// Without a snapshot to compare with, a change can't be told apart.
 		$previous = self::get_stored_snapshot( $latest_revision );
 		if ( null === $previous ) {
 			return $post_has_changed;
 		}
 
-		return self::get_fingerprint( $previous ) !== self::get_fingerprint( self::get_snapshot( $post ) );
+		$current = self::get_snapshot( $post );
+		if ( self::get_fingerprint( $previous, $current ) === self::get_fingerprint( $current, $previous ) ) {
+			return $post_has_changed;
+		}
+
+		// The revision is saved next; reuse the snapshot for it.
+		self::$pending[ $post->ID ] = $current;
+
+		return true;
 	}
 
 	/**
@@ -132,6 +180,8 @@ class Meta_Changes {
 	 * }
 	 */
 	public static function get_changes( WP_Post $earliest, WP_Post $latest ): array {
+		update_meta_cache( 'post', [ $earliest->ID, $latest->ID ] );
+
 		$before = self::get_stored_snapshot( $earliest );
 		$after  = self::get_stored_snapshot( $latest );
 
@@ -145,8 +195,14 @@ class Meta_Changes {
 		sort( $taxonomies );
 
 		foreach ( $taxonomies as $taxonomy ) {
-			$old     = $before['terms'][ $taxonomy ] ?? [];
-			$new     = $after['terms'][ $taxonomy ] ?? [];
+			// A taxonomy only in one snapshot was registered or unregistered,
+			// or added to or dropped from the tracked list, in between.
+			if ( ! isset( $before['terms'][ $taxonomy ], $after['terms'][ $taxonomy ] ) ) {
+				continue;
+			}
+
+			$old     = $before['terms'][ $taxonomy ];
+			$new     = $after['terms'][ $taxonomy ];
 			$added   = array_values( array_diff_key( $new, $old ) );
 			$removed = array_values( array_diff_key( $old, $new ) );
 
@@ -406,8 +462,8 @@ class Meta_Changes {
 			return implode( __( '; ', 'revisions-digest' ), $parts );
 		}
 
-		$before = is_scalar( $change['before'] ?? null ) ? (string) $change['before'] : '';
-		$after  = is_scalar( $change['after'] ?? null ) ? (string) $change['after'] : '';
+		$before = self::shorten( is_scalar( $change['before'] ?? null ) ? (string) $change['before'] : '' );
+		$after  = self::shorten( is_scalar( $change['after'] ?? null ) ? (string) $change['after'] : '' );
 
 		if ( '' === $before && '' === $after ) {
 			return '';
@@ -425,6 +481,22 @@ class Meta_Changes {
 
 		/* translators: 1: The old value, 2: The new value. */
 		return sprintf( __( 'changed from "%1$s" to "%2$s"', 'revisions-digest' ), $before, $after );
+	}
+
+	/**
+	 * Shorten a long value for display.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param string $value The value.
+	 * @return string The value, cut to {@see Meta_Changes::MAX_VALUE_LENGTH} characters with an ellipsis.
+	 */
+	private static function shorten( string $value ): string {
+		if ( mb_strlen( $value ) <= self::MAX_VALUE_LENGTH ) {
+			return $value;
+		}
+
+		return rtrim( mb_substr( $value, 0, self::MAX_VALUE_LENGTH ) ) . "\u{2026}";
 	}
 
 	/**
@@ -482,17 +554,20 @@ class Meta_Changes {
 	/**
 	 * Reduce a snapshot to what counts as a change: IDs and values, not names.
 	 *
-	 * A renamed term or attachment is not a change to the post.
+	 * A renamed term or attachment is not a change to the post. Only the
+	 * taxonomies and keys also in the other snapshot count, so a change to
+	 * what is tracked does not look like a change to the post.
 	 *
 	 * @since 1.2.0
 	 *
 	 * @param array{v: int, terms: array<string, array<int, string>>, thumbnail: array{id: int, title: string}, meta: array<string, string>} $snapshot A snapshot.
+	 * @param array{v: int, terms: array<string, array<int, string>>, thumbnail: array{id: int, title: string}, meta: array<string, string>} $other    The snapshot it is compared with.
 	 * @return string A comparable fingerprint.
 	 */
-	private static function get_fingerprint( array $snapshot ): string {
-		$terms = array_map( 'array_keys', $snapshot['terms'] );
+	private static function get_fingerprint( array $snapshot, array $other ): string {
+		$terms = array_map( 'array_keys', array_intersect_key( $snapshot['terms'], $other['terms'] ) );
 		ksort( $terms );
-		$meta = $snapshot['meta'];
+		$meta = array_intersect_key( $snapshot['meta'], $other['meta'] );
 		ksort( $meta );
 
 		return (string) wp_json_encode( [ $terms, $snapshot['thumbnail']['id'], $meta ] );

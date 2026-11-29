@@ -1162,8 +1162,9 @@ class Digest {
 			return [];
 		}
 
-		$published     = null === $floor ? self::get_publish_date( $post_id ) : null;
-		$revisions     = wp_get_post_revisions( $post_id );
+		$published = null === $floor ? self::get_publish_date( $post_id ) : null;
+		// Revision meta (eg. term snapshots) is loaded only for the revisions compared.
+		$revisions     = wp_get_post_revisions( $post_id, [ 'update_post_meta_cache' => false ] );
 		$use_revisions = [];
 
 		foreach ( $revisions as $revision ) {
