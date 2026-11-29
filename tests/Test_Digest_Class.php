@@ -1050,4 +1050,24 @@ class Test_Digest_Class extends TestCase {
 		);
 		$this->assertSame( [], Digest::get_author_names( [ 0 ] ) );
 	}
+
+	/**
+	 * A group is not credited to its one known author when another change in
+	 * it has no resolvable author.
+	 *
+	 * @group digest
+	 */
+	public function test_group_description_is_neutral_with_unresolved_author(): void {
+		wp_set_current_user( self::factory()->user->create( [ 'display_name' => 'Ada Editor' ] ) );
+		$this->create_page_with_revisions( 'Old one', 'New one', strtotime( '-10 days' ), strtotime( '-2 days' ) );
+
+		// Saved with no user, as cron or WP-CLI would.
+		wp_set_current_user( 0 );
+		$this->create_page_with_revisions( 'Old two', 'New two', strtotime( '-10 days' ), strtotime( '-2 days' ) );
+
+		$grouped = ( new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_DATE ) )->get_grouped_changes();
+
+		$this->assertCount( 1, $grouped );
+		$this->assertSame( '2 changes were made in the last week', reset( $grouped )['description'] );
+	}
 }

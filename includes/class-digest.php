@@ -693,17 +693,30 @@ class Digest {
 			return $this->generate_single_description( $changes[0] );
 		}
 
-		$authors = [];
+		$authors    = [];
+		$unresolved = false;
 
 		foreach ( $changes as $change ) {
-			$authors += self::get_author_names( (array) $change['authors'] );
+			$author_ids = (array) $change['authors'];
+			$names      = self::get_author_names( $author_ids );
+			$authors   += $names;
+
+			if ( count( $names ) < count( array_unique( $author_ids ) ) || empty( $names ) ) {
+				$unresolved = true;
+			}
 		}
 
 		$unique_authors = array_unique( $authors );
 		$author_count   = count( $unique_authors );
 
-		if ( $author_count <= 1 ) {
-			return sprintf( $this->get_single_author_group_text( $count ), $this->get_author_list( array_values( $unique_authors ) ), $count );
+		// Naming or counting the known authors would credit them with changes
+		// whose author is unknown.
+		if ( $unresolved || 0 === $author_count ) {
+			return sprintf( $this->get_unknown_authors_group_text( $count ), $count );
+		}
+
+		if ( 1 === $author_count ) {
+			return sprintf( $this->get_single_author_group_text( $count ), reset( $unique_authors ), $count );
 		}
 
 		return sprintf( $this->get_multiple_authors_group_text( $count ), $author_count, $count );
@@ -752,6 +765,29 @@ class Digest {
 			default:
 				/* translators: 1: Number of authors, always two or more, 2: Number of changes. */
 				return _n( '%1$d authors made %2$d change in the last week', '%1$d authors made %2$d changes in the last week', $count, 'revisions-digest' );
+		}
+	}
+
+	/**
+	 * Get the sentence for several changes whose authors are not all known, for the digest period.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param int $count Number of changes, used to pick the plural form.
+	 * @return string Translated sentence with a change count placeholder.
+	 */
+	private function get_unknown_authors_group_text( int $count ): string {
+		switch ( $this->period ) {
+			case self::PERIOD_DAY:
+				/* translators: %d: Number of changes. */
+				return _n( '%d change was made in the last day', '%d changes were made in the last day', $count, 'revisions-digest' );
+			case self::PERIOD_MONTH:
+				/* translators: %d: Number of changes. */
+				return _n( '%d change was made in the last month', '%d changes were made in the last month', $count, 'revisions-digest' );
+			case self::PERIOD_WEEK:
+			default:
+				/* translators: %d: Number of changes. */
+				return _n( '%d change was made in the last week', '%d changes were made in the last week', $count, 'revisions-digest' );
 		}
 	}
 
