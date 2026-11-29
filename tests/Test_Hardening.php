@@ -403,4 +403,65 @@ class Test_Hardening extends TestCase {
 		$this->assertSame( 'safe', \RevisionsDigest\get_webhook_url_status( 'https://93.184.216.34/hook' ) );
 		$this->assertSame( 'unsafe', \RevisionsDigest\get_webhook_url_status( 'http://127.0.0.1/hook' ) );
 	}
+
+	/**
+	 * Count the requests that reach the HTTP API, answering each with a 200.
+	 *
+	 * The filter runs before core validates the URL, so a request counted here
+	 * was not stopped by the plugin.
+	 *
+	 * @param string[] $requested Collects the requested URLs.
+	 */
+	private function capture_http_requests( array &$requested ): void {
+		add_filter(
+			'pre_http_request',
+			static function ( $pre, array $args, string $url ) use ( &$requested ): array {
+				$requested[] = $url;
+				return [
+					'headers'  => [],
+					'response' => [ 'code' => 200 ],
+					'body'     => 'ok',
+				];
+			},
+			10,
+			3
+		);
+	}
+
+	/**
+	 * Core only started refusing 169.254.0.0/16 well after WordPress 6.0, so
+	 * the plugin has to refuse the cloud metadata range itself.
+	 *
+	 * @dataProvider data_link_local_webhook_urls
+	 *
+	 * @param array<string, string|false> $dns Stubbed host lookups.
+	 */
+	public function test_link_local_webhook_is_refused_before_the_http_api( string $url, array $dns ): void {
+		$this->stub_webhook_dns( $dns );
+		update_option( 'revisions_digest_webhook_urls', [ $url ] );
+		delete_option( 'revisions_digest_webhook_last_sent' );
+
+		$requested = [];
+		$this->capture_http_requests( $requested );
+
+		\RevisionsDigest\send_digest_webhooks();
+
+		$this->assertSame( [], $requested );
+		$this->assertTrue( \RevisionsDigest\webhook_url_is_link_local( $url ) );
+		$this->assertSame( 'unsafe', \RevisionsDigest\get_webhook_url_status( $url ) );
+	}
+
+	/**
+	 * @return array<string, array{0: string, 1: array<string, string|false>}>
+	 */
+	public function data_link_local_webhook_urls(): array {
+		return [
+			'metadata IP literal' => [ 'http://169.254.169.254/latest/meta-data/', [] ],
+			'host resolving to it' => [ 'http://metadata.example.test/', [ 'metadata.example.test' => '169.254.169.254' ] ],
+		];
+	}
+
+	public function test_public_webhook_is_not_link_local(): void {
+		$this->assertFalse( \RevisionsDigest\webhook_url_is_link_local( 'https://93.184.216.34/hook' ) );
+	}
 }

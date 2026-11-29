@@ -956,7 +956,40 @@ function get_webhook_url_status( string $url ): string {
 		return 'unresolved';
 	}
 
+	if ( webhook_url_is_link_local( $url ) ) {
+		return 'unsafe';
+	}
+
 	return false === wp_http_validate_url( $url ) ? 'unsafe' : 'safe';
+}
+
+/**
+ * Whether a webhook URL points at a link-local address (169.254.0.0/16).
+ *
+ * That range holds the cloud metadata endpoints. Core's URL validation only
+ * refuses it in recent releases, so it is checked here for every supported
+ * WordPress version. The core `http_request_host_is_external` filter can
+ * allow a host, as it can for the ranges core checks.
+ *
+ * @since 1.0.0
+ *
+ * @param string $url An http(s) URL.
+ * @return bool Whether the URL's host is, or resolves to, a link-local address.
+ */
+function webhook_url_is_link_local( string $url ): bool {
+	$host = wp_parse_url( $url, PHP_URL_HOST );
+	if ( ! is_string( $host ) || '' === $host ) {
+		return false;
+	}
+
+	$host = trim( $host, '.' );
+	$ip   = resolve_webhook_host( $host );
+	if ( false === $ip || 0 !== strpos( $ip, '169.254.' ) ) {
+		return false;
+	}
+
+	/** This filter is documented in wp-includes/http.php */
+	return ! apply_filters( 'http_request_host_is_external', false, $host, $url );
 }
 
 /**
@@ -1074,6 +1107,10 @@ function send_digest_webhooks(): void {
 	$body    = (string) wp_json_encode( $payload );
 
 	foreach ( $urls as $url ) {
+		if ( webhook_url_is_link_local( $url ) ) {
+			continue;
+		}
+
 		// The safe variant refuses loopback, private and link-local hosts, and
 		// redirects are not followed so a public URL cannot bounce the request
 		// to an internal one.
