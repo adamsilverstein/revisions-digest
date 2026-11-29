@@ -380,13 +380,13 @@ function render_subscription_list( array $subscriptions, string $nonce ): void {
 		<ul id="revisions-digest-subscription-list">
 			<?php foreach ( $subscriptions as $id => $subscription ) : ?>
 				<li data-id="<?php echo esc_attr( $id ); ?>">
-					<span class="subscription-email"><?php echo esc_html( $subscription['email'] ); ?></span>
+					<span class="subscription-email"><?php echo esc_html( get_subscription_recipient( $subscription ) ); ?></span>
 					<span class="subscription-frequency">(<?php echo esc_html( $frequency_labels[ $subscription['frequency'] ] ?? $subscription['frequency'] ); ?>)</span>
 					<?php if ( get_subscription_owner_id( $subscription ) !== $current_user_id ) : ?>
 						<span class="subscription-owner"><?php echo esc_html( get_subscription_owner_label( $subscription ) ); ?></span>
 					<?php endif; ?>
 					<span class="subscription-actions">
-						<a href="#" class="edit-subscription" data-id="<?php echo esc_attr( $id ); ?>" data-email="<?php echo esc_attr( $subscription['email'] ); ?>" data-frequency="<?php echo esc_attr( $subscription['frequency'] ); ?>"><?php esc_html_e( 'Edit', 'revisions-digest' ); ?></a>
+						<a href="#" class="edit-subscription" data-id="<?php echo esc_attr( $id ); ?>" data-email="<?php echo esc_attr( get_subscription_recipient( $subscription ) ); ?>" data-frequency="<?php echo esc_attr( $subscription['frequency'] ); ?>"><?php esc_html_e( 'Edit', 'revisions-digest' ); ?></a>
 						|
 						<a href="#" class="delete-subscription" data-id="<?php echo esc_attr( $id ); ?>"><?php esc_html_e( 'Delete', 'revisions-digest' ); ?></a>
 						|
@@ -561,13 +561,13 @@ function add_email_subscription( array $data ) {
 		$frequency = 'weekly';
 	}
 
-	$allowed = check_subscription_recipient( $email );
+	$user_id = get_current_user_id();
+	$allowed = check_subscription_recipient( $email, $user_id );
 	if ( is_wp_error( $allowed ) ) {
 		return $allowed;
 	}
 
 	$post_types = $data['post_types'] ?? [ 'page' ];
-	$user_id    = get_current_user_id();
 
 	if ( $user_id > 0 && count( get_user_subscription_ids( $user_id ) ) >= get_max_subscriptions_per_user( $user_id ) ) {
 		return new WP_Error( 'subscription_limit', __( 'You have reached the maximum number of subscriptions.', 'revisions-digest' ) );
@@ -610,7 +610,7 @@ function update_email_subscription( string $id, array $data ) {
 			return new WP_Error( 'invalid_email', __( 'Invalid email address.', 'revisions-digest' ) );
 		}
 
-		$allowed = check_subscription_recipient( $email );
+		$allowed = check_subscription_recipient( $email, get_subscription_owner_id( $subscriptions[ $id ] ) );
 		if ( is_wp_error( $allowed ) ) {
 			return $allowed;
 		}
@@ -661,30 +661,63 @@ function delete_email_subscription( string $id ) {
 }
 
 /**
- * Check whether the current user may send digests to an email address.
+ * Check whether a subscription owned by a user may send to an email address.
  *
- * Only users who manage the site may subscribe an address other than their
- * own, so that the digest cannot be pointed at arbitrary recipients. Calls
- * made without a logged-in user (WP-CLI, a migration) are not restricted, and
- * the subscriptions they create have no owner.
+ * Only users who manage the site may own a subscription for an address other
+ * than their own, so that the digest cannot be pointed at arbitrary
+ * recipients. Subscriptions created without a logged-in user (WP-CLI, a
+ * migration) have no owner and are not restricted.
  *
  * @since 1.0.0
  *
- * @param string $email The recipient email address.
+ * @param string $email    The recipient email address.
+ * @param int    $owner_id The ID of the user who owns the subscription, or 0 for none.
  * @return true|WP_Error True if allowed, WP_Error otherwise.
  */
-function check_subscription_recipient( string $email ) {
-	$user = wp_get_current_user();
-
-	if ( ! $user->exists() || current_user_can( 'manage_options' ) ) {
+function check_subscription_recipient( string $email, int $owner_id ) {
+	if ( $owner_id <= 0 ) {
 		return true;
 	}
 
-	if ( 0 !== strcasecmp( $email, $user->user_email ) ) {
+	$owner = get_userdata( $owner_id );
+
+	if ( $owner instanceof WP_User && user_can( $owner, 'manage_options' ) ) {
+		return true;
+	}
+
+	if ( $owner instanceof WP_User && 0 === strcasecmp( $email, $owner->user_email ) ) {
+		return true;
+	}
+
+	if ( get_current_user_id() === $owner_id ) {
 		return new WP_Error( 'email_not_allowed', __( 'You can only subscribe your own email address.', 'revisions-digest' ) );
 	}
 
-	return true;
+	return new WP_Error( 'email_not_allowed', __( 'This subscription can only be sent to the email address of the user who owns it.', 'revisions-digest' ) );
+}
+
+/**
+ * Get the address a subscription's digests are sent to.
+ *
+ * A subscription whose owner does not manage the site always goes to the
+ * owner's current account address, so it follows them when they change it
+ * and cannot be left pointing somewhere else.
+ *
+ * @since 1.0.0
+ *
+ * @param mixed $subscription The subscription data.
+ * @return string The recipient email address.
+ */
+function get_subscription_recipient( $subscription ): string {
+	$stored = is_array( $subscription ) ? ( $subscription['email'] ?? '' ) : '';
+	$stored = is_string( $stored ) ? $stored : '';
+	$owner  = get_userdata( get_subscription_owner_id( $subscription ) );
+
+	if ( $owner instanceof WP_User && ! user_can( $owner, 'manage_options' ) ) {
+		return $owner->user_email;
+	}
+
+	return $stored;
 }
 
 /**
@@ -1527,7 +1560,7 @@ function send_digest_email( string $subscription_id, ?int $now = null ): bool {
 		'List-Unsubscribe-Post: List-Unsubscribe=One-Click',
 	];
 
-	$sent = wp_mail( $subscription['email'], $subject, $content, $headers );
+	$sent = wp_mail( get_subscription_recipient( $subscription ), $subject, $content, $headers );
 
 	if ( $sent ) {
 		update_email_subscription( $subscription_id, [ 'last_sent' => $now ] );
@@ -1569,7 +1602,7 @@ add_action(
 			[
 				'message'   => __( 'Subscription added successfully.', 'revisions-digest' ),
 				'id'        => $result,
-				'email'     => $stored['email'] ?? '',
+				'email'     => get_subscription_recipient( $stored ),
 				'frequency' => $stored['frequency'] ?? '',
 			]
 		);
@@ -1633,7 +1666,7 @@ add_action(
 			[
 				'message'   => __( 'Subscription updated successfully.', 'revisions-digest' ),
 				'id'        => $id,
-				'email'     => $stored['email'] ?? '',
+				'email'     => get_subscription_recipient( $stored ),
 				'frequency' => $stored['frequency'] ?? '',
 			]
 		);
@@ -1903,7 +1936,7 @@ add_action(
 		$content   = get_email_content( $changes, $unsub_url );
 		$headers   = [ 'Content-Type: text/html; charset=UTF-8' ];
 
-		$sent = wp_mail( $subscription['email'], $subject, $content, $headers );
+		$sent = wp_mail( get_subscription_recipient( $subscription ), $subject, $content, $headers );
 
 		if ( $sent ) {
 			wp_send_json_success( [ 'message' => __( 'Test email sent successfully.', 'revisions-digest' ) ] );

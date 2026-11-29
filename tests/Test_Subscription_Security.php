@@ -324,7 +324,7 @@ class Test_Subscription_Security extends TestCase {
 
 	public function test_administrator_sees_every_subscription(): void {
 		$contributor = $this->act_as( 'contributor' );
-		$this->seed_subscription( $contributor->ID, 'contributor-sub@example.test' );
+		$this->seed_subscription( $contributor->ID, $contributor->user_email );
 
 		$this->act_as( 'administrator' );
 
@@ -332,23 +332,23 @@ class Test_Subscription_Security extends TestCase {
 		\RevisionsDigest\render_subscription_section();
 		$html = (string) ob_get_clean();
 
-		$this->assertStringContainsString( 'contributor-sub@example.test', $html );
+		$this->assertStringContainsString( $contributor->user_email, $html );
 		$this->assertStringContainsString( $contributor->display_name, $html );
 	}
 
 	public function test_contributor_sees_only_their_own_subscriptions(): void {
 		$other = $this->act_as( 'contributor' );
-		$this->seed_subscription( $other->ID, 'other-sub@example.test' );
+		$this->seed_subscription( $other->ID, $other->user_email );
 
 		$user = $this->act_as( 'contributor' );
-		$this->seed_subscription( $user->ID, 'mine-sub@example.test' );
+		$mine = $this->seed_subscription( $user->ID, $user->user_email );
 
 		ob_start();
 		\RevisionsDigest\render_subscription_section();
 		$html = (string) ob_get_clean();
 
-		$this->assertStringContainsString( 'mine-sub@example.test', $html );
-		$this->assertStringNotContainsString( 'other-sub@example.test', $html );
+		$this->assertStringContainsString( 'data-id="' . $mine . '"', $html );
+		$this->assertStringNotContainsString( $other->user_email, $html );
 	}
 
 	public function test_test_email_is_throttled_per_subscription(): void {
@@ -759,5 +759,80 @@ class Test_Subscription_Security extends TestCase {
 		$this->assertIsString( $throttled['data']['message'] );
 		$this->assertStringNotContainsString( 'a minute', $throttled['data']['message'] );
 		$this->assertMatchesRegularExpression( '/\b(59\d|600) seconds\b/', $throttled['data']['message'] );
+	}
+
+	public function test_digest_follows_the_owner_to_their_new_address(): void {
+		$user = $this->act_as( 'contributor' );
+		$id   = $this->seed_subscription( $user->ID, $user->user_email );
+
+		wp_update_user(
+			[
+				'ID'         => $user->ID,
+				'user_email' => 'moved@example.test',
+			]
+		);
+		reset_phpmailer_instance();
+
+		ob_start();
+		\RevisionsDigest\render_subscription_section();
+		$html = (string) ob_get_clean();
+		$this->assertStringContainsString( 'moved@example.test', $html );
+
+		$this->assertTrue( $this->do_ajax( 'revisions_digest_send_test_email', [ 'id' => $id ] )['success'] );
+
+		wp_set_current_user( 0 );
+		do_action( 'revisions_digest_send_emails' );
+
+		$this->assertSame( [ 'moved@example.test', 'moved@example.test' ], $this->get_mail_recipients() );
+	}
+
+	public function test_administrator_owned_subscription_keeps_its_stored_address(): void {
+		$admin = $this->act_as( 'administrator' );
+		$this->seed_subscription( $admin->ID, 'team@external.test' );
+
+		wp_set_current_user( 0 );
+		do_action( 'revisions_digest_send_emails' );
+
+		$this->assertSame( [ 'team@external.test' ], $this->get_mail_recipients() );
+	}
+
+	public function test_administrator_cannot_repoint_a_contributor_subscription(): void {
+		$contributor = $this->act_as( 'contributor' );
+		$id          = $this->seed_subscription( $contributor->ID, $contributor->user_email );
+
+		$this->act_as( 'administrator' );
+		$response = $this->do_ajax(
+			'revisions_digest_update_subscription',
+			[
+				'id'        => $id,
+				'email'     => 'elsewhere@external.test',
+				'frequency' => 'weekly',
+			]
+		);
+
+		$this->assertFalse( $response['success'] );
+
+		$stored = \RevisionsDigest\get_subscription( $id );
+		$this->assertIsArray( $stored );
+		$this->assertSame( $contributor->user_email, $stored['email'] );
+	}
+
+	public function test_administrator_can_change_the_frequency_of_a_contributor_subscription(): void {
+		$contributor = $this->act_as( 'contributor' );
+		$id          = $this->seed_subscription( $contributor->ID, $contributor->user_email );
+
+		$this->act_as( 'administrator' );
+		$response = $this->do_ajax(
+			'revisions_digest_update_subscription',
+			[
+				'id'        => $id,
+				'email'     => $contributor->user_email,
+				'frequency' => 'monthly',
+			]
+		);
+
+		$this->assertTrue( $response['success'] );
+		$this->assertSame( 'monthly', $response['data']['frequency'] );
+		$this->assertSame( $contributor->user_email, $response['data']['email'] );
 	}
 }
