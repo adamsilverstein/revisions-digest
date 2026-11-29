@@ -23,6 +23,7 @@ For the chosen period (day, week or month) a digest lists:
 = Ways to read a digest =
 
 * **Dashboard widget** - a Recent Changes widget with expandable diffs and Today, This Week and This Month views, for users who can edit the content in the digest.
+* **Content Changes screen** - the whole digest under Dashboard > Content Changes, with side-by-side diffs, filters for period, content type and author, grouping by date, author or terms, and pagination.
 * **Email** - subscribe to a daily, weekly or monthly email from the widget. Every email has an unsubscribe link.
 * **RSS feed** - an optional feed for logged in users who can edit the content in the digest.
 * **REST API** - `GET /wp-json/revisions-digest/v1/digest` for users who can edit the content in the digest.
@@ -90,8 +91,14 @@ Only to the webhook URLs you add yourself, and to the email addresses that subsc
 
 1. The Recent Changes dashboard widget, with diffs for edited pages and the email subscription form.
 2. The Revisions Digest settings on the Reading settings screen.
+3. The Content Changes screen, filtered to the posts one author changed, with a side-by-side diff.
 
 == Changelog ==
+
+= 1.2.0 =
+
+* New Content Changes screen under Dashboard, with side-by-side diffs, filters for period, content type and author, grouping and pagination. The dashboard widget links to it.
+* REST API: new `post_type`, `author` and `split_view` parameters, and `post_type`, `type` and `group_label` fields on each change.
 
 = 1.0.0 =
 

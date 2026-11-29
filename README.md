@@ -29,7 +29,7 @@ Only pages are included by default. Other post types can be added in the setting
 
 ## Who can see what
 
-The dashboard widget, email subscriptions, RSS feed and REST endpoint are limited to users who can edit one of the post types in the digest: `edit_pages` for pages, `edit_posts` for posts, and the matching capability for a custom post type. Each user then only sees changes to posts they are allowed to edit. The capabilities can be changed with the `revisions_digest_view_capability` filter, which receives the list and can return a single capability to require instead:
+The dashboard widget, Content Changes screen, email subscriptions, RSS feed and REST endpoint are limited to users who can edit one of the post types in the digest: `edit_pages` for pages, `edit_posts` for posts, and the matching capability for a custom post type. Each user then only sees changes to posts they are allowed to edit. The capabilities can be changed with the `revisions_digest_view_capability` filter, which receives the list and can return a single capability to require instead:
 
 ```php
 add_filter( 'revisions_digest_view_capability', function () {
@@ -51,6 +51,7 @@ Custom code that shows a digest to a user should pass it through `Digest::filter
 | Channel | Where | Who can use it |
 | --- | --- | --- |
 | Dashboard widget | **Dashboard → Recent Changes** | Users who can edit the digest's post types, for the posts they can edit |
+| Content Changes screen | **Dashboard → Content Changes** | Users who can edit the digest's post types, for the posts they can edit |
 | Email | Subscribe from the dashboard widget | Users who can edit the digest's post types, for the posts they can edit |
 | RSS feed | `/feed/revisions-digest/` once enabled | Logged in users who can edit the digest's post types, for the posts they can edit |
 | REST API | `GET /wp-json/revisions-digest/v1/digest` | Logged in users who can edit the digest's post types, for the posts they can edit |
@@ -59,7 +60,22 @@ Custom code that shows a digest to a user should pass it through `Digest::filter
 
 ### Dashboard widget
 
-The **Recent Changes** widget lists each changed post with a link to view it and a link to edit it. Expand an entry to see the diff. The **Today**, **This Week** and **This Month** buttons switch the period without reloading the page.
+The **Recent Changes** widget lists each changed post with a link to view it and a link to edit it. Expand an entry to see the diff. The **Today**, **This Week** and **This Month** buttons switch the period without reloading the page. **View all changes** opens the Content Changes screen for the period the widget shows.
+
+### Content Changes screen
+
+**Dashboard → Content Changes** shows the whole digest on one page, with room for the diffs.
+
+<img src=".wordpress-org/screenshot-3.png" alt="The Content Changes screen filtered to posts changed by one author, with a side-by-side diff of a post's title and content." width="640">
+
+- **Period**, **Content type** and **Author** narrow the list. The author choices are everyone with a change in the period that you can see.
+- **Group by** groups the changes by date, author or terms.
+- **Side by side** shows the before and after text in two columns, like the revisions screen. Turn it off for a single column.
+- Ten changes per page, with first, previous, next and last page buttons. Change the number with the `revisions_digest_screen_per_page` filter (1 to 100).
+- The filters are kept in the URL (`period`, `content_type`, `changed_by`, `group_by`, `split`, `paged`), so a view can be bookmarked or shared, and the browser's back button steps back through them.
+- The result count and page are announced to screen readers when the results load, and focus moves to the results heading when you change page.
+
+The screen uses the same capability check as the widget, and reads its data from the [REST API](#rest-api). It needs JavaScript.
 
 ### Email
 
@@ -82,6 +98,7 @@ Enable the feed under **Settings → Reading → Revisions Digest RSS Feed**. Th
 
 ```
 GET /wp-json/revisions-digest/v1/digest?period=week&group_by=post&page=1&per_page=10
+GET /wp-json/revisions-digest/v1/digest?post_type=post&author=3&split_view=true
 ```
 
 | Parameter | Values | Default |
@@ -90,8 +107,13 @@ GET /wp-json/revisions-digest/v1/digest?period=week&group_by=post&page=1&per_pag
 | `group_by` | `post`, `date`, `user`, `taxonomy` | `post` |
 | `page` | 1 or higher | `1` |
 | `per_page` | 1 to 100 | `10` |
+| `post_type` | One or more of the digest's post types, as a list or comma-separated | all |
+| `author` | One or more user IDs; a change matches when any of its authors is listed | all |
+| `split_view` | `true` renders the diffs with before and after columns | `false` |
 
-The response holds `period`, `group_by`, `count` and a `changes` array. Each change has `post_id`, `post_title`, `post_url`, `edit_url`, `authors`, `time_ago`, `modified_gmt` and the rendered diffs (`rendered`, `title_rendered`, `excerpt_rendered`). `time_ago` is a translated relative time for the latest change, eg. "3 hours ago", computed for each response; it is an empty string when the date is unknown. `modified_gmt` is the date of that change in GMT, without a timezone offset (eg. `2026-11-29T15:04:05`), or `null` when unknown. `post_url` and `edit_url` are `null` when there is no URL to give, eg. for a post that no longer exists. `post_title` is the rendered title, like `title.rendered` in the core REST API: it may contain HTML entities and markup, so escape it before inserting it as HTML. Totals are in the `X-WP-Total` and `X-WP-TotalPages` headers. Requests must be authenticated as a user who can edit the digest's post types.
+The `post_type` and `author` filters apply before pagination, so `X-WP-Total` counts the matching changes. An unknown post type or a user ID below 1 is rejected with a `400` error.
+
+The response holds `period`, `group_by`, `split_view`, `count`, an `authors` array and a `changes` array. `authors` lists everyone with a change in the period that the current user can see, before the `post_type` and `author` filters apply, as `id` and `display_name`. Each change has `post_id`, `post_title`, `post_type`, `type` (`modified`, `added` or `removed`), `post_url`, `edit_url`, `authors`, `time_ago`, `modified_gmt` and the rendered diffs (`rendered`, `title_rendered`, `excerpt_rendered`). When the results are grouped, each change also has `group`, the group key, and `group_label`, a readable name for it: a formatted date, an author's name, or the term names. `time_ago` is a translated relative time for the latest change, eg. "3 hours ago", computed for each response; it is an empty string when the date is unknown. `modified_gmt` is the date of that change in GMT, without a timezone offset (eg. `2026-11-29T15:04:05`), or `null` when unknown. `post_url` and `edit_url` are `null` when there is no URL to give, eg. for a post that no longer exists. `post_title` is the rendered title, like `title.rendered` in the core REST API: it may contain HTML entities and markup, so escape it before inserting it as HTML. Totals are in the `X-WP-Total` and `X-WP-TotalPages` headers. Requests must be authenticated as a user who can edit the digest's post types.
 
 ### WP-CLI
 
@@ -228,7 +250,8 @@ $changes = \RevisionsDigest\get_digest_with_descriptions( Digest::PERIOD_WEEK, D
 | `revisions_digest_cache_ttl` | Change how long a digest is cached, in seconds. Return `0` to turn caching off. |
 | `revisions_digest_webhook_payload` | Change the JSON body sent to webhooks. |
 | `revisions_digest_pre_resolve_webhook_host` | Short-circuit the plugin's own DNS lookup when checking a webhook host. Core's URL validation still does its own lookup; if that fails for a host this filter resolved to a public address, the URL is kept as unresolved. Mostly useful in tests. |
-| `revisions_digest_view_capability` | Change the capabilities that allow seeing the widget, RSS feed and REST endpoint. Default: the `edit_posts` capability of each post type in the digest. |
+| `revisions_digest_view_capability` | Change the capabilities that allow seeing the widget, Content Changes screen, RSS feed and REST endpoint. Default: the `edit_posts` capability of each post type in the digest. |
+| `revisions_digest_screen_per_page` | Change the number of changes per page on the Content Changes screen. Default `10`, between 1 and 100. |
 
 ## Requirements
 
