@@ -102,21 +102,7 @@ class REST_Controller extends WP_REST_Controller {
 		$all_changes = Digest::filter_for_user( $digest->get_changes() );
 
 		// Flatten grouped results into a flat list for pagination.
-		// Non-default group_by modes return associative arrays of arrays.
-		$flat_changes = [];
-		foreach ( $all_changes as $key => $value ) {
-			if ( isset( $value['post_id'] ) ) {
-				// Already a flat change item.
-				$flat_changes[] = $value;
-			} else {
-				// Grouped bucket — merge individual changes, tagging with group key.
-				foreach ( $value as $change ) {
-					// PHP turns numeric array keys (a user ID, a numeric term name) into ints.
-					$change['group'] = (string) $key;
-					$flat_changes[]  = $change;
-				}
-			}
-		}
+		$flat_changes = Change_Formatter::flatten( $all_changes );
 
 		// Collected before the filters apply, so the author choices stay put once one is picked.
 		$period_authors = $this->get_authors_for_response( $flat_changes );
@@ -131,48 +117,12 @@ class REST_Controller extends WP_REST_Controller {
 		$response_data = [];
 
 		foreach ( $changes as $change ) {
-			$diffstat = get_change_diffstat( $change );
-
-			// False when the post was deleted while its cached entry is still served.
-			$post_url = get_permalink( $change['post_id'] );
-
-			// Empty for added and removed entries, and when the user cannot edit the post.
-			$revision_url = get_change_revision_url( $change );
+			$item = Change_Formatter::format( $change, $group_by );
 
 			// Only the page being returned is rendered again, not the whole period.
 			$diffs = $split_view ? $digest->render_change_diffs( $change, true ) : null;
-			if ( null === $diffs ) {
-				$diffs = [
-					'rendered'         => $change['rendered'],
-					'title_rendered'   => $change['title_rendered'] ?? '',
-					'excerpt_rendered' => $change['excerpt_rendered'] ?? '',
-				];
-			}
-
-			$post_type = get_post_type( $change['post_id'] );
-
-			$item = [
-				'post_id'          => $change['post_id'],
-				'type'             => $change['type'] ?? 'modified',
-				'post_title'       => get_the_title( $change['post_id'] ),
-				'post_type'        => false === $post_type ? null : $post_type,
-				'post_url'         => false === $post_url ? null : $post_url,
-				'edit_url'         => get_edit_post_link( $change['post_id'], 'raw' ),
-				'revision_url'     => '' === $revision_url ? null : $revision_url,
-				'rendered'         => $diffs['rendered'],
-				'diff_format'      => $change['diff_format'] ?? 'lines',
-				'title_rendered'   => $diffs['title_rendered'],
-				'excerpt_rendered' => $diffs['excerpt_rendered'],
-				'lines_added'      => $diffstat['added'],
-				'lines_removed'    => $diffstat['removed'],
-				'authors'          => $this->get_authors_for_response( [ $change ] ),
-				'time_ago'         => get_change_time_ago( $change ),
-				'modified_gmt'     => $this->get_modified_gmt_for_response( $change ),
-			];
-
-			if ( isset( $change['group'] ) ) {
-				$item['group']       = $change['group'];
-				$item['group_label'] = $this->get_group_label( $group_by, $change['group'] );
+			if ( null !== $diffs ) {
+				$item = array_merge( $item, $diffs );
 			}
 
 			$response_data[] = $item;
@@ -267,66 +217,6 @@ class REST_Controller extends WP_REST_Controller {
 	}
 
 	/**
-	 * Get the site's date format.
-	 *
-	 * @since 1.2.0
-	 *
-	 * @return string The date format, or a default when the option is not a string.
-	 */
-	private function get_date_format(): string {
-		$format = get_option( 'date_format' );
-
-		return is_string( $format ) && '' !== $format ? $format : 'F j, Y';
-	}
-
-	/**
-	 * Get a readable name for a group key.
-	 *
-	 * @since 1.2.0
-	 *
-	 * @param string $group_by The grouping method.
-	 * @param string $group    The group key: a date, a user ID or a list of term names.
-	 * @return string The group's name.
-	 */
-	private function get_group_label( string $group_by, string $group ): string {
-		switch ( $group_by ) {
-			case Digest::GROUP_BY_DATE:
-				$label = '' === $group ? '' : mysql2date( $this->get_date_format(), $group . ' 00:00:00' );
-
-				return is_string( $label ) && '' !== $label ? $label : __( 'Unknown date', 'revisions-digest' );
-
-			case Digest::GROUP_BY_USER:
-				$names = Digest::get_author_names( [ (int) $group ] );
-
-				return $names[ (int) $group ] ?? __( 'Unknown author', 'revisions-digest' );
-
-			case Digest::GROUP_BY_TAXONOMY:
-				return 'uncategorized' === $group ? __( 'No terms', 'revisions-digest' ) : $group;
-
-			default:
-				return $group;
-		}
-	}
-
-	/**
-	 * Get a change's date in the format used by REST API responses.
-	 *
-	 * @since 1.1.0
-	 *
-	 * @param array<mixed> $change A change entry from the digest.
-	 * @return string|null GMT date without a timezone offset, or null when unknown.
-	 */
-	private function get_modified_gmt_for_response( array $change ): ?string {
-		$modified_gmt = get_change_modified_gmt( $change );
-
-		if ( '' === $modified_gmt ) {
-			return null;
-		}
-
-		return mysql_to_rfc3339( $modified_gmt );
-	}
-
-	/**
 	 * Get the schema for the digest response.
 	 *
 	 * @since 1.1.0
@@ -380,102 +270,7 @@ class REST_Controller extends WP_REST_Controller {
 					'type'        => 'array',
 					'context'     => [ 'view' ],
 					'readonly'    => true,
-					'items'       => [
-						'type'       => 'object',
-						'properties' => [
-							'post_id'          => [
-								'description' => __( 'ID of the changed post.', 'revisions-digest' ),
-								'type'        => 'integer',
-							],
-							'type'             => [
-								'description' => __( 'Kind of change: an edit, newly published content, or content moved to the trash.', 'revisions-digest' ),
-								'type'        => 'string',
-								'enum'        => [ 'modified', 'added', 'removed' ],
-							],
-							'post_title'       => [
-								'description' => __( 'Title of the changed post.', 'revisions-digest' ),
-								'type'        => 'string',
-							],
-							'post_type'        => [
-								'description' => __( 'Post type of the changed post, or null if it no longer exists.', 'revisions-digest' ),
-								'type'        => [ 'string', 'null' ],
-							],
-							'post_url'         => [
-								'description' => __( 'URL of the changed post, or null if it no longer exists.', 'revisions-digest' ),
-								'type'        => [ 'string', 'null' ],
-								'format'      => 'uri',
-							],
-							'edit_url'         => [
-								'description' => __( 'URL to edit the post, if the current user can.', 'revisions-digest' ),
-								'type'        => [ 'string', 'null' ],
-								'format'      => 'uri',
-							],
-							'revision_url'     => [
-								'description' => __( 'URL of the revisions screen comparing the changes in the period, if the current user can edit the post.', 'revisions-digest' ),
-								'type'        => [ 'string', 'null' ],
-								'format'      => 'uri',
-							],
-							'rendered'         => [
-								'description' => __( 'Rendered diff of the post content.', 'revisions-digest' ),
-								'type'        => 'string',
-							],
-							'diff_format'      => [
-								'description' => __( 'How the content diff was made: "blocks" for the block diff, "lines" for the line diff of the raw content.', 'revisions-digest' ),
-								'type'        => 'string',
-								'enum'        => [ 'blocks', 'lines' ],
-							],
-							'title_rendered'   => [
-								'description' => __( 'Rendered diff of the post title.', 'revisions-digest' ),
-								'type'        => 'string',
-							],
-							'excerpt_rendered' => [
-								'description' => __( 'Rendered diff of the post excerpt.', 'revisions-digest' ),
-								'type'        => 'string',
-							],
-							'lines_added'      => [
-								'description' => __( 'Lines added across the content, title and excerpt.', 'revisions-digest' ),
-								'type'        => 'integer',
-								'minimum'     => 0,
-							],
-							'lines_removed'    => [
-								'description' => __( 'Lines removed across the content, title and excerpt.', 'revisions-digest' ),
-								'type'        => 'integer',
-								'minimum'     => 0,
-							],
-							'authors'          => [
-								'description' => __( 'Authors of the changes.', 'revisions-digest' ),
-								'type'        => 'array',
-								'items'       => [
-									'type'       => 'object',
-									'properties' => [
-										'id'           => [
-											'type' => 'integer',
-										],
-										'display_name' => [
-											'type' => 'string',
-										],
-									],
-								],
-							],
-							'time_ago'         => [
-								'description' => __( 'Translated relative time of the latest change, eg. "3 hours ago". Empty when unknown.', 'revisions-digest' ),
-								'type'        => 'string',
-							],
-							'modified_gmt'     => [
-								'description' => __( 'Date of the latest change, as GMT.', 'revisions-digest' ),
-								'type'        => [ 'string', 'null' ],
-								'format'      => 'date-time',
-							],
-							'group'            => [
-								'description' => __( 'Group the change belongs to, when the results are grouped.', 'revisions-digest' ),
-								'type'        => 'string',
-							],
-							'group_label'      => [
-								'description' => __( 'Readable name of the group, when the results are grouped.', 'revisions-digest' ),
-								'type'        => 'string',
-							],
-						],
-					],
+					'items'       => Change_Formatter::get_item_schema(),
 				],
 				'count'      => [
 					'description' => __( 'Number of changes in this page of results.', 'revisions-digest' ),
