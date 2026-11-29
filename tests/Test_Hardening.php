@@ -362,4 +362,45 @@ class Test_Hardening extends TestCase {
 	public function test_post_types_setting_defaults_for_non_array(): void {
 		$this->assertSame( [ 'page' ], \RevisionsDigest\sanitize_post_types_setting( 'page' ) );
 	}
+
+	/**
+	 * Make webhook host lookups return a fixed answer instead of using DNS.
+	 *
+	 * @param array<string, string|false> $map Host to IPv4 address, or false for a failed lookup.
+	 */
+	private function stub_webhook_dns( array $map ): void {
+		add_filter(
+			'revisions_digest_pre_resolve_webhook_host',
+			static function ( $ip, string $host ) use ( $map ) {
+				return array_key_exists( $host, $map ) ? $map[ $host ] : $ip;
+			},
+			10,
+			2
+		);
+	}
+
+	public function test_webhook_setting_keeps_url_when_dns_lookup_fails(): void {
+		$this->stub_webhook_dns( [ 'hooks.example.test' => false ] );
+
+		$this->assertSame(
+			[ 'https://hooks.example.test/services/AAA' ],
+			\RevisionsDigest\sanitize_webhook_urls_setting( 'https://hooks.example.test/services/AAA' )
+		);
+		$this->assertSame(
+			'unresolved',
+			\RevisionsDigest\get_webhook_url_status( 'https://hooks.example.test/services/AAA' )
+		);
+	}
+
+	public function test_webhook_setting_drops_host_that_resolves_to_private_address(): void {
+		$this->stub_webhook_dns( [ 'intranet.example.test' => '10.0.0.5' ] );
+
+		$this->assertSame( [], \RevisionsDigest\sanitize_webhook_urls_setting( 'https://intranet.example.test/hook' ) );
+		$this->assertSame( 'unsafe', \RevisionsDigest\get_webhook_url_status( 'https://intranet.example.test/hook' ) );
+	}
+
+	public function test_webhook_url_status_for_ip_literals(): void {
+		$this->assertSame( 'safe', \RevisionsDigest\get_webhook_url_status( 'https://93.184.216.34/hook' ) );
+		$this->assertSame( 'unsafe', \RevisionsDigest\get_webhook_url_status( 'http://127.0.0.1/hook' ) );
+	}
 }

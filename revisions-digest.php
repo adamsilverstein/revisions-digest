@@ -855,34 +855,108 @@ function webhook_due( int $last_sent, string $period ): bool {
  * Sanitize the webhook URLs setting.
  *
  * Accepts a newline/comma separated string (or array) and keeps only
- * http(s) URLs that the HTTP API considers safe to request, which excludes
- * loopback, private and link-local hosts.
+ * http(s) URLs. URLs whose host is a loopback, private or link-local address
+ * are dropped. A URL whose host cannot be resolved right now is kept, since
+ * a DNS outage while saving must not delete a working webhook; delivery
+ * checks the host again.
  *
  * @param mixed $value The submitted value.
  * @return string[] Sanitized list of webhook URLs.
  */
 function sanitize_webhook_urls_setting( $value ): array {
-	$urls = parse_webhook_urls( $value );
-	$safe = [];
-	foreach ( $urls as $url ) {
-		if ( false !== wp_http_validate_url( $url ) ) {
-			$safe[] = $url;
+	$kept       = [];
+	$rejected   = false;
+	$unresolved = false;
+
+	foreach ( parse_webhook_urls( $value ) as $url ) {
+		$status = get_webhook_url_status( $url );
+
+		if ( 'unsafe' === $status ) {
+			$rejected = true;
+			continue;
+		}
+
+		if ( 'unresolved' === $status ) {
+			$unresolved = true;
+		}
+
+		$kept[] = $url;
+	}
+
+	// The callback can run twice for a new option, so only report once.
+	if ( function_exists( 'add_settings_error' ) && ! get_settings_errors( 'revisions_digest_webhook_urls' ) ) {
+		if ( $rejected ) {
+			add_settings_error(
+				'revisions_digest_webhook_urls',
+				'revisions_digest_webhook_urls_rejected',
+				__( 'One or more webhook URLs were not saved because they point to a local or private address, or use a port that is not allowed.', 'revisions-digest' )
+			);
+		}
+
+		if ( $unresolved ) {
+			add_settings_error(
+				'revisions_digest_webhook_urls',
+				'revisions_digest_webhook_urls_unresolved',
+				__( 'The host of one or more webhook URLs could not be resolved. They were saved, but check them for typos.', 'revisions-digest' ),
+				'warning'
+			);
 		}
 	}
 
-	if (
-		count( $safe ) < count( $urls )
-		&& function_exists( 'add_settings_error' )
-		&& ! get_settings_errors( 'revisions_digest_webhook_urls' )
-	) {
-		add_settings_error(
-			'revisions_digest_webhook_urls',
-			'revisions_digest_webhook_urls_rejected',
-			__( 'One or more webhook URLs were not saved because they do not point to a reachable public host.', 'revisions-digest' )
-		);
+	return $kept;
+}
+
+/**
+ * Resolve a webhook host to an IPv4 address.
+ *
+ * @since 1.0.0
+ *
+ * @param string $host Host name or IPv4 literal.
+ * @return string|false The address, or false when the lookup fails.
+ */
+function resolve_webhook_host( string $host ) {
+	if ( false !== filter_var( $host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 ) ) {
+		return $host;
 	}
 
-	return $safe;
+	/**
+	 * Short-circuits the DNS lookup for a webhook host.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param string|false|null $ip   An IPv4 address, false for a failed lookup, or null to use DNS.
+	 * @param string            $host The host being resolved.
+	 */
+	$pre = apply_filters( 'revisions_digest_pre_resolve_webhook_host', null, $host );
+	if ( null !== $pre ) {
+		return is_string( $pre ) ? $pre : false;
+	}
+
+	$ip = gethostbyname( $host );
+
+	// gethostbyname() returns the host unchanged when the lookup fails.
+	return $ip === $host ? false : $ip;
+}
+
+/**
+ * Classify a webhook URL by where its host points.
+ *
+ * @since 1.0.0
+ *
+ * @param string $url An http(s) URL.
+ * @return string 'safe', 'unsafe', or 'unresolved' when the host lookup failed.
+ */
+function get_webhook_url_status( string $url ): string {
+	$host = wp_parse_url( $url, PHP_URL_HOST );
+	if ( ! is_string( $host ) || '' === $host ) {
+		return 'unsafe';
+	}
+
+	if ( false === resolve_webhook_host( trim( $host, '.' ) ) ) {
+		return 'unresolved';
+	}
+
+	return false === wp_http_validate_url( $url ) ? 'unsafe' : 'safe';
 }
 
 /**
