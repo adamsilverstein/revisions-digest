@@ -1405,4 +1405,25 @@ class Test_Subscription_Security extends TestCase {
 		$this->assertSame( '1', $this->get_option_row( 'revisions_digest_testXuser_1' ) );
 		$this->assertSame( '1', $this->get_option_row( 'unrelated_old_timestamp' ) );
 	}
+
+	public function test_uncached_digest_restores_the_cache_when_computing_fails(): void {
+		add_filter(
+			'revisions_digest_cache_ttl',
+			static function (): int {
+				throw new \RuntimeException( 'Digest failed.' );
+			}
+		);
+
+		try {
+			\RevisionsDigest\get_digest_changes_since( time() - DAY_IN_SECONDS, false );
+			$this->fail( 'The digest should have thrown.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 'Digest failed.', $e->getMessage() );
+		}
+
+		$this->assertFalse(
+			has_filter( 'revisions_digest_cache_ttl', '__return_zero' ),
+			'The filter that turns the cache off must not outlive the call.'
+		);
+	}
 }

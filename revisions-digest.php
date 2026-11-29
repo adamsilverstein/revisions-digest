@@ -1891,10 +1891,13 @@ function get_digest_changes_since( int $timestamp, bool $use_cache = true ): arr
 	}
 
 	add_filter( 'revisions_digest_cache_ttl', '__return_zero', PHP_INT_MAX );
-	$changes = $digest->get_changes();
-	remove_filter( 'revisions_digest_cache_ttl', '__return_zero', PHP_INT_MAX );
 
-	return $changes;
+	try {
+		return $digest->get_changes();
+	} finally {
+		// Turn the cache back on even if computing the digest throws.
+		remove_filter( 'revisions_digest_cache_ttl', '__return_zero', PHP_INT_MAX );
+	}
 }
 
 /**
