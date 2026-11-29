@@ -14,7 +14,6 @@
 	const {
 		createElement: el,
 		Fragment,
-		RawHTML,
 		useState,
 		useEffect,
 		useRef,
@@ -176,7 +175,7 @@
 				{ className: props.splitView ? 'diff is-split-view' : 'diff' },
 				header,
 				// Rows rendered by WP_Text_Diff_Renderer_Table, which escapes the content.
-				el(RawHTML, { tagName: 'tbody' }, props.html)
+				el('tbody', { dangerouslySetInnerHTML: { __html: props.html } })
 			)
 		);
 	}
@@ -206,8 +205,12 @@
 				__('Changed by %s', 'revisions-digest'),
 				formatAuthorList(names)
 			);
+		} else if ('added' === change.type) {
+			summary = __('New content', 'revisions-digest');
+		} else if ('removed' === change.type) {
+			summary = __('Removed content', 'revisions-digest');
 		} else {
-			summary = __('Changed', 'revisions-digest');
+			summary = __('View changes', 'revisions-digest');
 		}
 
 		let status = null;
