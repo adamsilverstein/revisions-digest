@@ -107,6 +107,7 @@ final class Change_Formatter {
 
 		$item = [
 			'post_id'          => $change['post_id'],
+			'type'             => $change['type'] ?? 'modified',
 			'post_title'       => get_the_title( $post_id ),
 			'post_url'         => false === $post_url ? null : $post_url,
 			'edit_url'         => get_edit_post_link( $post_id, 'raw' ),
@@ -161,6 +162,11 @@ final class Change_Formatter {
 				'post_id'          => [
 					'description' => __( 'ID of the changed post.', 'revisions-digest' ),
 					'type'        => 'integer',
+				],
+				'type'             => [
+					'description' => __( 'Kind of change: an edit, newly published content, or content moved to the trash.', 'revisions-digest' ),
+					'type'        => 'string',
+					'enum'        => [ 'modified', 'added', 'removed' ],
 				],
 				'post_title'       => [
 					'description' => __( 'Title of the changed post.', 'revisions-digest' ),

@@ -340,6 +340,7 @@ class Test_REST_Controller extends TestCase {
 
 		$item = [
 			'post_id'          => $change['post_id'],
+			'type'             => $change['type'] ?? 'modified',
 			'post_title'       => get_the_title( $change['post_id'] ),
 			'post_url'         => false === $post_url ? null : $post_url,
 			'edit_url'         => get_edit_post_link( $change['post_id'], 'raw' ),
@@ -417,6 +418,7 @@ class Test_REST_Controller extends TestCase {
 		$this->assertSame(
 			[
 				'post_id',
+				'type',
 				'post_title',
 				'post_url',
 				'edit_url',
@@ -462,5 +464,35 @@ class Test_REST_Controller extends TestCase {
 		);
 
 		$this->assertSame( [ self::$editor_id ], array_column( $item['authors'], 'id' ) );
+	}
+
+	/**
+	 * Each change says what kind of change it is, so the widget can describe it.
+	 */
+	public function test_changes_include_their_type(): void {
+		$added   = self::post_factory( [ 'post_title' => 'Brand New' ] );
+		$removed = self::post_factory(
+			[
+				'post_title' => 'Going Away',
+				'post_date'  => gmdate( 'Y-m-d H:i:s', strtotime( '-2 months' ) ),
+			]
+		);
+		wp_trash_post( $removed->ID );
+		$edited = self::post_factory(
+			[
+				'post_content' => 'Before.',
+				'post_date'    => gmdate( 'Y-m-d H:i:s', strtotime( '-2 months' ) ),
+			]
+		);
+		wp_update_post( [ 'ID' => $edited->ID, 'post_content' => 'After.' ] );
+		Digest::flush_cache();
+
+		wp_set_current_user( self::$editor_id );
+		$data  = $this->server->dispatch( new WP_REST_Request( 'GET', '/revisions-digest/v1/digest' ) )->get_data();
+		$types = wp_list_pluck( $data['changes'], 'type', 'post_id' );
+
+		$this->assertSame( 'added', $types[ $added->ID ] ?? null );
+		$this->assertSame( 'removed', $types[ $removed->ID ] ?? null );
+		$this->assertSame( 'modified', $types[ $edited->ID ] ?? null );
 	}
 }
