@@ -215,6 +215,21 @@ class Test_Ordering extends TestCase {
 		$this->assertSame( [ $removed, $edited, $second, $first ], wp_list_pluck( $changes, 'post_id' ) );
 	}
 
+	public function test_recent_edit_is_not_crowded_out_by_newer_posts(): void {
+		// More newly published pages than a single query page returns.
+		$per_page = (int) get_option( 'posts_per_page' );
+		for ( $i = 0; $i < $per_page; $i++ ) {
+			$this->create_added_page( strtotime( '-3 days' ) );
+		}
+		$old_page = $this->create_edited_page( strtotime( '-2 years' ), strtotime( '-1 hour' ) );
+
+		$changes = ( new Digest() )->get_changes();
+
+		$this->assertNotEmpty( $changes );
+		$this->assertSame( $old_page, $changes[0]['post_id'] );
+		$this->assertSame( 'modified', $changes[0]['type'] );
+	}
+
 	public function test_grouped_by_date_lists_most_recent_group_first(): void {
 		$this->create_mixed_changes();
 
