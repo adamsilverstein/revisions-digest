@@ -1224,12 +1224,17 @@ function get_webhook_failures(): array {
 
 	$failures = [];
 	foreach ( $stored as $url => $failure ) {
-		if ( is_string( $url ) && is_array( $failure ) ) {
-			$failures[ $url ] = [
-				'time'    => (int) ( $failure['time'] ?? 0 ),
-				'message' => (string) ( $failure['message'] ?? '' ),
-			];
+		if ( ! is_string( $url ) || ! is_array( $failure ) ) {
+			continue;
 		}
+
+		$time    = $failure['time'] ?? 0;
+		$message = $failure['message'] ?? '';
+
+		$failures[ $url ] = [
+			'time'    => is_numeric( $time ) ? (int) $time : 0,
+			'message' => is_string( $message ) ? $message : '',
+		];
 	}
 
 	return $failures;
@@ -1877,7 +1882,10 @@ function render_webhook_urls_setting(): void {
 	</label>
 	<p class="description"><?php esc_html_e( 'One http(s) URL per line. Each digest period a JSON summary (Slack-compatible) is POSTed to these URLs. Leave empty to disable.', 'revisions-digest' ); ?></p>
 	<?php
-	$failures = get_webhook_failures();
+	$failures    = get_webhook_failures();
+	$date_format = get_option( 'date_format' );
+	$time_format = get_option( 'time_format' );
+	$format      = ( is_string( $date_format ) ? $date_format : 'Y-m-d' ) . ' ' . ( is_string( $time_format ) ? $time_format : 'H:i' );
 	foreach ( $urls as $url ) {
 		if ( ! isset( $failures[ $url ] ) ) {
 			continue;
@@ -1890,7 +1898,7 @@ function render_webhook_urls_setting(): void {
 					/* translators: 1: Webhook URL, 2: Date and time, 3: Error message. */
 					__( 'The last delivery to %1$s failed on %2$s: %3$s', 'revisions-digest' ),
 					$url,
-					wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $failures[ $url ]['time'] ),
+					wp_date( $format, $failures[ $url ]['time'] ),
 					$failures[ $url ]['message']
 				)
 			)
