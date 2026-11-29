@@ -66,7 +66,7 @@ The dashboard widget is shown to every user who can open the dashboard. Email su
 
 = Who can receive the digest by email? =
 
-Users who can edit posts can subscribe their own account email address, up to 5 subscriptions each. Administrators can subscribe any address, and can see and manage every subscription. A subscription is removed when its owner is deleted, removed from the site, or can no longer edit posts. The unsubscribe link in each email opens a page asking you to confirm.
+Users who can edit posts can subscribe their own account email address, up to 5 subscriptions each, and the digest follows that address if they change it. Administrators can subscribe any address, and can see and manage every subscription. A subscription is paused while its owner cannot edit posts, and removed when the owner is deleted or removed from the site. The unsubscribe link in each email opens a page asking you to confirm.
 
 = Emails are not arriving. What should I check? =
 
