@@ -358,6 +358,7 @@
 				el(
 					'div',
 					{ className: 'revisions-digest-screen-actions' },
+					el(ReviewButton, { change, title }),
 					change.revision_url
 						? el(
 								Button,
@@ -410,8 +411,134 @@
 						splitView: section[2],
 						level: props.level + 1,
 					});
+				}),
+				el(MetaChanges, {
+					changes: change.meta_changes,
+					level: props.level + 1,
 				})
 			)
+		);
+	}
+
+	/**
+	 * Term, featured image and custom field changes, to match
+	 * Meta_Changes::render_html() in PHP.
+	 *
+	 * @param {Object} props         Component props.
+	 * @param {Array}  props.changes Changes from the REST response.
+	 * @param {number} props.level   Heading level.
+	 * @return {Element|null} The list, or null when there are none.
+	 */
+	function MetaChanges(props) {
+		if (!Array.isArray(props.changes) || props.changes.length === 0) {
+			return null;
+		}
+
+		return el(
+			'div',
+			{ className: 'revisions-digest-screen-meta-changes' },
+			el(
+				'h' + props.level,
+				null,
+				__('Terms, featured image and fields', 'revisions-digest')
+			),
+			el(
+				'ul',
+				{ className: 'revisions-digest-meta-changes' },
+				props.changes.map(function (metaChange, index) {
+					return el(
+						'li',
+						{ key: index },
+						el('strong', null, metaChange.label + ':'),
+						' ',
+						metaChange.description
+					);
+				})
+			)
+		);
+	}
+
+	/**
+	 * Button that marks a change reviewed or not reviewed for the current user.
+	 *
+	 * The screen lists every change, reviewed or not, so marking only changes
+	 * the button. Hiding reviewed changes is left to the dashboard widget.
+	 *
+	 * @param {Object} props        Component props.
+	 * @param {Object} props.change Change from the REST response.
+	 * @param {string} props.title  Decoded post title, for screen readers.
+	 * @return {Element|null} The button, or null when the change cannot be marked.
+	 */
+	function ReviewButton(props) {
+		const change = props.change;
+		const [reviewed, setReviewed] = useState(!!change.reviewed);
+		const [busy, setBusy] = useState(false);
+
+		// A new response can bring a new key or state for the same post.
+		useEffect(
+			function () {
+				setReviewed(!!change.reviewed);
+			},
+			[change.review_key, change.reviewed]
+		);
+
+		if (!change.review_key) {
+			return null;
+		}
+
+		function onClick() {
+			if (busy) {
+				return;
+			}
+
+			const next = !reviewed;
+			setBusy(true);
+
+			wp.apiFetch({
+				path: 'revisions-digest/v1/reviewed',
+				method: 'POST',
+				data: {
+					post_id: change.post_id,
+					key: change.review_key,
+					reviewed: next,
+				},
+			})
+				.then(function () {
+					setReviewed(next);
+					speak(
+						next
+							? __('Marked reviewed.', 'revisions-digest')
+							: __('Marked not reviewed.', 'revisions-digest')
+					);
+				})
+				.catch(function (err) {
+					speak(
+						(err && err.message) ||
+							__(
+								'The change could not be marked.',
+								'revisions-digest'
+							),
+						'assertive'
+					);
+				})
+				.finally(function () {
+					setBusy(false);
+				});
+		}
+
+		return el(
+			Button,
+			{
+				variant: 'secondary',
+				size: 'compact',
+				className: 'revisions-digest-review-button',
+				'aria-disabled': busy,
+				onClick,
+			},
+			reviewed
+				? __('Mark not reviewed', 'revisions-digest')
+				: __('Mark reviewed', 'revisions-digest'),
+			el('span', { className: 'screen-reader-text' }, ': ' + props.title)
 		);
 	}
 

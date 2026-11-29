@@ -60,8 +60,16 @@ require_once __DIR__ . '/includes/class-change-formatter.php';
 // Include the per-subscription scope helpers.
 require_once __DIR__ . '/includes/subscription-scope.php';
 
+// Include term, featured image and custom field change tracking.
+require_once __DIR__ . '/includes/class-meta-changes.php';
+Meta_Changes::init();
+
 // Include the REST controller class.
 require_once __DIR__ . '/includes/class-rest-controller.php';
+
+// Include and hook the per-user reviewed state.
+require_once __DIR__ . '/includes/class-reviewed.php';
+Reviewed::init();
 
 // Include and register the full-page digest screen.
 require_once __DIR__ . '/includes/class-digest-screen.php';
@@ -236,7 +244,7 @@ function enqueue_dashboard_assets( string $hook_suffix ): void {
 	wp_enqueue_script(
 		'revisions-digest-widget',
 		$plugin_url . 'assets/js/widget.js',
-		[ 'wp-api-fetch', 'wp-i18n', 'utils' ],
+		[ 'wp-a11y', 'wp-api-fetch', 'wp-i18n', 'utils' ],
 		VERSION,
 		true
 	);
@@ -357,6 +365,12 @@ function widget( $no_idea, array $meta_box ): void {
 			]
 		)
 	);
+	$digest       = new Digest( get_configured_period(), Digest::GROUP_BY_POST, null, $mine ? [ 'mine' => get_current_user_id() ] : [] );
+	$changes      = Digest::filter_for_user( $digest->get_changes() );
+	$shown        = array_slice( $changes, 0, get_widget_limit() );
+
+	// Everything not shown: entries past the widget limit, plus what the digest left out.
+	$not_shown = count( $changes ) - count( $shown ) + $digest->get_omitted_count();
 	?>
 	<div class="revisions-digest-widget">
 		<div class="revisions-digest-period-selector">
@@ -378,6 +392,8 @@ function widget( $no_idea, array $meta_box ): void {
 			</label>
 		</p>
 
+		<?php Reviewed::render_widget_controls( Reviewed::count_reviewed( $shown ), count( $shown ), $not_shown ); ?>
+
 		<div class="revisions-digest-loading" style="display: none;">
 			<span class="spinner is-active"></span>
 			<span><?php esc_html_e( 'Loading...', 'revisions-digest' ); ?></span>
@@ -386,14 +402,7 @@ function widget( $no_idea, array $meta_box ): void {
 		<div class="revisions-digest-error" style="display: none;"></div>
 
 		<div class="revisions-digest-results">
-			<?php
-			$digest  = new Digest( get_configured_period(), Digest::GROUP_BY_POST, null, $mine ? [ 'mine' => get_current_user_id() ] : [] );
-			$changes = Digest::filter_for_user( $digest->get_changes() );
-			$shown   = array_slice( $changes, 0, get_widget_limit() );
-
-			// Everything not shown: entries past the widget limit, plus what the digest left out.
-			render_widget_content( $shown, count( $changes ) - count( $shown ) + $digest->get_omitted_count(), $mine );
-			?>
+			<?php render_widget_content( $shown, $not_shown, $mine ); ?>
 		</div>
 
 		<p class="revisions-digest-view-all">
@@ -630,7 +639,7 @@ function render_widget_content( array $changes, int $omitted = 0, bool $mine = f
 		echo '</p>';
 	} else {
 		foreach ( $changes as $change ) {
-			echo '<div class="activity-block">';
+			echo Reviewed::get_block_open_tag( $change ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 
 			// Either URL can be missing, eg. for a post deleted while its cached entry is still served.
 			$post_url     = get_permalink( $change['post_id'] );
@@ -661,6 +670,7 @@ function render_widget_content( array $changes, int $omitted = 0, bool $mine = f
 					esc_html__( 'Revisions', 'revisions-digest' )
 				);
 			}
+			echo Reviewed::get_button_html( $change ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 			echo '</h3>';
 
 			$diffstat       = get_change_diffstat( $change );
@@ -748,6 +758,8 @@ function render_widget_content( array $changes, int $omitted = 0, bool $mine = f
 				echo $change['rendered']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 				echo '</table>';
 			}
+
+			echo Meta_Changes::render_html( (array) ( $change['meta_changes'] ?? [] ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in render_html().
 
 			echo '</details>';
 			echo '</div>';
@@ -2597,6 +2609,8 @@ function get_email_content( array $changes, string $unsubscribe_url = '', int $o
 						<?php echo $change['rendered']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
 					</table>
 				<?php endif; ?>
+
+				<?php echo Meta_Changes::render_html( (array) ( $change['meta_changes'] ?? [] ), 'h3' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in render_html(). ?>
 			</div>
 		<?php endforeach; ?>
 	<?php endif; ?>

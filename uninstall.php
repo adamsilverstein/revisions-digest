@@ -13,7 +13,7 @@ namespace RevisionsDigest;
 defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 
 /**
- * Removes the plugin's options, post meta, cached digests and cron events from the current site.
+ * Removes the plugin's options, post and user meta, cached digests and cron events from the current site.
  *
  * @since 1.0.0
  */
@@ -50,8 +50,14 @@ function uninstall_site(): void {
 	// because the plugin's classes are not loaded during uninstall.
 	delete_post_meta_by_key( '_revisions_digest_public_revision' );
 
+	// Each user's reviewed entries, stored as a user option with this site's prefix.
+	delete_metadata( 'user', 0, $wpdb->get_blog_prefix() . 'revisions_digest_reviewed', '', true );
+
 	// Stored AI summaries.
 	delete_post_meta_by_key( '_revisions_digest_ai_summary' );
+
+	// Snapshots of terms, the featured image and tracked fields on revisions.
+	delete_post_meta_by_key( '_revisions_digest_snapshot' );
 
 	// Who published and who trashed each post, for "my content".
 	delete_post_meta_by_key( '_revisions_digest_published_by' );
