@@ -15,6 +15,7 @@
 	let loadingContainer = null;
 	let errorContainer = null;
 	let periodButtons = null;
+	let showReviewedInput = null;
 
 	/**
 	 * Initialize the widget.
@@ -29,6 +30,14 @@
 		loadingContainer = widget.querySelector('.revisions-digest-loading');
 		errorContainer = widget.querySelector('.revisions-digest-error');
 		periodButtons = widget.querySelectorAll('.revisions-digest-period-btn');
+		showReviewedInput = widget.querySelector(
+			'.revisions-digest-show-reviewed'
+		);
+
+		resultsContainer.addEventListener('click', onReviewClick);
+		if (showReviewedInput) {
+			showReviewedInput.addEventListener('change', syncReviewed);
+		}
 
 		// Set up event listeners for period buttons.
 		periodButtons.forEach(function (button) {
@@ -167,7 +176,7 @@
 		let html = '';
 
 		response.changes.forEach(function (change) {
-			html += '<div class="activity-block">';
+			html += getBlockOpenTag(change);
 			html += '<h3>';
 			if (change.post_url) {
 				html +=
@@ -195,6 +204,7 @@
 					escapeHtml(__('Revisions', 'revisions-digest')) +
 					'</a>';
 			}
+			html += getReviewButtonHtml(change);
 			html += '</h3>';
 
 			const added = change.lines_added || 0;
@@ -308,6 +318,209 @@
 		});
 
 		resultsContainer.innerHTML = html;
+		syncReviewed();
+	}
+
+	/**
+	 * Get the opening tag of an entry, carrying its review state.
+	 *
+	 * @param {Object} change Change from the REST response.
+	 * @return {string} Opening div tag.
+	 */
+	function getBlockOpenTag(change) {
+		if (!change.review_key) {
+			return '<div class="activity-block">';
+		}
+
+		return (
+			'<div class="activity-block' +
+			(change.reviewed ? ' is-reviewed' : '') +
+			'" data-post-id="' +
+			escapeHtml(String(change.post_id)) +
+			'" data-review-key="' +
+			escapeHtml(change.review_key) +
+			'">'
+		);
+	}
+
+	/**
+	 * Get the label of an entry's review button.
+	 *
+	 * @param {boolean} reviewed Whether the entry is marked reviewed.
+	 * @return {string} Button label.
+	 */
+	function getReviewButtonLabel(reviewed) {
+		return reviewed
+			? __('Mark not reviewed', 'revisions-digest')
+			: __('Mark reviewed', 'revisions-digest');
+	}
+
+	/**
+	 * Get the button that marks an entry reviewed or not reviewed.
+	 *
+	 * @param {Object} change Change from the REST response.
+	 * @return {string} Button markup with a leading space, or an empty string.
+	 */
+	function getReviewButtonHtml(change) {
+		if (!change.review_key) {
+			return '';
+		}
+
+		return (
+			' <button type="button" class="button-link revisions-digest-review-button">' +
+			escapeHtml(getReviewButtonLabel(!!change.reviewed)) +
+			'<span class="screen-reader-text">: ' +
+			escapeHtml(decodeEntities(change.post_title)) +
+			'</span></button>'
+		);
+	}
+
+	/**
+	 * Mark an entry reviewed or not reviewed when its button is clicked.
+	 *
+	 * @param {Event} event Click event.
+	 */
+	function onReviewClick(event) {
+		const button = event.target.closest('.revisions-digest-review-button');
+		if (!button || button.getAttribute('aria-disabled') === 'true') {
+			return;
+		}
+
+		const block = button.closest('.activity-block');
+		const reviewed = !block.classList.contains('is-reviewed');
+
+		// aria-disabled rather than disabled, so the button keeps focus.
+		button.setAttribute('aria-disabled', 'true');
+
+		wp.apiFetch({
+			path: 'revisions-digest/v1/reviewed',
+			method: 'POST',
+			data: {
+				post_id: parseInt(block.getAttribute('data-post-id'), 10),
+				key: block.getAttribute('data-review-key'),
+				reviewed,
+			},
+		})
+			.then(function () {
+				block.classList.toggle('is-reviewed', reviewed);
+				button.firstChild.textContent = getReviewButtonLabel(reviewed);
+
+				const hidden =
+					reviewed &&
+					!(showReviewedInput && showReviewedInput.checked);
+				if (hidden) {
+					moveFocusFrom(block);
+				}
+				syncReviewed();
+
+				let message = __('Marked not reviewed.', 'revisions-digest');
+				if (hidden) {
+					message = __(
+						'Marked reviewed and hidden.',
+						'revisions-digest'
+					);
+				} else if (reviewed) {
+					message = __('Marked reviewed.', 'revisions-digest');
+				}
+				speak(message);
+			})
+			.catch(function (error) {
+				speak(
+					error.message ||
+						__(
+							'The change could not be marked.',
+							'revisions-digest'
+						),
+					'assertive'
+				);
+			})
+			.finally(function () {
+				button.removeAttribute('aria-disabled');
+			});
+	}
+
+	/**
+	 * Move focus off an entry that is about to be hidden.
+	 *
+	 * Goes to the next visible entry's review button, then the previous one,
+	 * then the "show reviewed" toggle.
+	 *
+	 * @param {Element} block The entry being hidden.
+	 */
+	function moveFocusFrom(block) {
+		const isVisible = function (element) {
+			return (
+				element &&
+				element.classList.contains('activity-block') &&
+				!element.classList.contains('is-reviewed')
+			);
+		};
+
+		let target = block.nextElementSibling;
+		while (target && !isVisible(target)) {
+			target = target.nextElementSibling;
+		}
+		if (!target) {
+			target = block.previousElementSibling;
+			while (target && !isVisible(target)) {
+				target = target.previousElementSibling;
+			}
+		}
+
+		const button =
+			target && target.querySelector('.revisions-digest-review-button');
+		if (button) {
+			button.focus();
+		} else if (showReviewedInput) {
+			// The toggle is shown by syncReviewed(), which runs right after.
+			showReviewedInput.closest('p').hidden = false;
+			showReviewedInput.focus();
+		}
+	}
+
+	/**
+	 * Update the "show reviewed" toggle and the notice shown when every
+	 * entry is hidden. Entries themselves are shown and hidden by CSS.
+	 */
+	function syncReviewed() {
+		if (!showReviewedInput) {
+			return;
+		}
+
+		const blocks = resultsContainer.querySelectorAll('.activity-block');
+		const reviewed = resultsContainer.querySelectorAll(
+			'.activity-block.is-reviewed'
+		).length;
+
+		showReviewedInput.closest('p').hidden = reviewed === 0;
+		widget.querySelector('.revisions-digest-reviewed-label').textContent =
+			sprintf(
+				/* translators: %s: number of changes marked reviewed */
+				_n(
+					'Show %s reviewed change',
+					'Show %s reviewed changes',
+					reviewed,
+					'revisions-digest'
+				),
+				formatNumber(reviewed)
+			);
+		widget.querySelector('.revisions-digest-all-reviewed').hidden = !(
+			reviewed > 0 &&
+			reviewed === blocks.length &&
+			!showReviewedInput.checked
+		);
+	}
+
+	/**
+	 * Announce a message to screen readers.
+	 *
+	 * @param {string} message      Message.
+	 * @param {string} [politeness] 'polite' or 'assertive'.
+	 */
+	function speak(message, politeness) {
+		if (wp.a11y && wp.a11y.speak) {
+			wp.a11y.speak(message, politeness || 'polite');
+		}
 	}
 
 	/**

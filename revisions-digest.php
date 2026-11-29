@@ -56,6 +56,10 @@ require_once __DIR__ . '/includes/class-digest.php';
 // Include the REST controller class.
 require_once __DIR__ . '/includes/class-rest-controller.php';
 
+// Include and hook the per-user reviewed state.
+require_once __DIR__ . '/includes/class-reviewed.php';
+Reviewed::init();
+
 // Include and register the WP-CLI command.
 require_once __DIR__ . '/includes/class-cli-command.php';
 
@@ -206,7 +210,7 @@ function enqueue_dashboard_assets( string $hook_suffix ): void {
 	wp_enqueue_script(
 		'revisions-digest-widget',
 		$plugin_url . 'assets/js/widget.js',
-		[ 'wp-api-fetch', 'wp-i18n' ],
+		[ 'wp-a11y', 'wp-api-fetch', 'wp-i18n' ],
 		VERSION,
 		true
 	);
@@ -317,6 +321,7 @@ function get_change_revision_url( array $change ): string {
  * @return void
  */
 function widget( $no_idea, array $meta_box ): void {
+	$changes = Digest::filter_for_user( get_digest_changes() );
 	?>
 	<div class="revisions-digest-widget">
 		<div class="revisions-digest-period-selector">
@@ -331,6 +336,8 @@ function widget( $no_idea, array $meta_box ): void {
 			</button>
 		</div>
 
+		<?php Reviewed::render_widget_controls( Reviewed::count_reviewed( $changes ), count( $changes ) ); ?>
+
 		<div class="revisions-digest-loading" style="display: none;">
 			<span class="spinner is-active"></span>
 			<span><?php esc_html_e( 'Loading...', 'revisions-digest' ); ?></span>
@@ -339,7 +346,7 @@ function widget( $no_idea, array $meta_box ): void {
 		<div class="revisions-digest-error" style="display: none;"></div>
 
 		<div class="revisions-digest-results">
-			<?php render_widget_content( Digest::filter_for_user( get_digest_changes() ) ); ?>
+			<?php render_widget_content( $changes ); ?>
 		</div>
 	</div>
 	<?php
@@ -433,7 +440,7 @@ function render_widget_content( array $changes ): void {
 		echo '</p>';
 	} else {
 		foreach ( $changes as $change ) {
-			echo '<div class="activity-block">';
+			echo Reviewed::get_block_open_tag( $change ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 
 			// Either URL can be missing, eg. for a post deleted while its cached entry is still served.
 			$post_url     = get_permalink( $change['post_id'] );
@@ -464,6 +471,7 @@ function render_widget_content( array $changes ): void {
 					esc_html__( 'Revisions', 'revisions-digest' )
 				);
 			}
+			echo Reviewed::get_button_html( $change ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 			echo '</h3>';
 
 			$diffstat       = get_change_diffstat( $change );
