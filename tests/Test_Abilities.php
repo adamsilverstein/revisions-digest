@@ -154,7 +154,7 @@ class Test_Abilities extends TestCase {
 		// Output items match the REST route's item schema.
 		$output      = $ability->get_output_schema();
 		$rest_schema = ( new REST_Controller() )->get_item_schema();
-		$this->assertSame( [ 'period', 'group_by', 'changes', 'count' ], array_keys( $output['properties'] ) );
+		$this->assertSame( [ 'period', 'group_by', 'changes', 'count', 'total', 'omitted' ], array_keys( $output['properties'] ) );
 		$this->assertSame( $rest_schema['properties']['changes']['items'], $output['properties']['changes']['items'] );
 
 		$this->assertTrue( $ability->get_meta_item( 'show_in_rest' ) );
@@ -314,6 +314,39 @@ class Test_Abilities extends TestCase {
 
 		$result = $this->run_ability( [ 'group_by' => Digest::GROUP_BY_USER ] );
 		$this->assertSame( [ $own_post ], array_column( $result['changes'], 'post_id' ) );
+	}
+
+	public function test_output_reports_changes_past_the_query_limit(): void {
+		$this->create_changed_post( [ 'post_title' => 'First' ] );
+		$this->create_changed_post( [ 'post_title' => 'Second' ] );
+		$this->create_changed_post( [ 'post_title' => 'Third' ] );
+		$limit = static function (): int {
+			return 2;
+		};
+		add_filter( 'revisions_digest_max_posts', $limit );
+		Digest::flush_cache();
+		wp_set_current_user( self::$users['editor'] );
+
+		$result = $this->run_ability();
+		$rest   = $this->rest( 'GET', '/revisions-digest/v1/digest', [ 'per_page' => 100 ] )->get_data();
+
+		remove_filter( 'revisions_digest_max_posts', $limit );
+
+		$this->assertCount( 2, $result['changes'] );
+		$this->assertSame( 2, $result['count'] );
+		$this->assertSame( 2, $result['total'] );
+		$this->assertSame( 1, $result['omitted'] );
+		$this->assertSame( $rest, $result );
+	}
+
+	public function test_output_reports_nothing_omitted_under_the_limit(): void {
+		$this->create_changed_post();
+		wp_set_current_user( self::$users['editor'] );
+
+		$result = $this->run_ability();
+
+		$this->assertSame( 1, $result['total'] );
+		$this->assertSame( 0, $result['omitted'] );
 	}
 
 	public function test_ability_runs_through_the_abilities_rest_api(): void {

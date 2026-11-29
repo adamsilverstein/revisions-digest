@@ -165,6 +165,15 @@ final class Abilities {
 					'description' => __( 'Number of changes.', 'revisions-digest' ),
 					'type'        => 'integer',
 				],
+				'total'    => [
+					'description' => __( 'Number of changes. The same as count, since the output is not paged.', 'revisions-digest' ),
+					'type'        => 'integer',
+				],
+				'omitted'  => [
+					'description' => __( 'Upper bound on the changes left out of the digest because a query reached its limit. Counted for the whole site.', 'revisions-digest' ),
+					'type'        => 'integer',
+					'minimum'     => 0,
+				],
 			],
 		];
 	}
@@ -199,8 +208,9 @@ final class Abilities {
 	/**
 	 * Execute the get-digest ability.
 	 *
-	 * Returns every change in the period the current user can edit, formatted
-	 * as the REST route formats them.
+	 * Returns the changes in the period the current user can edit, formatted
+	 * as the REST route formats them, up to the revisions_digest_max_posts
+	 * limit of each digest query.
 	 *
 	 * @since 1.2.0
 	 *
@@ -222,6 +232,8 @@ final class Abilities {
 			'group_by' => $group_by,
 			'changes'  => $changes,
 			'count'    => count( $changes ),
+			'total'    => count( $changes ),
+			'omitted'  => $digest->get_omitted_count(),
 		];
 	}
 }
