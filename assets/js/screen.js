@@ -143,6 +143,30 @@
 	}
 
 	/**
+	 * Get the note for changes the digest left out because a query hit its limit.
+	 *
+	 * @param {*} omitted The response's `omitted` count.
+	 * @return {string} The note, or an empty string when nothing was left out.
+	 */
+	function getOmittedText(omitted) {
+		const count = parseInt(omitted, 10);
+		if (!count || count < 1) {
+			return '';
+		}
+
+		return sprintf(
+			/* translators: %s: number of changes */
+			_n(
+				'Up to %s more change is not shown.',
+				'Up to %s more changes are not shown.',
+				count,
+				'revisions-digest'
+			),
+			count.toLocaleString()
+		);
+	}
+
+	/**
 	 * Format a list of author names.
 	 *
 	 * @param {Array} names Author names.
@@ -533,24 +557,34 @@
 						const quiet = quietLoad.current;
 						quietLoad.current = false;
 
+						const omittedText = getOmittedText(next.data.omitted);
+
 						if (quiet) {
 							// Nothing to announce.
 						} else if (next.total === 0) {
-							speak(__('No changes found.', 'revisions-digest'));
+							speak(
+								[
+									__('No changes found.', 'revisions-digest'),
+									omittedText,
+								].join(' ')
+							);
 						} else {
 							speak(
-								sprintf(
-									/* translators: 1: number of changes, 2: current page, 3: number of pages */
-									_n(
-										'%1$d change found. Page %2$d of %3$d.',
-										'%1$d changes found. Page %2$d of %3$d.',
+								[
+									sprintf(
+										/* translators: 1: number of changes, 2: current page, 3: number of pages */
+										_n(
+											'%1$d change found. Page %2$d of %3$d.',
+											'%1$d changes found. Page %2$d of %3$d.',
+											next.total,
+											'revisions-digest'
+										),
 										next.total,
-										'revisions-digest'
+										state.page,
+										Math.max(1, next.totalPages)
 									),
-									next.total,
-									state.page,
-									Math.max(1, next.totalPages)
-								)
+									omittedText,
+								].join(' ')
 							);
 						}
 
@@ -738,6 +772,20 @@
 			body = el(Fragment, null, items);
 		}
 
+		const omittedText =
+			result && !error ? getOmittedText(result.data.omitted) : '';
+		const omittedNotice = omittedText
+			? el(
+					Notice,
+					{
+						status: 'info',
+						isDismissible: false,
+						className: 'revisions-digest-screen-omitted',
+					},
+					omittedText
+				)
+			: null;
+
 		const summary = result
 			? sprintf(
 					/* translators: %d: number of changes */
@@ -767,6 +815,7 @@
 					el('h2', { ref: headingRef, tabIndex: -1 }, summary),
 					loading ? el(Spinner, null) : null
 				),
+				omittedNotice,
 				body,
 				result
 					? el(Pagination, {

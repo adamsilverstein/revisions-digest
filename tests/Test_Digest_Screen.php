@@ -56,6 +56,7 @@ class Test_Digest_Screen extends TestCase {
 		$_wp_submenu_nopriv = [];
 		remove_all_filters( 'revisions_digest_view_capability' );
 		remove_all_filters( 'revisions_digest_screen_per_page' );
+		remove_all_filters( 'revisions_digest_max_posts' );
 		remove_filter( 'revisions_digest_post_types', [ $this, 'filter_post_types' ] );
 		parent::tear_down();
 	}
@@ -298,6 +299,34 @@ class Test_Digest_Screen extends TestCase {
 		$this->assertSame( '2', $headers['X-WP-TotalPages'] );
 		$this->assertCount( 1, $response->get_data()['changes'] );
 		$this->assertContains( $this->post_ids( $response )[0], $posts );
+	}
+
+	public function test_pagination_and_totals_follow_the_query_limit(): void {
+		add_filter(
+			'revisions_digest_max_posts',
+			static function (): int {
+				return 2;
+			}
+		);
+
+		for ( $i = 0; $i < 3; $i++ ) {
+			$this->create_edited_post( 'page', self::$users['editor'] );
+		}
+
+		$response = $this->request( self::$users['editor'], [ 'per_page' => 1 ] );
+		$data     = $response->get_data();
+		$headers  = $response->get_headers();
+
+		$this->assertSame( '2', $headers['X-WP-Total'] );
+		$this->assertSame( '2', $headers['X-WP-TotalPages'] );
+		$this->assertSame( 2, $data['total'] );
+		$this->assertSame( 1, $data['count'] );
+		$this->assertGreaterThanOrEqual( 1, $data['omitted'] );
+
+		// The total follows the filters, like X-WP-Total.
+		$filtered = $this->request( self::$users['editor'], [ 'post_type' => 'post' ] );
+		$this->assertSame( 0, $filtered->get_data()['total'] );
+		$this->assertSame( '0', $filtered->get_headers()['X-WP-Total'] );
 	}
 
 	public function test_split_view_renders_before_and_after_columns(): void {
