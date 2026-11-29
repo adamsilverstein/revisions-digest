@@ -325,4 +325,70 @@ class Test_Subscription_Security extends TestCase {
 		$this->assertStringContainsString( 'mine-sub@example.test', $html );
 		$this->assertStringNotContainsString( 'other-sub@example.test', $html );
 	}
+
+	public function test_test_email_is_throttled_per_subscription(): void {
+		$owner = $this->act_as( 'contributor' );
+		$id    = $this->seed_subscription( $owner->ID, $owner->user_email );
+
+		$first = $this->do_ajax( 'revisions_digest_send_test_email', [ 'id' => $id ] );
+		$this->assertTrue( $first['success'] );
+
+		// A different user who manages the site hits the same subscription.
+		$this->act_as( 'administrator' );
+		$second = $this->do_ajax( 'revisions_digest_send_test_email', [ 'id' => $id ] );
+
+		$this->assertFalse( $second['success'] );
+		$this->assertSame( [ $owner->user_email ], $this->get_mail_recipients() );
+	}
+
+	public function test_test_email_is_throttled_per_user(): void {
+		$user   = $this->act_as( 'contributor' );
+		$first  = $this->seed_subscription( $user->ID, $user->user_email );
+		$second = $this->seed_subscription( $user->ID, $user->user_email );
+
+		$this->assertTrue( $this->do_ajax( 'revisions_digest_send_test_email', [ 'id' => $first ] )['success'] );
+		$this->assertFalse( $this->do_ajax( 'revisions_digest_send_test_email', [ 'id' => $second ] )['success'] );
+		$this->assertCount( 1, $this->get_mail_recipients() );
+	}
+
+	public function test_test_email_throttle_can_be_disabled(): void {
+		add_filter( 'revisions_digest_test_email_throttle', '__return_zero' );
+
+		$user = $this->act_as( 'contributor' );
+		$id   = $this->seed_subscription( $user->ID, $user->user_email );
+
+		$this->assertTrue( $this->do_ajax( 'revisions_digest_send_test_email', [ 'id' => $id ] )['success'] );
+		$this->assertTrue( $this->do_ajax( 'revisions_digest_send_test_email', [ 'id' => $id ] )['success'] );
+		$this->assertCount( 2, $this->get_mail_recipients() );
+	}
+
+	public function test_timeframe_timestamp_is_rounded_down_to_the_hour(): void {
+		$hour = 1700000000 - ( 1700000000 % HOUR_IN_SECONDS );
+
+		$this->assertSame( $hour, \RevisionsDigest\normalize_timeframe_timestamp( $hour ) );
+		$this->assertSame( $hour, \RevisionsDigest\normalize_timeframe_timestamp( $hour + 1 ) );
+		$this->assertSame( $hour, \RevisionsDigest\normalize_timeframe_timestamp( $hour + HOUR_IN_SECONDS - 1 ) );
+		$this->assertSame( $hour + HOUR_IN_SECONDS, \RevisionsDigest\normalize_timeframe_timestamp( $hour + HOUR_IN_SECONDS ) );
+	}
+
+	public function test_timeframe_digest_reuses_one_cache_entry(): void {
+		// Without an external object cache each new transient is a new option.
+		$keys = [];
+		add_action(
+			'added_option',
+			static function ( string $option ) use ( &$keys ): void {
+				if ( 0 === strpos( $option, '_transient_revisions_digest_' ) ) {
+					$keys[] = $option;
+				}
+			}
+		);
+
+		// Step away from the nearest hour boundary so both calls share an hour.
+		$step = ( time() % HOUR_IN_SECONDS ) > ( HOUR_IN_SECONDS / 2 ) ? '-1 second' : '+1 second';
+
+		\RevisionsDigest\get_digest_changes_for_timeframe( '-1 week' );
+		\RevisionsDigest\get_digest_changes_for_timeframe( '-1 week ' . $step );
+
+		$this->assertCount( 1, $keys );
+	}
 }

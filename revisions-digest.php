@@ -1128,6 +1128,22 @@ function send_digest_webhooks(): void {
 add_action( 'revisions_digest_send_emails', __NAMESPACE__ . '\send_digest_webhooks' );
 
 /**
+ * Round a timeframe timestamp down to the start of its hour.
+ *
+ * The timestamp is part of the digest cache key. Without rounding, a relative
+ * timeframe such as "-1 week" resolves to a new value every second, so every
+ * call would write a transient that is never read again.
+ *
+ * @since 1.0.0
+ *
+ * @param int $timestamp The Unix timestamp.
+ * @return int The timestamp rounded down to the hour.
+ */
+function normalize_timeframe_timestamp( int $timestamp ): int {
+	return $timestamp - ( $timestamp % HOUR_IN_SECONDS );
+}
+
+/**
  * Get digest changes for a specific timeframe.
  *
  * @param string $timeframe The timeframe string for strtotime.
@@ -1138,6 +1154,8 @@ function get_digest_changes_for_timeframe( string $timeframe ): array {
 	if ( false === $timestamp ) {
 		return [];
 	}
+
+	$timestamp = normalize_timeframe_timestamp( $timestamp );
 
 	$digest = new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_POST, $timestamp );
 	return $digest->get_changes();
@@ -1527,6 +1545,56 @@ add_action(
 );
 
 /**
+ * Claim the right to send a test email, unless one was sent too recently.
+ *
+ * Test emails are limited per user and per subscription so the "Send Test"
+ * action cannot be used to flood a mailbox or the mail server.
+ *
+ * @since 1.0.0
+ *
+ * @param string $subscription_id The subscription ID.
+ * @param int    $user_id         The ID of the user sending the test.
+ * @return bool True if the test may be sent, false if it is throttled.
+ */
+function claim_test_email_slot( string $subscription_id, int $user_id ): bool {
+	/**
+	 * Filters how long to wait, in seconds, between test emails.
+	 *
+	 * The wait applies to each user and to each subscription. Return zero or
+	 * a negative value to disable the limit.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param int    $seconds         Seconds between test emails. Default 60.
+	 * @param string $subscription_id The subscription ID.
+	 * @param int    $user_id         The ID of the user sending the test.
+	 */
+	$seconds = apply_filters( 'revisions_digest_test_email_throttle', MINUTE_IN_SECONDS, $subscription_id, $user_id );
+	$seconds = is_numeric( $seconds ) ? (int) $seconds : MINUTE_IN_SECONDS;
+
+	if ( $seconds <= 0 ) {
+		return true;
+	}
+
+	$keys = [
+		'revisions_digest_test_user_' . $user_id,
+		'revisions_digest_test_sub_' . md5( $subscription_id ),
+	];
+
+	foreach ( $keys as $key ) {
+		if ( false !== get_transient( $key ) ) {
+			return false;
+		}
+	}
+
+	foreach ( $keys as $key ) {
+		set_transient( $key, 1, $seconds );
+	}
+
+	return true;
+}
+
+/**
  * AJAX handler for sending a test email.
  */
 add_action(
@@ -1546,6 +1614,13 @@ add_action(
 		$subscription = get_subscription( $id );
 		if ( ! $subscription ) {
 			wp_send_json_error( [ 'message' => __( 'Subscription not found.', 'revisions-digest' ) ] );
+		}
+
+		if ( ! claim_test_email_slot( $id, get_current_user_id() ) ) {
+			wp_send_json_error(
+				[ 'message' => __( 'A test email was sent recently. Please wait a minute before sending another.', 'revisions-digest' ) ],
+				429
+			);
 		}
 
 		// Send the email without updating last_sent so scheduled digests are not affected.
