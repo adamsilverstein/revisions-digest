@@ -127,8 +127,8 @@ class Test_Subscription_Security extends TestCase {
 		return $recipients;
 	}
 
-	public function test_contributor_cannot_subscribe_an_external_address(): void {
-		$this->act_as( 'contributor' );
+	public function test_editor_cannot_subscribe_an_external_address(): void {
+		$this->act_as( 'editor' );
 
 		$response = $this->do_ajax(
 			'revisions_digest_add_subscription',
@@ -142,8 +142,8 @@ class Test_Subscription_Security extends TestCase {
 		$this->assertSame( [], \RevisionsDigest\get_email_subscriptions() );
 	}
 
-	public function test_contributor_can_subscribe_their_own_address(): void {
-		$user = $this->act_as( 'contributor' );
+	public function test_editor_can_subscribe_their_own_address(): void {
+		$user = $this->act_as( 'editor' );
 
 		$response = $this->do_ajax(
 			'revisions_digest_add_subscription',
@@ -172,8 +172,8 @@ class Test_Subscription_Security extends TestCase {
 		$this->assertSame( 'team@external.test', $response['data']['email'] );
 	}
 
-	public function test_contributor_cannot_update_subscription_to_an_external_address(): void {
-		$user = $this->act_as( 'contributor' );
+	public function test_editor_cannot_update_subscription_to_an_external_address(): void {
+		$user = $this->act_as( 'editor' );
 		$id   = $this->seed_subscription( $user->ID, $user->user_email );
 
 		$response = $this->do_ajax(
@@ -194,7 +194,7 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_subscriptions_are_capped_per_user(): void {
-		$user = $this->act_as( 'contributor' );
+		$user = $this->act_as( 'editor' );
 
 		add_filter(
 			'revisions_digest_max_subscriptions_per_user',
@@ -222,10 +222,10 @@ class Test_Subscription_Security extends TestCase {
 			}
 		);
 
-		$first = $this->act_as( 'contributor' );
+		$first = $this->act_as( 'editor' );
 		$this->seed_subscription( $first->ID, $first->user_email );
 
-		$second   = $this->act_as( 'contributor' );
+		$second   = $this->act_as( 'editor' );
 		$response = $this->do_ajax(
 			'revisions_digest_add_subscription',
 			[
@@ -247,7 +247,7 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_cron_pauses_subscription_while_owner_lacks_the_capability(): void {
-		$user = $this->act_as( 'contributor' );
+		$user = $this->act_as( 'editor' );
 		$id   = $this->seed_subscription( $user->ID, $user->user_email );
 
 		$user->set_role( 'subscriber' );
@@ -259,7 +259,7 @@ class Test_Subscription_Security extends TestCase {
 		$this->assertIsArray( \RevisionsDigest\get_subscription( $id ), 'A temporary loss of the capability must not delete the subscription.' );
 
 		// Sending resumes once the capability is back.
-		$user->set_role( 'contributor' );
+		$user->set_role( 'editor' );
 
 		do_action( 'revisions_digest_send_emails' );
 
@@ -320,14 +320,14 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_explicit_owner_is_still_held_to_their_own_address(): void {
-		$contributor = $this->act_as( 'contributor' );
+		$editor = $this->act_as( 'editor' );
 		wp_set_current_user( 0 );
 
 		$result = \RevisionsDigest\add_email_subscription(
 			[
 				'email'     => 'victim@external.test',
 				'frequency' => 'daily',
-				'user_id'   => $contributor->ID,
+				'user_id'   => $editor->ID,
 			]
 		);
 
@@ -337,7 +337,7 @@ class Test_Subscription_Security extends TestCase {
 
 	public function test_ajax_request_cannot_choose_another_owner(): void {
 		$admin = $this->act_as( 'administrator' );
-		$user  = $this->act_as( 'contributor' );
+		$user  = $this->act_as( 'editor' );
 
 		$response = $this->do_ajax(
 			'revisions_digest_add_subscription',
@@ -401,7 +401,7 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_cron_still_sends_to_a_valid_owner(): void {
-		$user = $this->act_as( 'contributor' );
+		$user = $this->act_as( 'editor' );
 		$id   = $this->seed_subscription( $user->ID, $user->user_email );
 		wp_set_current_user( 0 );
 
@@ -419,8 +419,8 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_deleting_a_user_removes_their_subscriptions(): void {
-		$user  = $this->act_as( 'contributor' );
-		$other = $this->act_as( 'contributor' );
+		$user  = $this->act_as( 'editor' );
+		$other = $this->act_as( 'editor' );
 		$gone  = $this->seed_subscription( $user->ID, $user->user_email );
 		$kept  = $this->seed_subscription( $other->ID, $other->user_email );
 
@@ -431,7 +431,7 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_removing_a_user_from_the_site_removes_their_subscriptions(): void {
-		$user = $this->act_as( 'contributor' );
+		$user = $this->act_as( 'editor' );
 		$id   = $this->seed_subscription( $user->ID, $user->user_email );
 
 		do_action( 'remove_user_from_blog', $user->ID, get_current_blog_id(), 0 );
@@ -440,8 +440,8 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_administrator_sees_every_subscription(): void {
-		$contributor = $this->act_as( 'contributor' );
-		$this->seed_subscription( $contributor->ID, $contributor->user_email );
+		$editor = $this->act_as( 'editor' );
+		$this->seed_subscription( $editor->ID, $editor->user_email );
 
 		$this->act_as( 'administrator' );
 
@@ -449,15 +449,15 @@ class Test_Subscription_Security extends TestCase {
 		\RevisionsDigest\render_subscription_section();
 		$html = (string) ob_get_clean();
 
-		$this->assertStringContainsString( $contributor->user_email, $html );
-		$this->assertStringContainsString( $contributor->display_name, $html );
+		$this->assertStringContainsString( $editor->user_email, $html );
+		$this->assertStringContainsString( $editor->display_name, $html );
 	}
 
-	public function test_contributor_sees_only_their_own_subscriptions(): void {
-		$other = $this->act_as( 'contributor' );
+	public function test_editor_sees_only_their_own_subscriptions(): void {
+		$other = $this->act_as( 'editor' );
 		$this->seed_subscription( $other->ID, $other->user_email );
 
-		$user = $this->act_as( 'contributor' );
+		$user = $this->act_as( 'editor' );
 		$mine = $this->seed_subscription( $user->ID, $user->user_email );
 
 		ob_start();
@@ -469,7 +469,7 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_test_email_is_throttled_per_subscription(): void {
-		$owner = $this->act_as( 'contributor' );
+		$owner = $this->act_as( 'editor' );
 		$id    = $this->seed_subscription( $owner->ID, $owner->user_email );
 
 		$first = $this->do_ajax( 'revisions_digest_send_test_email', [ 'id' => $id ] );
@@ -484,7 +484,7 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_test_email_is_throttled_per_user(): void {
-		$user   = $this->act_as( 'contributor' );
+		$user   = $this->act_as( 'editor' );
 		$first  = $this->seed_subscription( $user->ID, $user->user_email );
 		$second = $this->seed_subscription( $user->ID, $user->user_email );
 
@@ -496,7 +496,7 @@ class Test_Subscription_Security extends TestCase {
 	public function test_test_email_throttle_can_be_disabled(): void {
 		add_filter( 'revisions_digest_test_email_throttle', '__return_zero' );
 
-		$user = $this->act_as( 'contributor' );
+		$user = $this->act_as( 'editor' );
 		$id   = $this->seed_subscription( $user->ID, $user->user_email );
 
 		$this->assertTrue( $this->do_ajax( 'revisions_digest_send_test_email', [ 'id' => $id ] )['success'] );
@@ -585,6 +585,9 @@ class Test_Subscription_Security extends TestCase {
 
 		$published = gmdate( 'Y-m-d H:i:s', $when - WEEK_IN_SECONDS );
 		$edited    = gmdate( 'Y-m-d H:i:s', $when );
+		$local     = static function ( string $gmt ): string {
+			return get_date_from_gmt( $gmt );
+		};
 		$revisions = array_keys( wp_get_post_revisions( $page->ID, [ 'order' => 'ASC' ] ) );
 		$this->assertGreaterThanOrEqual( 2, count( $revisions ) );
 
@@ -598,9 +601,9 @@ class Test_Subscription_Security extends TestCase {
 			$wpdb->update(
 				$wpdb->posts,
 				[
-					'post_date'         => $date,
+					'post_date'         => $local( $date ),
 					'post_date_gmt'     => $date,
-					'post_modified'     => $modified,
+					'post_modified'     => $local( $modified ),
 					'post_modified_gmt' => $modified,
 				],
 				[ 'ID' => $post_id ]
@@ -617,16 +620,28 @@ class Test_Subscription_Security extends TestCase {
 	 * @return string The email body.
 	 */
 	private function run_cron_and_get_body(): string {
+		$bodies = $this->run_cron_and_get_bodies();
+		$this->assertCount( 1, $bodies );
+
+		return $bodies[0];
+	}
+
+	/**
+	 * Run the scheduled sender and return the body of every email sent during the test.
+	 *
+	 * @return string[] The email bodies.
+	 */
+	private function run_cron_and_get_bodies(): array {
 		wp_set_current_user( 0 );
 		do_action( 'revisions_digest_send_emails' );
 
 		$mailer = tests_retrieve_phpmailer_instance();
 		$this->assertInstanceOf( \MockPHPMailer::class, $mailer );
+
 		/** @var array<int, array{body: string}> $mock_sent */
 		$mock_sent = $mailer->mock_sent;
-		$this->assertCount( 1, $mock_sent );
 
-		return $mock_sent[0]['body'];
+		return array_column( $mock_sent, 'body' );
 	}
 
 	public function test_scheduled_digest_does_not_repeat_an_edit_already_sent(): void {
@@ -657,7 +672,7 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_subscriptions_sent_in_one_run_record_the_same_send_time(): void {
-		$user   = $this->act_as( 'contributor' );
+		$user   = $this->act_as( 'editor' );
 		$first  = $this->seed_subscription( $user->ID, $user->user_email );
 		$second = $this->seed_subscription( $user->ID, $user->user_email );
 
@@ -762,7 +777,7 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_add_response_returns_the_stored_frequency(): void {
-		$user = $this->act_as( 'contributor' );
+		$user = $this->act_as( 'editor' );
 
 		$response = $this->do_ajax(
 			'revisions_digest_add_subscription',
@@ -777,7 +792,7 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_update_response_returns_the_stored_values(): void {
-		$user = $this->act_as( 'contributor' );
+		$user = $this->act_as( 'editor' );
 		$id   = $this->seed_subscription( $user->ID, $user->user_email );
 
 		$response = $this->do_ajax(
@@ -837,7 +852,7 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_blocked_subscription_does_not_lock_the_user_out(): void {
-		$owner = $this->act_as( 'contributor' );
+		$owner = $this->act_as( 'editor' );
 		$first = $this->seed_subscription( $owner->ID, $owner->user_email );
 		$other = $this->seed_subscription( $owner->ID, $owner->user_email );
 		$admin = $this->act_as( 'administrator' );
@@ -848,7 +863,7 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_failed_test_email_does_not_start_the_wait(): void {
-		$user = $this->act_as( 'contributor' );
+		$user = $this->act_as( 'editor' );
 		$id   = $this->seed_subscription( $user->ID, $user->user_email );
 
 		// Make the first send fail.
@@ -872,7 +887,7 @@ class Test_Subscription_Security extends TestCase {
 			}
 		);
 
-		$user = $this->act_as( 'contributor' );
+		$user = $this->act_as( 'editor' );
 		$id   = $this->seed_subscription( $user->ID, $user->user_email );
 
 		$this->do_ajax( 'revisions_digest_send_test_email', [ 'id' => $id ] );
@@ -885,7 +900,7 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_digest_follows_the_owner_to_their_new_address(): void {
-		$user = $this->act_as( 'contributor' );
+		$user = $this->act_as( 'editor' );
 		$id   = $this->seed_subscription( $user->ID, $user->user_email );
 
 		wp_update_user(
@@ -919,9 +934,9 @@ class Test_Subscription_Security extends TestCase {
 		$this->assertSame( [ 'team@external.test' ], $this->get_mail_recipients() );
 	}
 
-	public function test_administrator_cannot_repoint_a_contributor_subscription(): void {
-		$contributor = $this->act_as( 'contributor' );
-		$id          = $this->seed_subscription( $contributor->ID, $contributor->user_email );
+	public function test_administrator_cannot_repoint_a_editor_subscription(): void {
+		$editor = $this->act_as( 'editor' );
+		$id          = $this->seed_subscription( $editor->ID, $editor->user_email );
 
 		$this->act_as( 'administrator' );
 		$response = $this->do_ajax(
@@ -937,30 +952,30 @@ class Test_Subscription_Security extends TestCase {
 
 		$stored = \RevisionsDigest\get_subscription( $id );
 		$this->assertIsArray( $stored );
-		$this->assertSame( $contributor->user_email, $stored['email'] );
+		$this->assertSame( $editor->user_email, $stored['email'] );
 	}
 
-	public function test_administrator_can_change_the_frequency_of_a_contributor_subscription(): void {
-		$contributor = $this->act_as( 'contributor' );
-		$id          = $this->seed_subscription( $contributor->ID, $contributor->user_email );
+	public function test_administrator_can_change_the_frequency_of_a_editor_subscription(): void {
+		$editor = $this->act_as( 'editor' );
+		$id          = $this->seed_subscription( $editor->ID, $editor->user_email );
 
 		$this->act_as( 'administrator' );
 		$response = $this->do_ajax(
 			'revisions_digest_update_subscription',
 			[
 				'id'        => $id,
-				'email'     => $contributor->user_email,
+				'email'     => $editor->user_email,
 				'frequency' => 'monthly',
 			]
 		);
 
 		$this->assertTrue( $response['success'] );
 		$this->assertSame( 'monthly', $response['data']['frequency'] );
-		$this->assertSame( $contributor->user_email, $response['data']['email'] );
+		$this->assertSame( $editor->user_email, $response['data']['email'] );
 	}
 
 	public function test_stored_address_follows_a_profile_email_change(): void {
-		$user = $this->act_as( 'contributor' );
+		$user = $this->act_as( 'editor' );
 		$id   = $this->seed_subscription( $user->ID, $user->user_email );
 
 		wp_update_user(
@@ -1000,7 +1015,7 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_expired_test_email_slot_is_not_released(): void {
-		$user = $this->act_as( 'contributor' );
+		$user = $this->act_as( 'editor' );
 		$id   = $this->seed_subscription( $user->ID, $user->user_email );
 
 		$this->assertSame( 0, \RevisionsDigest\claim_test_email_slot( $id, $user->ID ) );
@@ -1014,7 +1029,7 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_add_reports_an_error_when_the_subscription_is_not_saved(): void {
-		$user = $this->act_as( 'contributor' );
+		$user = $this->act_as( 'editor' );
 
 		// Make the option write a no-op, as a failed database write would be.
 		add_filter(
@@ -1036,5 +1051,143 @@ class Test_Subscription_Security extends TestCase {
 
 		$this->assertFalse( $response['success'] );
 		$this->assertArrayNotHasKey( 'id', $response['data'] );
+	}
+
+	/**
+	 * @dataProvider data_timezones
+	 *
+	 * @param string $timezone The site timezone.
+	 */
+	public function test_digest_window_is_exact_on_a_site_that_is_not_on_utc( string $timezone ): void {
+		update_option( 'timezone_string', $timezone );
+
+		$user = $this->act_as( 'administrator' );
+		$id   = $this->seed_subscription( $user->ID, $user->user_email );
+
+		$last_sent = time() - DAY_IN_SECONDS - ( 3 * HOUR_IN_SECONDS );
+		\RevisionsDigest\update_email_subscription( $id, [ 'last_sent' => $last_sent ] );
+		$this->create_page_edited_at( 'Edited before the last digest', $last_sent - ( 15 * MINUTE_IN_SECONDS ) );
+		$this->create_page_edited_at( 'Edited after the last digest', $last_sent + ( 15 * MINUTE_IN_SECONDS ) );
+
+		$body = $this->run_cron_and_get_body();
+
+		$this->assertStringContainsString( 'Edited after the last digest', $body, 'An edit since the last digest was skipped.' );
+		$this->assertStringNotContainsString( 'Edited before the last digest', $body, 'An edit already sent was repeated.' );
+	}
+
+	/**
+	 * @return array<string, array{0: string}>
+	 */
+	public function data_timezones(): array {
+		return [
+			'behind UTC'   => [ 'America/Los_Angeles' ],
+			'ahead of UTC' => [ 'Pacific/Auckland' ],
+		];
+	}
+
+	public function test_emails_only_contain_changes_the_owner_can_edit(): void {
+		update_option( 'revisions_digest_post_types', [ 'post', 'page' ] );
+
+		// An author can edit their own posts, but not pages.
+		$author = $this->act_as( 'author' );
+		$id     = $this->seed_subscription( $author->ID, $author->user_email );
+		$this->create_page_edited_at( 'Page the author cannot edit', time() - HOUR_IN_SECONDS );
+
+		$this->assertTrue( $this->do_ajax( 'revisions_digest_send_test_email', [ 'id' => $id ] )['success'] );
+		$scheduled = $this->run_cron_and_get_bodies();
+
+		$this->assertCount( 2, $scheduled );
+		foreach ( $scheduled as $body ) {
+			$this->assertStringNotContainsString( 'Page the author cannot edit', $body );
+			$this->assertStringNotContainsString( 'quokka', $body );
+		}
+	}
+
+	public function test_emails_contain_changes_the_owner_can_edit(): void {
+		$editor = $this->act_as( 'editor' );
+		$id     = $this->seed_subscription( $editor->ID, $editor->user_email );
+		$this->create_page_edited_at( 'Page the editor can edit', time() - HOUR_IN_SECONDS );
+
+		$this->assertTrue( $this->do_ajax( 'revisions_digest_send_test_email', [ 'id' => $id ] )['success'] );
+		$bodies = $this->run_cron_and_get_bodies();
+
+		$this->assertCount( 2, $bodies );
+		foreach ( $bodies as $body ) {
+			$this->assertStringContainsString( 'Page the editor can edit', $body );
+		}
+	}
+
+	public function test_user_who_cannot_view_the_digest_cannot_manage_subscriptions(): void {
+		// The default digest covers pages, which a contributor cannot edit.
+		$user = $this->act_as( 'contributor' );
+		$id   = $this->seed_subscription( $user->ID, $user->user_email );
+
+		$requests = [
+			'revisions_digest_add_subscription'    => [
+				'email'     => $user->user_email,
+				'frequency' => 'daily',
+			],
+			'revisions_digest_update_subscription' => [
+				'id'        => $id,
+				'frequency' => 'monthly',
+			],
+			'revisions_digest_send_test_email'     => [ 'id' => $id ],
+			'revisions_digest_delete_subscription' => [ 'id' => $id ],
+		];
+
+		foreach ( $requests as $action => $post ) {
+			$this->assertFalse( $this->do_ajax( $action, $post )['success'], "$action should be refused." );
+		}
+
+		$stored = \RevisionsDigest\get_subscription( $id );
+		$this->assertIsArray( $stored );
+		$this->assertSame( 'daily', $stored['frequency'] );
+		$this->assertSame( [], $this->get_mail_recipients() );
+
+		// The subscription is paused, not sent.
+		do_action( 'revisions_digest_send_emails' );
+		$this->assertSame( [], $this->get_mail_recipients() );
+	}
+
+	public function test_view_capability_filter_decides_who_can_subscribe(): void {
+		add_filter(
+			'revisions_digest_view_capability',
+			static function (): string {
+				return 'edit_posts';
+			}
+		);
+
+		$user = $this->act_as( 'contributor' );
+
+		$response = $this->do_ajax(
+			'revisions_digest_add_subscription',
+			[
+				'email'     => $user->user_email,
+				'frequency' => 'daily',
+			]
+		);
+
+		$this->assertTrue( $response['success'] );
+
+		ob_start();
+		\RevisionsDigest\render_widget_content( [] );
+		$html = (string) ob_get_clean();
+		$this->assertStringContainsString( 'revisions-digest-add-subscription', $html );
+
+		do_action( 'revisions_digest_send_emails' );
+		$this->assertSame( [ $user->user_email ], $this->get_mail_recipients() );
+	}
+
+	public function test_subscription_form_is_hidden_from_users_who_cannot_view_the_digest(): void {
+		$this->act_as( 'contributor' );
+
+		ob_start();
+		\RevisionsDigest\render_widget_content( [] );
+		$html = (string) ob_get_clean();
+		$this->assertStringNotContainsString( 'revisions-digest-add-subscription', $html );
+
+		wp_dequeue_script( 'revisions-digest-subscriptions' );
+		\RevisionsDigest\enqueue_dashboard_assets( 'index.php' );
+		$this->assertFalse( wp_script_is( 'revisions-digest-subscriptions', 'enqueued' ) );
 	}
 }

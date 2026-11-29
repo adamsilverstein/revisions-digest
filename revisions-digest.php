@@ -142,8 +142,20 @@ function get_view_capabilities(): array {
  * @return bool Whether the current user has one of the view capabilities.
  */
 function current_user_can_view_digest(): bool {
+	return user_can_view_digest( wp_get_current_user() );
+}
+
+/**
+ * Determine whether a user can view the digest.
+ *
+ * @since 1.0.0
+ *
+ * @param WP_User $user The user to check.
+ * @return bool Whether the user has one of the view capabilities.
+ */
+function user_can_view_digest( WP_User $user ): bool {
 	foreach ( get_view_capabilities() as $capability ) {
-		if ( current_user_can( $capability ) ) {
+		if ( user_can( $user, $capability ) ) {
 			return true;
 		}
 	}
@@ -213,47 +225,46 @@ function enqueue_dashboard_assets( string $hook_suffix ): void {
 		]
 	);
 
-	if ( current_user_can( 'edit_posts' ) ) {
-		wp_enqueue_style(
-			'revisions-digest-subscriptions',
-			$plugin_url . 'assets/css/subscriptions.css',
-			[],
-			VERSION
-		);
+	// Everyone who reaches this point can view the digest, and so can subscribe.
+	wp_enqueue_style(
+		'revisions-digest-subscriptions',
+		$plugin_url . 'assets/css/subscriptions.css',
+		[],
+		VERSION
+	);
 
-		wp_enqueue_script(
-			'revisions-digest-subscriptions',
-			$plugin_url . 'assets/js/subscriptions.js',
-			[],
-			VERSION,
-			true
-		);
+	wp_enqueue_script(
+		'revisions-digest-subscriptions',
+		$plugin_url . 'assets/js/subscriptions.js',
+		[],
+		VERSION,
+		true
+	);
 
-		wp_localize_script(
-			'revisions-digest-subscriptions',
-			'revisionsDigestSubscriptions',
-			[
-				'nonce'           => wp_create_nonce( 'revisions_digest_subscription' ),
-				'ajaxurl'         => admin_url( 'admin-ajax.php' ),
-				'lockedEmail'     => current_user_can( 'manage_options' ) ? '' : wp_get_current_user()->user_email,
-				'frequencyLabels' => [
-					'daily'   => __( 'Daily', 'revisions-digest' ),
-					'weekly'  => __( 'Weekly', 'revisions-digest' ),
-					'monthly' => __( 'Monthly', 'revisions-digest' ),
-				],
-				'i18n'            => [
-					'currentSubscriptions' => __( 'Current Subscriptions', 'revisions-digest' ),
-					'edit'                 => __( 'Edit', 'revisions-digest' ),
-					'deleteLabel'          => __( 'Delete', 'revisions-digest' ),
-					'errorOccurred'        => __( 'An error occurred.', 'revisions-digest' ),
-					'confirmDelete'        => __( 'Are you sure you want to delete this subscription?', 'revisions-digest' ),
-					'sendTest'             => __( 'Send Test', 'revisions-digest' ),
-					'sending'              => __( 'Sending...', 'revisions-digest' ),
-					'sent'                 => __( 'Sent!', 'revisions-digest' ),
-				],
-			]
-		);
-	}
+	wp_localize_script(
+		'revisions-digest-subscriptions',
+		'revisionsDigestSubscriptions',
+		[
+			'nonce'           => wp_create_nonce( 'revisions_digest_subscription' ),
+			'ajaxurl'         => admin_url( 'admin-ajax.php' ),
+			'lockedEmail'     => current_user_can( 'manage_options' ) ? '' : wp_get_current_user()->user_email,
+			'frequencyLabels' => [
+				'daily'   => __( 'Daily', 'revisions-digest' ),
+				'weekly'  => __( 'Weekly', 'revisions-digest' ),
+				'monthly' => __( 'Monthly', 'revisions-digest' ),
+			],
+			'i18n'            => [
+				'currentSubscriptions' => __( 'Current Subscriptions', 'revisions-digest' ),
+				'edit'                 => __( 'Edit', 'revisions-digest' ),
+				'deleteLabel'          => __( 'Delete', 'revisions-digest' ),
+				'errorOccurred'        => __( 'An error occurred.', 'revisions-digest' ),
+				'confirmDelete'        => __( 'Are you sure you want to delete this subscription?', 'revisions-digest' ),
+				'sendTest'             => __( 'Send Test', 'revisions-digest' ),
+				'sending'              => __( 'Sending...', 'revisions-digest' ),
+				'sent'                 => __( 'Sent!', 'revisions-digest' ),
+			],
+		]
+	);
 }
 
 /**
@@ -379,7 +390,7 @@ function render_widget_content( array $changes ): void {
 	}
 
 	// Email subscription section.
-	if ( current_user_can( 'edit_posts' ) ) {
+	if ( current_user_can_view_digest() ) {
 		render_subscription_section();
 	}
 }
@@ -905,8 +916,9 @@ function get_subscription_owner_id( $subscription ): int {
 /**
  * Check whether the owner of a subscription may currently receive digests.
  *
- * The owner must exist and be able to edit posts on this site. A subscription
- * with no owner, or with an owner ID that is not a user, is never sent.
+ * The owner must exist and be able to view the digest on this site. A
+ * subscription with no owner, or with an owner ID that is not a user, is
+ * never sent.
  *
  * @since 1.0.0
  *
@@ -917,7 +929,7 @@ function is_subscription_owner_valid( $subscription ): bool {
 	$owner_id = get_subscription_owner_id( $subscription );
 	$user     = $owner_id > 0 ? get_userdata( $owner_id ) : false;
 
-	return $user instanceof WP_User && user_can( $user, 'edit_posts' );
+	return $user instanceof WP_User && user_can_view_digest( $user );
 }
 
 /**
@@ -1164,7 +1176,7 @@ add_action(
 		foreach ( $subscriptions as $id => $subscription ) {
 			/*
 			 * Skip, but keep, subscriptions with no valid owner or whose owner cannot
-			 * edit posts right now, so a temporary role change does not lose them.
+			 * view the digest right now, so a temporary role change does not lose them.
 			 * They are deleted when the owner is deleted or removed from the site.
 			 */
 			if ( ! is_subscription_owner_valid( $subscription ) ) {
@@ -1831,6 +1843,22 @@ function get_digest_changes_since( int $timestamp ): array {
 }
 
 /**
+ * Get the changes to email for a subscription.
+ *
+ * The digest is narrowed to the posts the subscription's owner can edit, so an
+ * email never shows more than its owner sees in the dashboard widget.
+ *
+ * @since 1.0.0
+ *
+ * @param array<mixed> $subscription The subscription data.
+ * @param int          $timestamp    The Unix timestamp the digest starts at.
+ * @return array<int|string, mixed> Array of changes.
+ */
+function get_subscription_changes( array $subscription, int $timestamp ): array {
+	return Digest::filter_for_user( get_digest_changes_since( $timestamp ), get_subscription_owner_id( $subscription ) );
+}
+
+/**
  * Get the timestamp a scheduled digest for a subscription starts at.
  *
  * A digest picks up exactly where the previous one stopped, so an edit is
@@ -2109,7 +2137,7 @@ function send_digest_email( string $subscription_id, ?int $now = null ): bool {
 	}
 
 	$now         = $now ?? time();
-	$changes     = get_digest_changes_since( get_subscription_window_start( $subscription ) );
+	$changes     = get_subscription_changes( $subscription, get_subscription_window_start( $subscription ) );
 	$subject     = get_email_subject( count( $changes ) );
 	$unsubscribe = get_unsubscribe_url( $subscription_id );
 	$content     = get_email_content( $changes, $unsubscribe );
@@ -2137,7 +2165,7 @@ add_action(
 	function (): void {
 		check_ajax_referer( 'revisions_digest_subscription', 'nonce' );
 
-		if ( ! current_user_can( 'edit_posts' ) ) {
+		if ( ! current_user_can_view_digest() ) {
 			wp_send_json_error( [ 'message' => __( 'Permission denied.', 'revisions-digest' ) ] );
 		}
 
@@ -2197,7 +2225,7 @@ add_action(
 	function (): void {
 		check_ajax_referer( 'revisions_digest_subscription', 'nonce' );
 
-		if ( ! current_user_can( 'edit_posts' ) ) {
+		if ( ! current_user_can_view_digest() ) {
 			wp_send_json_error( [ 'message' => __( 'Permission denied.', 'revisions-digest' ) ] );
 		}
 
@@ -2244,7 +2272,7 @@ add_action(
 	function (): void {
 		check_ajax_referer( 'revisions_digest_subscription', 'nonce' );
 
-		if ( ! current_user_can( 'edit_posts' ) ) {
+		if ( ! current_user_can_view_digest() ) {
 			wp_send_json_error( [ 'message' => __( 'Permission denied.', 'revisions-digest' ) ] );
 		}
 
@@ -2468,7 +2496,7 @@ add_action(
 	function (): void {
 		check_ajax_referer( 'revisions_digest_subscription', 'nonce' );
 
-		if ( ! current_user_can( 'edit_posts' ) ) {
+		if ( ! current_user_can_view_digest() ) {
 			wp_send_json_error( [ 'message' => __( 'Permission denied.', 'revisions-digest' ) ] );
 		}
 
@@ -2503,7 +2531,7 @@ add_action(
 		}
 
 		// Send the email without updating last_sent so scheduled digests are not affected.
-		$changes   = get_digest_changes_since( get_test_email_window_start( $subscription['frequency'] ) );
+		$changes   = get_subscription_changes( $subscription, get_test_email_window_start( $subscription['frequency'] ) );
 		$subject   = get_email_subject( count( $changes ) );
 		$unsub_url = get_unsubscribe_url( $id );
 		$content   = get_email_content( $changes, $unsub_url );
