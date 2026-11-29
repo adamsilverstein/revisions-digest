@@ -208,8 +208,8 @@
 							sprintf(
 								/* translators: %s: number of lines added */
 								_n(
-									'%s addition',
-									'%s additions',
+									'%s line added',
+									'%s lines added',
 									added,
 									'revisions-digest'
 								),
@@ -227,8 +227,8 @@
 							sprintf(
 								/* translators: %s: number of lines removed */
 								_n(
-									'%s deletion',
-									'%s deletions',
+									'%s line removed',
+									'%s lines removed',
 									removed,
 									'revisions-digest'
 								),

@@ -475,7 +475,7 @@ function render_widget_content( array $changes ): void {
 					esc_html(
 						sprintf(
 							/* translators: %s: number of lines added */
-							_n( '%s addition', '%s additions', $diffstat['added'], 'revisions-digest' ),
+							_n( '%s line added', '%s lines added', $diffstat['added'], 'revisions-digest' ),
 							number_format_i18n( $diffstat['added'] )
 						)
 					)
@@ -488,7 +488,7 @@ function render_widget_content( array $changes ): void {
 					esc_html(
 						sprintf(
 							/* translators: %s: number of lines removed */
-							_n( '%s deletion', '%s deletions', $diffstat['removed'], 'revisions-digest' ),
+							_n( '%s line removed', '%s lines removed', $diffstat['removed'], 'revisions-digest' ),
 							number_format_i18n( $diffstat['removed'] )
 						)
 					)

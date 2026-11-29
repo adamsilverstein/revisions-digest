@@ -59,7 +59,7 @@ Custom code that shows a digest to a user should pass it through `Digest::filter
 
 ### Dashboard widget
 
-The **Recent Changes** widget lists each changed post with a link to view it and a link to edit it. Edited entries show how many lines were added and removed, eg. "3 additions 1 deletion", so the size of a change is visible before you expand the entry to see the diff. A side with no lines is left out, and new or removed content shows no counts. The **Today**, **This Week** and **This Month** buttons switch the period without reloading the page.
+The **Recent Changes** widget lists each changed post with a link to view it and a link to edit it. Edited entries show how many lines were added and removed, eg. "3 lines added 1 line removed", so the size of a change is visible before you expand the entry to see the diff. A side with no lines is left out, and new or removed content shows no counts. The **Today**, **This Week** and **This Month** buttons switch the period without reloading the page.
 
 ### Email
 
