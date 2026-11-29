@@ -322,7 +322,7 @@ class Digest {
 			$title_rendered   = $title_diff ? $this->render_diff( $title_diff, $renderer ) : '';
 			$excerpt_rendered = $excerpt_diff ? $this->render_diff( $excerpt_diff, $renderer ) : '';
 
-			$line_counts = $this->count_changed_lines( $diff, $title_diff, $excerpt_diff );
+			$line_counts = $this->get_line_counts( $diff, $title_diff, $excerpt_diff );
 
 			$data = [
 				'post_id'          => $modified_post_id,
@@ -1023,7 +1023,7 @@ class Digest {
 	 * @param Text_Diff|null ...$diffs Diffs to count, with null for unchanged fields.
 	 * @return array{added: int, removed: int} Line counts.
 	 */
-	private function count_changed_lines( ?Text_Diff ...$diffs ): array {
+	private function get_line_counts( ?Text_Diff ...$diffs ): array {
 		$added   = 0;
 		$removed = 0;
 
