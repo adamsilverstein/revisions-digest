@@ -302,11 +302,11 @@ class Test_Revision_Link extends TestCase {
 		$this->assertStringNotContainsString( 'revision.php', (string) wp_json_encode( $this->get_rest_changes() ) );
 	}
 
-	public function test_rest_response_has_empty_revision_url_for_added_entry(): void {
+	public function test_rest_response_has_null_revision_url_for_added_entry(): void {
 		$page  = self::post_factory( [ 'post_date' => gmdate( 'Y-m-d H:i:s', strtotime( '-2 days' ) ) ] );
 		$entry = $this->entry_for( $this->get_rest_changes(), $page->ID );
 
-		$this->assertSame( '', $entry['revision_url'] );
+		$this->assertNull( $entry['revision_url'] );
 	}
 
 	/**
@@ -322,7 +322,7 @@ class Test_Revision_Link extends TestCase {
 		$digest = new Digest();
 		$digest->get_changes();
 		$this->assertIsArray( get_transient( $digest->get_cache_key() ) );
-		$this->assertNotSame( '', $this->entry_for( $this->get_rest_changes(), $page_id )['revision_url'] );
+		$this->assertNotNull( $this->entry_for( $this->get_rest_changes(), $page_id )['revision_url'] );
 
 		wp_set_current_user( $this->create_restricted_viewer() );
 
