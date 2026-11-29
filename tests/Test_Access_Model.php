@@ -285,15 +285,15 @@ class Test_Access_Model extends TestCase {
 		$this->assertSame( $newest->ID, $this->public_revision( $post_id ) );
 	}
 
-	public function test_revision_floor_is_not_recorded_for_a_password_protected_post(): void {
+	public function test_post_published_with_a_password_is_marked_not_public(): void {
 		$post_id = $this->create_post_with_history( [ 'post_password' => 'hunter2' ] );
 
-		$this->assertFalse( metadata_exists( 'post', $post_id, Digest::PUBLIC_REVISION_META ) );
+		$this->assertSame( Digest::NOT_PUBLIC, $this->public_revision( $post_id ) );
 	}
 
-	public function test_adding_a_password_forgets_when_the_post_became_public(): void {
+	public function test_adding_a_password_marks_the_post_not_public(): void {
 		$post_id = $this->create_post_with_history();
-		$this->assertTrue( metadata_exists( 'post', $post_id, Digest::PUBLIC_REVISION_META ) );
+		$this->assertGreaterThan( 0, $this->public_revision( $post_id ) );
 
 		wp_update_post(
 			[
@@ -302,13 +302,13 @@ class Test_Access_Model extends TestCase {
 			]
 		);
 
-		$this->assertFalse( metadata_exists( 'post', $post_id, Digest::PUBLIC_REVISION_META ) );
+		$this->assertSame( Digest::NOT_PUBLIC, $this->public_revision( $post_id ) );
 	}
 
-	public function test_unpublishing_forgets_when_the_post_became_public(): void {
+	public function test_unpublishing_marks_the_post_not_public(): void {
 		foreach ( [ 'draft', 'private', 'pending', 'trash' ] as $status ) {
 			$post_id = $this->create_post_with_history();
-			$this->assertTrue( metadata_exists( 'post', $post_id, Digest::PUBLIC_REVISION_META ) );
+			$this->assertGreaterThan( 0, $this->public_revision( $post_id ) );
 
 			if ( 'trash' === $status ) {
 				wp_trash_post( $post_id );
@@ -321,8 +321,144 @@ class Test_Access_Model extends TestCase {
 				);
 			}
 
-			$this->assertFalse( metadata_exists( 'post', $post_id, Digest::PUBLIC_REVISION_META ), $status );
+			$this->assertSame( Digest::NOT_PUBLIC, $this->public_revision( $post_id ), $status );
 		}
+	}
+
+	/**
+	 * A published page that gets a password, is edited twice while protected
+	 * and has not had the password removed yet. The first protected edit, two
+	 * days ago, carries the PASSWORD-ERA-SECRET marker.
+	 */
+	private function create_post_edited_under_a_password(): int {
+		$post_id = $this->create_post_with_history();
+		$this->age_history( $post_id, 3 * DAY_IN_SECONDS );
+		$known = array_keys( wp_get_post_revisions( $post_id ) );
+
+		wp_update_post(
+			[
+				'ID'            => $post_id,
+				'post_password' => 'hunter2',
+				'post_content'  => 'PASSWORD-ERA-SECRET text',
+			]
+		);
+		$this->stamp_new_revisions( $post_id, $known, strtotime( '-2 days' ) );
+
+		wp_update_post(
+			[
+				'ID'           => $post_id,
+				'post_content' => 'PUBLISHEDTHREE text',
+			]
+		);
+
+		return $post_id;
+	}
+
+	/**
+	 * Rendered diffs of every entry in the daily digest, as one string.
+	 */
+	private function daily_digest_text(): string {
+		Digest::flush_cache();
+
+		return (string) wp_json_encode( wp_list_pluck( ( new Digest( Digest::PERIOD_DAY ) )->get_changes(), 'rendered' ) );
+	}
+
+	public function test_password_removed_without_after_insert_hooks_does_not_expose_protected_revisions(): void {
+		$post_id = $this->create_post_edited_under_a_password();
+
+		// The fourth argument skips wp_after_insert_post, so the removal goes unseen.
+		wp_update_post(
+			[
+				'ID'            => $post_id,
+				'post_password' => '',
+			],
+			false,
+			false
+		);
+
+		$this->assertStringNotContainsString( 'PASSWORD-ERA-SECRET', $this->daily_digest_text() );
+		$this->assertSame( Digest::NOT_PUBLIC, $this->public_revision( $post_id ) );
+
+		// The next ordinary save notices the post is public and starts from there.
+		wp_update_post(
+			[
+				'ID'           => $post_id,
+				'post_content' => 'PUBLISHEDFOUR text',
+			]
+		);
+		$this->assertGreaterThan( 0, $this->public_revision( $post_id ) );
+		$this->assertStringNotContainsString( 'PASSWORD-ERA-SECRET', $this->daily_digest_text() );
+
+		wp_update_post(
+			[
+				'ID'           => $post_id,
+				'post_content' => 'PUBLISHEDFIVE text',
+			]
+		);
+		$entry = $this->entry_for( ( new Digest( Digest::PERIOD_DAY ) )->get_changes(), $post_id );
+
+		$this->assertNotNull( $entry );
+		$this->assertSame( 'PUBLISHEDFOUR text', $entry['earliest']->post_content );
+	}
+
+	public function test_password_removed_with_no_previous_post_passed_does_not_expose_protected_revisions(): void {
+		$post_id = $this->create_post_edited_under_a_password();
+
+		wp_update_post(
+			[
+				'ID'            => $post_id,
+				'post_password' => '',
+			],
+			false,
+			false
+		);
+
+		// Code that fires the hook itself may leave out the previous post.
+		Digest::track_public_state( $post_id, get_post( $post_id ), true );
+
+		$this->assertStringNotContainsString( 'PASSWORD-ERA-SECRET', $this->daily_digest_text() );
+		$this->assertSame( max( array_keys( wp_get_post_revisions( $post_id ) ) ), $this->public_revision( $post_id ) );
+
+		wp_update_post(
+			[
+				'ID'           => $post_id,
+				'post_content' => 'PUBLISHEDFOUR text',
+			]
+		);
+		$entry = $this->entry_for( ( new Digest( Digest::PERIOD_DAY ) )->get_changes(), $post_id );
+
+		$this->assertNotNull( $entry );
+		$this->assertSame( 'PUBLISHEDTHREE text', $entry['earliest']->post_content );
+		$this->assertStringNotContainsString( 'PASSWORD-ERA-SECRET', $entry['rendered'] );
+	}
+
+	public function test_status_change_handler_ignores_malformed_arguments(): void {
+		$post_id = $this->create_post_with_history();
+		$floor   = $this->public_revision( $post_id );
+
+		// Plugins call wp_transition_post_status() with database rows and missing statuses.
+		Digest::track_status_change( 'draft', 'publish', (object) [ 'ID' => $post_id ] );
+		Digest::track_status_change( null, 'publish', get_post( $post_id ) );
+		Digest::track_status_change( 'draft', null, get_post( $post_id ) );
+		Digest::track_status_change( 'draft', 'publish', null );
+
+		$this->assertSame( $floor, $this->public_revision( $post_id ) );
+	}
+
+	public function test_saving_a_published_post_does_not_load_its_revisions(): void {
+		global $wpdb;
+
+		$post_id = $this->create_post_with_history();
+
+		// Start cold, with only the post and its meta loaded.
+		wp_cache_flush();
+		$post  = get_post( $post_id );
+		$floor = $this->public_revision( $post_id );
+
+		$before = $wpdb->num_queries;
+		Digest::track_public_state( $post_id, $post, true, $post );
+		$this->assertSame( $before, $wpdb->num_queries, 'An ordinary save should not query revisions.' );
+		$this->assertSame( $floor, $this->public_revision( $post_id ) );
 	}
 
 	public function test_republishing_after_a_private_spell_never_caches_private_content(): void {

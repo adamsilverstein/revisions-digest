@@ -62,6 +62,25 @@ class Digest {
 	const PUBLIC_REVISION_META = '_revisions_digest_public_revision';
 
 	/**
+	 * Value stored under {@see Digest::PUBLIC_REVISION_META} for a post that was
+	 * seen leaving public view: unpublished or given a password. None of its
+	 * revisions are diffed until it is seen becoming public again. This is
+	 * different from a post with nothing stored, which was never tracked.
+	 *
+	 * @since 1.0.0
+	 */
+	const NOT_PUBLIC = -1;
+
+	/**
+	 * IDs of posts that entered the published state during this request.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var array<int, true>
+	 */
+	private static $just_published = [];
+
+	/**
 	 * Default time period
 	 *
 	 * @var string
@@ -552,8 +571,14 @@ class Digest {
 	 * @return WP_Post[] Array of post revisions.
 	 */
 	private function get_post_revisions( int $post_id, int $timeframe ): array {
-		$earliest      = gmdate( 'Y-m-d H:i:s', $timeframe );
-		$floor         = self::get_public_revision_floor( $post_id );
+		$earliest = gmdate( 'Y-m-d H:i:s', $timeframe );
+		$floor    = self::get_public_revision_floor( $post_id );
+
+		// Left public view and not seen coming back: nothing is known to be public.
+		if ( null !== $floor && $floor < 0 ) {
+			return [];
+		}
+
 		$published     = null === $floor ? self::get_publish_date( $post_id ) : null;
 		$revisions     = wp_get_post_revisions( $post_id );
 		$use_revisions = [];
@@ -619,80 +644,112 @@ class Digest {
 	}
 
 	/**
-	 * Get the newest saved revision of a post, by ID.
+	 * Get the ID of the newest saved revision of a post.
 	 *
-	 * The ID is used rather than the order revisions are listed in, which goes
-	 * by site-local date and can be off around a timezone or clock change.
+	 * Goes by ID rather than date, which is site-local and can be off around a
+	 * timezone or clock change. Autosaves are left out by their post name.
 	 *
 	 * @since 1.0.0
 	 *
 	 * @param int $post_id A post ID.
-	 * @return WP_Post|null The revision, or null when the post has none.
+	 * @return int The revision ID, or 0 when the post has no revisions.
 	 */
-	private static function get_newest_revision( int $post_id ): ?WP_Post {
-		$newest = null;
+	private static function get_newest_revision_id( int $post_id ): int {
+		$ids = get_posts(
+			[
+				'post_type'              => 'revision',
+				'post_status'            => 'inherit',
+				'post_parent'            => $post_id,
+				'name'                   => $post_id . '-revision-v1',
+				'fields'                 => 'ids',
+				'posts_per_page'         => 1,
+				'orderby'                => 'ID',
+				'order'                  => 'DESC',
+				'no_found_rows'          => true,
+				'update_post_meta_cache' => false,
+				'update_post_term_cache' => false,
+			]
+		);
 
-		foreach ( wp_get_post_revisions( $post_id, [ 'check_enabled' => false ] ) as $revision ) {
-			if ( ! $revision instanceof WP_Post || wp_is_post_autosave( $revision ) ) {
-				continue;
-			}
+		$newest = reset( $ids );
 
-			if ( null === $newest || $revision->ID > $newest->ID ) {
-				$newest = $revision;
-			}
-		}
-
-		return $newest;
+		return is_numeric( $newest ) ? (int) $newest : 0;
 	}
 
 	/**
-	 * Store or clear a post's public revision floor.
+	 * Work out the revision floor for a post that is public right now.
+	 *
+	 * The newest revision is the floor when it holds what is public. When it
+	 * differs from the post it predates what is public, and the floor sits
+	 * above it.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param WP_Post $post The post.
+	 * @return int The revision ID floor.
+	 */
+	private static function get_fresh_revision_floor( WP_Post $post ): int {
+		$newest_id = self::get_newest_revision_id( $post->ID );
+		if ( 0 === $newest_id ) {
+			return 0;
+		}
+
+		$newest = get_post( $newest_id );
+
+		return $newest instanceof WP_Post && self::revision_matches_post( $newest, $post ) ? $newest_id : $newest_id + 1;
+	}
+
+	/**
+	 * Store a post's public revision floor.
 	 *
 	 * Cached digests were built against the old value, so a change drops them.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param int      $post_id A post ID.
-	 * @param int|null $floor   The revision ID floor, or null to clear it.
+	 * @param int $post_id A post ID.
+	 * @param int $floor   The revision ID floor, or {@see Digest::NOT_PUBLIC}.
 	 * @return void
 	 */
-	private static function set_public_revision_floor( int $post_id, ?int $floor ): void {
+	private static function set_public_revision_floor( int $post_id, int $floor ): void {
 		if ( self::get_public_revision_floor( $post_id ) === $floor ) {
 			return;
 		}
 
-		if ( null === $floor ) {
-			delete_post_meta( $post_id, self::PUBLIC_REVISION_META );
-		} else {
-			update_post_meta( $post_id, self::PUBLIC_REVISION_META, $floor );
-		}
-
+		update_post_meta( $post_id, self::PUBLIC_REVISION_META, $floor );
 		self::flush_cache();
 	}
 
 	/**
 	 * Follow a post into and out of the published state.
 	 *
-	 * Leaving it clears the floor, so nothing stale is left behind however the
-	 * post comes back. Entering it sets the floor above every revision saved
-	 * so far, all of which predate publication; this runs before the revision
-	 * for the save itself is written. {@see Digest::track_public_state()} then
-	 * lowers it by one when the newest of those revisions is what went public.
+	 * Leaving it marks the post as not public, so nothing stale is trusted
+	 * however the post comes back. Entering it sets the floor above every
+	 * revision saved so far, all of which predate publication; this runs
+	 * before the revision for the save itself is written.
+	 * {@see Digest::track_public_state()} then lowers it by one when the newest
+	 * of those revisions is what went public.
+	 *
+	 * The arguments are checked rather than typed because plugins call
+	 * wp_transition_post_status() with all sorts of values.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param string  $new_status The new post status.
-	 * @param string  $old_status The previous post status.
-	 * @param WP_Post $post       The post.
+	 * @param mixed $new_status The new post status.
+	 * @param mixed $old_status The previous post status.
+	 * @param mixed $post       The post.
 	 * @return void
 	 */
-	public static function track_status_change( string $new_status, string $old_status, WP_Post $post ): void {
+	public static function track_status_change( $new_status, $old_status, $post ): void {
+		if ( ! $post instanceof WP_Post || ! is_string( $new_status ) || ! is_string( $old_status ) ) {
+			return;
+		}
+
 		if ( $new_status === $old_status || ! post_type_supports( $post->post_type, 'revisions' ) ) {
 			return;
 		}
 
 		if ( 'publish' === $old_status ) {
-			self::set_public_revision_floor( $post->ID, null );
+			self::set_public_revision_floor( $post->ID, self::NOT_PUBLIC );
 			return;
 		}
 
@@ -701,12 +758,14 @@ class Digest {
 		}
 
 		if ( '' !== $post->post_password ) {
-			self::set_public_revision_floor( $post->ID, null );
+			self::set_public_revision_floor( $post->ID, self::NOT_PUBLIC );
 			return;
 		}
 
-		$newest = self::get_newest_revision( $post->ID );
-		self::set_public_revision_floor( $post->ID, $newest ? $newest->ID + 1 : 0 );
+		$newest_id = self::get_newest_revision_id( $post->ID );
+		self::set_public_revision_floor( $post->ID, $newest_id > 0 ? $newest_id + 1 : 0 );
+
+		self::$just_published[ $post->ID ] = true;
 	}
 
 	/**
@@ -715,14 +774,15 @@ class Digest {
 	 * Runs after the revision for the save has been written, and covers what
 	 * {@see Digest::track_status_change()} cannot see:
 	 *
-	 * - A password being added, which clears the floor, or removed, which sets
-	 *   it. Neither changes the post status.
+	 * - A password being added, which marks the post as not public.
+	 * - A post that is public while marked as not public, or whose password
+	 *   was just removed. It gets a fresh floor at its current content.
 	 * - A post published without its content changing. No revision is written
 	 *   for that save, so the newest earlier revision is what went public and
 	 *   the floor drops to include it.
 	 *
-	 * A revision only counts as what went public when it matches the post. A
-	 * leftover from before publication that differs stays below the floor.
+	 * An ordinary save of a public post changes nothing and looks up no
+	 * revisions.
 	 *
 	 * @since 1.0.0
 	 *
@@ -733,33 +793,38 @@ class Digest {
 	 * @return void
 	 */
 	public static function track_public_state( int $post_id, WP_Post $post, bool $update = false, ?WP_Post $post_before = null ): void {
+		$just_published = isset( self::$just_published[ $post_id ] );
+		unset( self::$just_published[ $post_id ] );
+
 		if ( 'publish' !== $post->post_status || ! post_type_supports( $post->post_type, 'revisions' ) ) {
 			return;
 		}
 
 		if ( '' !== $post->post_password ) {
-			self::set_public_revision_floor( $post_id, null );
+			self::set_public_revision_floor( $post_id, self::NOT_PUBLIC );
 			return;
 		}
 
-		$newest         = self::get_newest_revision( $post_id );
-		$newest_is_live = $newest instanceof WP_Post && self::revision_matches_post( $newest, $post );
-
+		$floor            = self::get_public_revision_floor( $post_id );
 		$password_removed = $post_before instanceof WP_Post && 'publish' === $post_before->post_status && '' !== $post_before->post_password;
-		if ( $password_removed ) {
-			if ( ! $newest instanceof WP_Post ) {
-				self::set_public_revision_floor( $post_id, 0 );
-			} else {
-				self::set_public_revision_floor( $post_id, $newest_is_live ? $newest->ID : $newest->ID + 1 );
-			}
+
+		if ( self::NOT_PUBLIC === $floor || $password_removed ) {
+			self::set_public_revision_floor( $post_id, self::get_fresh_revision_floor( $post ) );
 			return;
 		}
 
 		// The floor set on publication sits above every earlier revision. If the
-		// save added none, the newest earlier one holds the published content.
-		$floor = self::get_public_revision_floor( $post_id );
-		if ( null !== $floor && $newest instanceof WP_Post && $newest_is_live && $newest->ID < $floor ) {
-			self::set_public_revision_floor( $post_id, $newest->ID );
+		// save added none, the newest earlier one may hold the published content.
+		if ( ! $just_published || null === $floor || $floor < 1 ) {
+			return;
+		}
+
+		$newest_id = self::get_newest_revision_id( $post_id );
+		if ( $newest_id > 0 && $newest_id < $floor ) {
+			$newest = get_post( $newest_id );
+			if ( $newest instanceof WP_Post && self::revision_matches_post( $newest, $post ) ) {
+				self::set_public_revision_floor( $post_id, $newest_id );
+			}
 		}
 	}
 
