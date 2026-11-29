@@ -538,4 +538,70 @@ class Test_Subscription_Security extends TestCase {
 		$this->assertSame( 'daily', $response['data']['frequency'] );
 		$this->assertSame( $user->user_email, $response['data']['email'] );
 	}
+
+	public function test_expiring_lock_is_taken_only_once(): void {
+		$this->assertSame( 0, \RevisionsDigest\acquire_expiring_lock( 'revisions_digest_test_lock', 60 ) );
+
+		$wait = \RevisionsDigest\acquire_expiring_lock( 'revisions_digest_test_lock', 60 );
+		$this->assertGreaterThan( 0, $wait );
+		$this->assertLessThanOrEqual( 60, $wait );
+
+		\RevisionsDigest\release_expiring_lock( 'revisions_digest_test_lock' );
+		$this->assertSame( 0, \RevisionsDigest\acquire_expiring_lock( 'revisions_digest_test_lock', 60 ) );
+	}
+
+	public function test_expiring_lock_can_be_taken_again_after_it_expires(): void {
+		/** @var \wpdb $wpdb */
+		global $wpdb;
+
+		$this->assertSame( 0, \RevisionsDigest\acquire_expiring_lock( 'revisions_digest_test_lock', 60 ) );
+
+		// Age the lock past its expiry.
+		$wpdb->update(
+			$wpdb->options,
+			[ 'option_value' => (string) ( time() - 1 ) ],
+			[ 'option_name' => 'revisions_digest_test_lock' ]
+		);
+
+		$this->assertSame( 0, \RevisionsDigest\acquire_expiring_lock( 'revisions_digest_test_lock', 60 ) );
+		$this->assertGreaterThan( 0, \RevisionsDigest\acquire_expiring_lock( 'revisions_digest_test_lock', 60 ) );
+	}
+
+	public function test_expiring_lock_uses_the_object_cache_when_it_is_persistent(): void {
+		$previous = wp_using_ext_object_cache( true );
+
+		$first  = \RevisionsDigest\acquire_expiring_lock( 'revisions_digest_test_lock', 60 );
+		$second = \RevisionsDigest\acquire_expiring_lock( 'revisions_digest_test_lock', 60 );
+		\RevisionsDigest\release_expiring_lock( 'revisions_digest_test_lock' );
+		$third = \RevisionsDigest\acquire_expiring_lock( 'revisions_digest_test_lock', 60 );
+
+		wp_using_ext_object_cache( (bool) $previous );
+
+		$this->assertSame( 0, $first );
+		$this->assertGreaterThan( 0, $second );
+		$this->assertSame( 0, $third );
+	}
+
+	public function test_test_email_claim_does_not_depend_on_reading_before_writing(): void {
+		$user = $this->act_as( 'contributor' );
+		$id   = $this->seed_subscription( $user->ID, $user->user_email );
+
+		// Parallel requests all read "no test sent yet" before any of them writes.
+		add_filter( 'pre_transient_revisions_digest_test_user_' . $user->ID, '__return_false' );
+		add_filter( 'pre_transient_revisions_digest_test_sub_' . md5( $id ), '__return_false' );
+
+		$this->assertSame( 0, \RevisionsDigest\claim_test_email_slot( $id, $user->ID ) );
+		$this->assertGreaterThan( 0, \RevisionsDigest\claim_test_email_slot( $id, $user->ID ) );
+	}
+
+	public function test_blocked_subscription_does_not_lock_the_user_out(): void {
+		$owner = $this->act_as( 'contributor' );
+		$first = $this->seed_subscription( $owner->ID, $owner->user_email );
+		$other = $this->seed_subscription( $owner->ID, $owner->user_email );
+		$admin = $this->act_as( 'administrator' );
+
+		$this->assertSame( 0, \RevisionsDigest\claim_test_email_slot( $first, $owner->ID ) );
+		$this->assertGreaterThan( 0, \RevisionsDigest\claim_test_email_slot( $first, $admin->ID ) );
+		$this->assertSame( 0, \RevisionsDigest\claim_test_email_slot( $other, $admin->ID ) );
+	}
 }

@@ -654,6 +654,9 @@ function delete_email_subscription( string $id ) {
 	unset( $subscriptions[ $id ] );
 	update_option( 'revisions_digest_subscriptions', $subscriptions );
 
+	// Leave no test email lock behind for a subscription that is gone.
+	release_expiring_lock( 'revisions_digest_test_sub_' . md5( $id ) );
+
 	return true;
 }
 
@@ -800,12 +803,12 @@ function get_subscription_owner_label( $subscription ): string {
  */
 function delete_user_subscriptions( int $user_id ): void {
 	$ids = get_user_subscription_ids( $user_id );
-	if ( [] === $ids ) {
-		return;
+
+	foreach ( $ids as $id ) {
+		delete_email_subscription( $id );
 	}
 
-	$subscriptions = array_diff_key( get_email_subscriptions(), array_flip( $ids ) );
-	update_option( 'revisions_digest_subscriptions', $subscriptions );
+	release_expiring_lock( 'revisions_digest_test_user_' . $user_id );
 }
 add_action( 'deleted_user', __NAMESPACE__ . '\delete_user_subscriptions' );
 add_action( 'remove_user_from_blog', __NAMESPACE__ . '\delete_user_subscriptions' );
@@ -1614,18 +1617,15 @@ add_action(
 );
 
 /**
- * Claim the right to send a test email, unless one was sent too recently.
- *
- * Test emails are limited per user and per subscription so the "Send Test"
- * action cannot be used to flood a mailbox or the mail server.
+ * Get how long to wait, in seconds, between test emails.
  *
  * @since 1.0.0
  *
  * @param string $subscription_id The subscription ID.
  * @param int    $user_id         The ID of the user sending the test.
- * @return bool True if the test may be sent, false if it is throttled.
+ * @return int Seconds between test emails. Zero or less means no limit.
  */
-function claim_test_email_slot( string $subscription_id, int $user_id ): bool {
+function get_test_email_throttle( string $subscription_id, int $user_id ): int {
 	/**
 	 * Filters how long to wait, in seconds, between test emails.
 	 *
@@ -1639,28 +1639,149 @@ function claim_test_email_slot( string $subscription_id, int $user_id ): bool {
 	 * @param int    $user_id         The ID of the user sending the test.
 	 */
 	$seconds = apply_filters( 'revisions_digest_test_email_throttle', MINUTE_IN_SECONDS, $subscription_id, $user_id );
-	$seconds = is_numeric( $seconds ) ? (int) $seconds : MINUTE_IN_SECONDS;
 
-	if ( $seconds <= 0 ) {
-		return true;
-	}
+	return is_numeric( $seconds ) ? (int) $seconds : MINUTE_IN_SECONDS;
+}
 
-	$keys = [
+/**
+ * Get the lock names that limit test emails for a user and a subscription.
+ *
+ * @since 1.0.0
+ *
+ * @param string $subscription_id The subscription ID.
+ * @param int    $user_id         The ID of the user sending the test.
+ * @return string[] The lock names.
+ */
+function get_test_email_lock_keys( string $subscription_id, int $user_id ): array {
+	return [
 		'revisions_digest_test_user_' . $user_id,
 		'revisions_digest_test_sub_' . md5( $subscription_id ),
 	];
+}
 
-	foreach ( $keys as $key ) {
-		if ( false !== get_transient( $key ) ) {
-			return false;
+/**
+ * Take a lock that expires, failing if another request already holds it.
+ *
+ * Taking the lock is a single atomic write, so parallel requests cannot all
+ * pass a check that runs before any of them has written. Uses the object cache
+ * when it is persistent and a row in the options table otherwise.
+ *
+ * @since 1.0.0
+ *
+ * @param string $key     The lock name.
+ * @param int    $seconds How long the lock is held.
+ * @return int Zero if the lock was taken, otherwise the seconds until it frees up.
+ */
+function acquire_expiring_lock( string $key, int $seconds ): int {
+	/**
+	 * WordPress database abstraction object.
+	 *
+	 * @var \wpdb $wpdb
+	 */
+	global $wpdb;
+
+	$now     = time();
+	$expires = $now + $seconds;
+
+	if ( wp_using_ext_object_cache() ) {
+		if ( wp_cache_add( $key, $expires, 'revisions_digest', $seconds ) ) {
+			return 0;
 		}
+
+		$held = wp_cache_get( $key, 'revisions_digest' );
+
+		return is_numeric( $held ) ? max( 1, (int) $held - $now ) : $seconds;
 	}
 
-	foreach ( $keys as $key ) {
-		set_transient( $key, 1, $seconds );
+	// phpcs:disable WordPress.DB.DirectDatabaseQuery -- add_option() and transients cannot take a lock atomically.
+	$inserted = $wpdb->query(
+		(string) $wpdb->prepare(
+			"INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, 'no' )",
+			$key,
+			(string) $expires
+		)
+	);
+
+	if ( $inserted ) {
+		return 0;
 	}
 
-	return true;
+	$held = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $key ) );
+
+	if ( ! is_string( $held ) ) {
+		// The lock was released in the meantime. Report it as held so the caller retries later.
+		return $seconds;
+	}
+
+	if ( is_numeric( $held ) && (int) $held > $now ) {
+		return (int) $held - $now;
+	}
+
+	// The lock has expired. Take it over only if no other request got there first.
+	$taken = $wpdb->query(
+		(string) $wpdb->prepare(
+			"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+			(string) $expires,
+			$key,
+			$held
+		)
+	);
+	// phpcs:enable WordPress.DB.DirectDatabaseQuery
+
+	return $taken ? 0 : $seconds;
+}
+
+/**
+ * Release a lock taken with acquire_expiring_lock().
+ *
+ * @since 1.0.0
+ *
+ * @param string $key The lock name.
+ * @return void
+ */
+function release_expiring_lock( string $key ): void {
+	if ( wp_using_ext_object_cache() ) {
+		wp_cache_delete( $key, 'revisions_digest' );
+		return;
+	}
+
+	delete_option( $key );
+}
+
+/**
+ * Claim the right to send a test email, unless one was sent too recently.
+ *
+ * Test emails are limited per user and per subscription so the "Send Test"
+ * action cannot be used to flood a mailbox or the mail server.
+ *
+ * @since 1.0.0
+ *
+ * @param string $subscription_id The subscription ID.
+ * @param int    $user_id         The ID of the user sending the test.
+ * @return int Zero if the test may be sent, otherwise the seconds left to wait.
+ */
+function claim_test_email_slot( string $subscription_id, int $user_id ): int {
+	$seconds = get_test_email_throttle( $subscription_id, $user_id );
+
+	if ( $seconds <= 0 ) {
+		return 0;
+	}
+
+	list( $user_key, $subscription_key ) = get_test_email_lock_keys( $subscription_id, $user_id );
+
+	$wait = acquire_expiring_lock( $user_key, $seconds );
+	if ( $wait > 0 ) {
+		return $wait;
+	}
+
+	$wait = acquire_expiring_lock( $subscription_key, $seconds );
+	if ( $wait > 0 ) {
+		// Nothing was sent, so the user may still test another subscription.
+		release_expiring_lock( $user_key );
+		return $wait;
+	}
+
+	return 0;
 }
 
 /**
@@ -1685,7 +1806,7 @@ add_action(
 			wp_send_json_error( [ 'message' => __( 'Subscription not found.', 'revisions-digest' ) ] );
 		}
 
-		if ( ! claim_test_email_slot( $id, get_current_user_id() ) ) {
+		if ( claim_test_email_slot( $id, get_current_user_id() ) > 0 ) {
 			wp_send_json_error(
 				[ 'message' => __( 'A test email was sent recently. Please wait a minute before sending another.', 'revisions-digest' ) ],
 				429
