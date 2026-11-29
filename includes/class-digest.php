@@ -679,21 +679,36 @@ class Digest {
 	 * @return int The revision ID, or 0 when the post has no revisions.
 	 */
 	private static function get_newest_revision_id( int $post_id ): int {
+		/**
+		 * WordPress database abstraction object.
+		 *
+		 * @var \wpdb $wpdb
+		 */
+		global $wpdb;
+
+		// WP_Query has no argument for excluding posts by name.
+		$exclude_autosaves = static function ( string $where ) use ( $wpdb, $post_id ): string {
+			return $where . $wpdb->prepare( ' AND post_name NOT LIKE %s', '%' . $wpdb->esc_like( $post_id . '-autosave' ) . '%' );
+		};
+
+		add_filter( 'posts_where', $exclude_autosaves );
 		$ids = get_posts(
 			[
 				'post_type'              => 'revision',
 				'post_status'            => 'inherit',
 				'post_parent'            => $post_id,
-				'name'                   => $post_id . '-revision-v1',
 				'fields'                 => 'ids',
 				'posts_per_page'         => 1,
 				'orderby'                => 'ID',
 				'order'                  => 'DESC',
+				'suppress_filters'       => false,
 				'no_found_rows'          => true,
+				'cache_results'          => false,
 				'update_post_meta_cache' => false,
 				'update_post_term_cache' => false,
 			]
 		);
+		remove_filter( 'posts_where', $exclude_autosaves );
 
 		$newest = reset( $ids );
 

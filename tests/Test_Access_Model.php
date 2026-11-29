@@ -432,6 +432,90 @@ class Test_Access_Model extends TestCase {
 		$this->assertStringNotContainsString( 'PASSWORD-ERA-SECRET', $entry['rendered'] );
 	}
 
+	public function test_legacy_named_draft_revisions_are_not_diffed_after_publishing(): void {
+		global $wpdb;
+
+		wp_set_current_user( self::$users['administrator'] );
+
+		$post_id = wp_insert_post(
+			[
+				'post_type'    => 'page',
+				'post_status'  => 'draft',
+				'post_title'   => 'Old page',
+				'post_content' => 'DRAFT-ERA-SECRET one',
+			]
+		);
+		wp_update_post(
+			[
+				'ID'           => $post_id,
+				'post_content' => 'DRAFT-ERA-SECRET two',
+			]
+		);
+
+		// Name the draft's revisions the way WordPress did before 3.6.
+		$legacy = array_keys( wp_get_post_revisions( $post_id ) );
+		$this->assertNotEmpty( $legacy );
+		foreach ( array_values( $legacy ) as $index => $revision_id ) {
+			$wpdb->update(
+				$wpdb->posts,
+				[ 'post_name' => 0 === $index ? "{$post_id}-revision" : "{$post_id}-revision-" . ( $index + 1 ) ],
+				[ 'ID' => $revision_id ]
+			);
+			clean_post_cache( $revision_id );
+		}
+
+		foreach ( [ 'publish' => 'PUBLISHEDONE text', '' => 'PUBLISHEDTWO text' ] as $status => $content ) {
+			wp_update_post(
+				array_filter(
+					[
+						'ID'           => $post_id,
+						'post_status'  => $status,
+						'post_content' => $content,
+					]
+				)
+			);
+		}
+		$this->set_post_date( $post_id, strtotime( '-1 month' ) );
+		Digest::flush_cache();
+
+		$entry = $this->entry_for( ( new Digest() )->get_changes(), $post_id );
+
+		$this->assertNotNull( $entry );
+		$this->assertStringNotContainsString( 'DRAFT-ERA-SECRET', $entry['rendered'] );
+		$this->assertSame( 'PUBLISHEDONE text', $entry['earliest']->post_content );
+		$this->assertGreaterThan( max( $legacy ), $this->public_revision( $post_id ) );
+	}
+
+	public function test_autosaves_do_not_count_as_the_newest_revision(): void {
+		$post_id = $this->create_post_with_history();
+		$newest  = max( array_keys( wp_get_post_revisions( $post_id ) ) );
+
+		// An autosave has a higher ID than any saved revision.
+		wp_set_current_user( self::$users['editor'] );
+		$autosave_id = wp_create_post_autosave(
+			[
+				'post_ID'      => $post_id,
+				'post_type'    => 'page',
+				'post_title'   => 'Launch plan',
+				'post_content' => 'UNPUBLISHED-AUTOSAVE text',
+				'post_excerpt' => '',
+			]
+		);
+		$this->assertGreaterThan( $newest, $autosave_id );
+
+		foreach ( [ 'draft', 'publish' ] as $status ) {
+			wp_update_post(
+				[
+					'ID'          => $post_id,
+					'post_status' => $status,
+				]
+			);
+		}
+
+		// Republished unchanged: the newest saved revision is what went public.
+		$this->assertSame( $newest, $this->public_revision( $post_id ) );
+	}
+
 	public function test_status_change_handler_ignores_malformed_arguments(): void {
 		$post_id = $this->create_post_with_history();
 		$floor   = $this->public_revision( $post_id );
