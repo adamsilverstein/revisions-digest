@@ -785,7 +785,9 @@ class Digest {
 		switch ( $this->group_by ) {
 			case self::GROUP_BY_DATE:
 				// The site's calendar date: post_modified is stored in site time.
-				return substr( (string) $change['latest']->post_modified, 0, 10 );
+				$latest = $change['latest'] ?? null;
+
+				return $latest instanceof WP_Post ? substr( $latest->post_modified, 0, 10 ) : '';
 
 			case self::GROUP_BY_USER:
 				// Group by the first author (primary contributor).

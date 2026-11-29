@@ -120,9 +120,14 @@ function get_view_capabilities(): array {
 	 */
 	$filtered = apply_filters( 'revisions_digest_view_capability', $capabilities );
 
-	$filtered = array_values( array_filter( array_map( 'strval', (array) $filtered ) ) );
+	$allowed = [];
+	foreach ( (array) $filtered as $capability ) {
+		if ( is_string( $capability ) && '' !== $capability ) {
+			$allowed[] = $capability;
+		}
+	}
 
-	return empty( $filtered ) ? $capabilities : $filtered;
+	return empty( $allowed ) ? $capabilities : $allowed;
 }
 
 /**
