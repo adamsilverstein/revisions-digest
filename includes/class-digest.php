@@ -87,12 +87,12 @@ class Digest {
 	 *     @type array ...$0 {
 	 *         Data about the changes
 	 *
-	 *         @type int       $post_id  The post ID
-	 *         @type WP_Post   $earliest The earliest revision.
-	 *         @type WP_Post   $latest   The latest revision.
-	 *         @type Text_Diff $diff     The diff object.
-	 *         @type string    $rendered The rendered diff.
-	 *         @type int[]     $authors  The IDs of authors of the changes.
+	 *         @type int       $post_id       The post ID
+	 *         @type WP_Post   $earliest      The earliest revision.
+	 *         @type WP_Post   $latest        The latest revision.
+	 *         @type Text_Diff $diff          The diff object.
+	 *         @type string    $rendered      The rendered diff.
+	 *         @type int[]     $authors       The IDs of authors of the changes.
 	 *         @type int       $lines_added   Lines added across the content, title and excerpt.
 	 *         @type int       $lines_removed Lines removed across the content, title and excerpt.
 	 *     }
