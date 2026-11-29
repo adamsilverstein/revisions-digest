@@ -88,6 +88,23 @@ class Digest {
 	const NOT_PUBLIC = -1;
 
 	/**
+	 * Post meta key holding the ID of the user who published a post, recorded
+	 * by {@see Digest::record_publisher()}. Zero when no user was logged in,
+	 * eg. a scheduled post published by cron.
+	 *
+	 * @since 1.2.0
+	 */
+	const PUBLISHED_BY_META = '_revisions_digest_published_by';
+
+	/**
+	 * Post meta key holding the ID of the user who trashed a post, recorded by
+	 * {@see Digest::record_trasher()}. Missing for posts trashed before 1.2.0.
+	 *
+	 * @since 1.2.0
+	 */
+	const TRASHED_BY_META = '_revisions_digest_trashed_by';
+
+	/**
 	 * IDs of posts that entered the published state during this request.
 	 *
 	 * @since 1.0.0
@@ -753,10 +770,15 @@ class Digest {
 	/**
 	 * Keep only the changes other people made to the scope's user's posts.
 	 *
-	 * An edit is kept when at least one user credited with it is someone else.
-	 * A trashed post is always kept, because who trashed it is not recorded and
-	 * losing a post is worth hearing about. A newly published post is left out:
-	 * its author is the user, so nobody else changed it.
+	 * - An edit is kept when at least one user credited with it is someone else.
+	 *   A revision saved with no logged-in user (cron, WP-CLI without --user)
+	 *   is credited to user 0, which counts as someone else.
+	 * - A newly published post is kept when someone else published it, eg. an
+	 *   editor publishing a post written for the user. When the user published
+	 *   it, or no user did (a scheduled post), it is left out.
+	 * - A trashed post is kept unless the user trashed it. When nobody is
+	 *   recorded, as for posts trashed before 1.2.0, it is kept, because losing
+	 *   a post is worth hearing about.
 	 *
 	 * @since 1.2.0
 	 *
@@ -780,10 +802,14 @@ class Digest {
 						$authors[] = is_numeric( $author ) ? (int) $author : 0;
 					}
 
+					$post_id = is_numeric( $change['post_id'] ?? null ) ? (int) $change['post_id'] : 0;
+
 					if ( 'removed' === $type ) {
-						$include = true;
+						$include = ! metadata_exists( 'post', $post_id, self::TRASHED_BY_META )
+							|| (int) get_post_meta( $post_id, self::TRASHED_BY_META, true ) !== $user_id;
 					} elseif ( 'added' === $type ) {
-						$include = false;
+						$publisher = (int) get_post_meta( $post_id, self::PUBLISHED_BY_META, true );
+						$include   = $publisher > 0 && $publisher !== $user_id;
 					} else {
 						$include = [] !== array_diff( $authors, [ $user_id ] );
 					}
@@ -1405,6 +1431,67 @@ class Digest {
 
 		update_post_meta( $post_id, self::PUBLIC_REVISION_META, $floor );
 		self::flush_cache();
+	}
+
+	/**
+	 * Record who published a post, for "my content".
+	 *
+	 * Revisions credit whoever saved them, but an editor publishing a post
+	 * written by someone else saves no revision of their own when the content
+	 * does not change, so the publisher is kept here.
+	 *
+	 * The arguments are checked rather than typed because other code fires
+	 * transition_post_status too, not always with what core passes.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param mixed $new_status The new post status.
+	 * @param mixed $old_status The old post status.
+	 * @param mixed $post       The post.
+	 * @return void
+	 */
+	public static function record_publisher( $new_status, $old_status, $post ): void {
+		if ( 'publish' !== $new_status || 'publish' === $old_status || ! $post instanceof WP_Post ) {
+			return;
+		}
+
+		if ( ! in_array( $post->post_type, self::get_post_types(), true ) ) {
+			return;
+		}
+
+		update_post_meta( $post->ID, self::PUBLISHED_BY_META, get_current_user_id() );
+	}
+
+	/**
+	 * Record who trashed a post, for "my content".
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param mixed $post_id The post ID.
+	 * @return void
+	 */
+	public static function record_trasher( $post_id ): void {
+		$post = is_numeric( $post_id ) ? get_post( (int) $post_id ) : null;
+		if ( ! $post instanceof WP_Post || ! in_array( $post->post_type, self::get_post_types(), true ) ) {
+			return;
+		}
+
+		update_post_meta( $post->ID, self::TRASHED_BY_META, get_current_user_id() );
+		self::flush_cache();
+	}
+
+	/**
+	 * Forget who trashed a post once it is restored.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param mixed $post_id The post ID.
+	 * @return void
+	 */
+	public static function forget_trasher( $post_id ): void {
+		if ( is_numeric( $post_id ) ) {
+			delete_post_meta( (int) $post_id, self::TRASHED_BY_META );
+		}
 	}
 
 	/**

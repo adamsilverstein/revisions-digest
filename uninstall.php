@@ -53,6 +53,10 @@ function uninstall_site(): void {
 	// Stored AI summaries.
 	delete_post_meta_by_key( '_revisions_digest_ai_summary' );
 
+	// Who published and who trashed each post, for "my content".
+	delete_post_meta_by_key( '_revisions_digest_published_by' );
+	delete_post_meta_by_key( '_revisions_digest_trashed_by' );
+
 	wp_clear_scheduled_hook( 'revisions_digest_send_emails' );
 	wp_clear_scheduled_hook( 'revisions_digest_build_network_summary' );
 	wp_clear_scheduled_hook( 'revisions_digest_generate_ai_summaries' );

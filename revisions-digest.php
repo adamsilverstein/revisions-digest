@@ -202,6 +202,9 @@ add_action( 'deleted_post', [ Digest::class, 'flush_cache' ] );
 
 // Record when posts become public, so digests never diff what came before.
 add_action( 'transition_post_status', [ Digest::class, 'track_status_change' ], 10, 3 );
+add_action( 'transition_post_status', [ Digest::class, 'record_publisher' ], 10, 3 );
+add_action( 'trashed_post', [ Digest::class, 'record_trasher' ] );
+add_action( 'untrashed_post', [ Digest::class, 'forget_trasher' ] );
 add_action( 'wp_after_insert_post', [ Digest::class, 'track_public_state' ], 10, 4 );
 
 // Keep the pre-edit state of posts created without a revision, so their first edit can be diffed.
@@ -233,7 +236,7 @@ function enqueue_dashboard_assets( string $hook_suffix ): void {
 	wp_enqueue_script(
 		'revisions-digest-widget',
 		$plugin_url . 'assets/js/widget.js',
-		[ 'wp-api-fetch', 'wp-i18n' ],
+		[ 'wp-api-fetch', 'wp-i18n', 'utils' ],
 		VERSION,
 		true
 	);
@@ -345,6 +348,15 @@ function get_change_revision_url( array $change ): string {
  * @return void
  */
 function widget( $no_idea, array $meta_box ): void {
+	$mine         = is_widget_my_content_on();
+	$view_all_url = Digest_Screen::get_url(
+		array_filter(
+			[
+				'period' => get_configured_period(),
+				'mine'   => $mine ? '1' : '',
+			]
+		)
+	);
 	?>
 	<div class="revisions-digest-widget">
 		<div class="revisions-digest-period-selector">
@@ -357,10 +369,14 @@ function widget( $no_idea, array $meta_box ): void {
 			<button type="button" class="button revisions-digest-period-btn" data-period="<?php echo esc_attr( Digest::PERIOD_MONTH ); ?>">
 				<?php esc_html_e( 'This Month', 'revisions-digest' ); ?>
 			</button>
-			<button type="button" class="button revisions-digest-mine-btn" aria-pressed="false" title="<?php esc_attr_e( 'Only changes other people made to content you wrote', 'revisions-digest' ); ?>">
-				<?php esc_html_e( 'My content', 'revisions-digest' ); ?>
-			</button>
 		</div>
+
+		<p class="revisions-digest-view-filter">
+			<label>
+				<input type="checkbox" class="revisions-digest-mine-toggle" <?php checked( $mine ); ?> />
+				<?php esc_html_e( 'My content: only changes other people made to posts I wrote', 'revisions-digest' ); ?>
+			</label>
+		</p>
 
 		<div class="revisions-digest-loading" style="display: none;">
 			<span class="spinner is-active"></span>
@@ -371,17 +387,17 @@ function widget( $no_idea, array $meta_box ): void {
 
 		<div class="revisions-digest-results">
 			<?php
-			$digest  = new Digest( get_configured_period() );
+			$digest  = new Digest( get_configured_period(), Digest::GROUP_BY_POST, null, $mine ? [ 'mine' => get_current_user_id() ] : [] );
 			$changes = Digest::filter_for_user( $digest->get_changes() );
 			$shown   = array_slice( $changes, 0, get_widget_limit() );
 
 			// Everything not shown: entries past the widget limit, plus what the digest left out.
-			render_widget_content( $shown, count( $changes ) - count( $shown ) + $digest->get_omitted_count() );
+			render_widget_content( $shown, count( $changes ) - count( $shown ) + $digest->get_omitted_count(), $mine );
 			?>
 		</div>
 
 		<p class="revisions-digest-view-all">
-			<a href="<?php echo esc_url( Digest_Screen::get_url( [ 'period' => get_configured_period() ] ) ); ?>">
+			<a href="<?php echo esc_url( $view_all_url ); ?>">
 				<?php esc_html_e( 'View all changes', 'revisions-digest' ); ?>
 			</a>
 		</p>
@@ -394,6 +410,27 @@ function widget( $no_idea, array $meta_box ): void {
 		?>
 	</div>
 	<?php
+}
+
+/**
+ * Name of the user setting that remembers the widget's My content choice.
+ *
+ * @since 1.2.0
+ */
+const WIDGET_MINE_SETTING = 'rdmine';
+
+/**
+ * Determine whether the current user has My content on in the widget.
+ *
+ * The choice is kept with WordPress user settings (setUserSetting() in the
+ * browser), so the widget is built for it on the first render.
+ *
+ * @since 1.2.0
+ *
+ * @return bool Whether My content is on.
+ */
+function is_widget_my_content_on(): bool {
+	return '1' === get_user_setting( WIDGET_MINE_SETTING, '0' );
 }
 
 /**
@@ -575,15 +612,21 @@ function get_omitted_changes_notice( int $omitted ): string {
  * Render the widget content from changes array.
  *
  * @since 1.1.0 Added the `$omitted` parameter.
+ * @since 1.2.0 Added the `$mine` parameter.
  *
  * @param array $changes Array of changes to render.
  * @param int   $omitted Optional. Number of changes not shown. Default 0.
+ * @param bool  $mine    Optional. Whether the changes are limited to the user's content. Default false.
  * @return void
  */
-function render_widget_content( array $changes, int $omitted = 0 ): void {
+function render_widget_content( array $changes, int $omitted = 0, bool $mine = false ): void {
 	if ( empty( $changes ) ) {
 		echo '<p class="revisions-digest-empty">';
-		esc_html_e( 'There have been no content changes in this period.', 'revisions-digest' );
+		if ( $mine ) {
+			esc_html_e( 'Nobody else has changed your content in this period.', 'revisions-digest' );
+		} else {
+			esc_html_e( 'There have been no content changes in this period.', 'revisions-digest' );
+		}
 		echo '</p>';
 	} else {
 		foreach ( $changes as $change ) {

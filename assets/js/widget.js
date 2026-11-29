@@ -10,13 +10,14 @@
 	const { __, _n, sprintf } = wp.i18n;
 
 	const STORAGE_KEY = 'revisions_digest_period';
-	const MINE_STORAGE_KEY = 'revisions_digest_mine';
+	// WordPress user setting that remembers "My content", read by the server too.
+	const MINE_SETTING = 'rdmine';
 	let widget = null;
 	let resultsContainer = null;
 	let loadingContainer = null;
 	let errorContainer = null;
 	let periodButtons = null;
-	let mineButton = null;
+	let mineToggle = null;
 	let mine = false;
 
 	/**
@@ -33,17 +34,17 @@
 		errorContainer = widget.querySelector('.revisions-digest-error');
 		periodButtons = widget.querySelectorAll('.revisions-digest-period-btn');
 
-		mineButton = widget.querySelector('.revisions-digest-mine-btn');
+		mineToggle = widget.querySelector('.revisions-digest-mine-toggle');
 
 		// Set up event listeners for period buttons.
 		periodButtons.forEach(function (button) {
 			button.addEventListener('click', onPeriodClick);
 		});
 
-		if (mineButton) {
-			mineButton.addEventListener('click', onMineClick);
-			mine = sessionStorage.getItem(MINE_STORAGE_KEY) === '1';
-			setMine(mine);
+		// The server already rendered the results for the remembered choice.
+		if (mineToggle) {
+			mine = mineToggle.checked;
+			mineToggle.addEventListener('change', onMineChange);
 		}
 
 		// Restore saved period preference from sessionStorage.
@@ -57,13 +58,7 @@
 			if (savedButton && !savedButton.classList.contains('active')) {
 				setActivePeriod(savedPeriod);
 				fetchDigest(savedPeriod);
-				return;
 			}
-		}
-
-		// The server renders every change, so fetch again for "My content".
-		if (mine) {
-			fetchDigest(getActivePeriod());
 		}
 	}
 
@@ -80,22 +75,25 @@
 	}
 
 	/**
-	 * Show whether "My content" is on.
-	 *
-	 * @param {boolean} on Whether only changes to the user's content are shown.
+	 * Handle a change of the "My content" checkbox.
 	 */
-	function setMine(on) {
-		mine = on;
-		mineButton.classList.toggle('active', on);
-		mineButton.setAttribute('aria-pressed', on ? 'true' : 'false');
-	}
+	function onMineChange() {
+		mine = mineToggle.checked;
+		if (typeof window.setUserSetting === 'function') {
+			window.setUserSetting(MINE_SETTING, mine ? '1' : '0');
+		}
 
-	/**
-	 * Handle a click on the "My content" toggle.
-	 */
-	function onMineClick() {
-		setMine(!mine);
-		sessionStorage.setItem(MINE_STORAGE_KEY, mine ? '1' : '0');
+		// Keep the link to the Content Changes screen on the same view.
+		const viewAll = widget.querySelector('.revisions-digest-view-all a');
+		if (viewAll) {
+			const url = new URL(viewAll.href);
+			if (mine) {
+				url.searchParams.set('mine', '1');
+			} else {
+				url.searchParams.delete('mine');
+			}
+			viewAll.href = url.toString();
+		}
 		fetchDigest(getActivePeriod());
 	}
 

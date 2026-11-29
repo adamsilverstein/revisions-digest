@@ -182,21 +182,126 @@ class Test_My_Content extends TestCase {
 		$this->assertSame( [ $post_id ], $this->my_post_ids( self::$users['author'] ) );
 	}
 
-	public function test_includes_my_trashed_posts_and_leaves_out_my_new_ones(): void {
-		$trashed = $this->edited_post( self::$users['author'], self::$users['author'], 'trashed' );
-		wp_trash_post( $trashed );
-
-		wp_set_current_user( self::$users['author'] );
-		self::factory()->post->create(
+	/**
+	 * Publish a new post now, with the given author, as the given user.
+	 *
+	 * @param int $author    The post author.
+	 * @param int $publisher The user who publishes it, 0 for none (eg. cron).
+	 * @return int The post ID.
+	 */
+	private function published_post( int $author, int $publisher ): int {
+		wp_set_current_user( $publisher );
+		$post_id = self::factory()->post->create(
 			[
 				'post_status' => 'publish',
-				'post_author' => self::$users['author'],
+				'post_author' => $author,
 			]
 		);
 		wp_set_current_user( self::$users['administrator'] );
 		Digest::flush_cache();
 
-		$this->assertSame( [ $trashed ], $this->my_post_ids( self::$users['author'] ) );
+		return $post_id;
+	}
+
+	/**
+	 * Trash a post as the given user.
+	 *
+	 * @param int $post_id The post ID.
+	 * @param int $user_id The user who trashes it.
+	 */
+	private function trash_as( int $post_id, int $user_id ): void {
+		wp_set_current_user( $user_id );
+		wp_trash_post( $post_id );
+		wp_set_current_user( self::$users['administrator'] );
+		Digest::flush_cache();
+	}
+
+	public function test_includes_my_new_post_someone_else_published(): void {
+		$by_editor = $this->published_post( self::$users['author'], self::$users['editor'] );
+		$this->published_post( self::$users['author'], self::$users['author'] );
+
+		$this->assertSame( (string) self::$users['editor'], get_post_meta( $by_editor, Digest::PUBLISHED_BY_META, true ) );
+		$this->assertSame( [ $by_editor ], $this->my_post_ids( self::$users['author'] ) );
+	}
+
+	public function test_leaves_out_my_new_post_published_with_no_user(): void {
+		// A scheduled post is published by cron, with no user logged in.
+		$this->published_post( self::$users['author'], 0 );
+
+		$this->assertSame( [], $this->my_post_ids( self::$users['author'] ) );
+	}
+
+	public function test_publisher_is_only_recorded_once_and_for_digest_post_types(): void {
+		$post_id = $this->published_post( self::$users['author'], self::$users['editor'] );
+		wp_set_current_user( self::$users['administrator'] );
+		wp_update_post(
+			[
+				'ID'           => $post_id,
+				'post_content' => 'Updated while published',
+			]
+		);
+		$this->assertSame( (string) self::$users['editor'], get_post_meta( $post_id, Digest::PUBLISHED_BY_META, true ), 'A later update is not a new publish.' );
+
+		update_option( 'revisions_digest_post_types', [ 'page' ] );
+		$untracked = $this->published_post( self::$users['author'], self::$users['editor'] );
+		$this->assertFalse( metadata_exists( 'post', $untracked, Digest::PUBLISHED_BY_META ) );
+	}
+
+	public function test_leaves_out_my_post_i_trashed_myself(): void {
+		$post_id = $this->edited_post( self::$users['author'], self::$users['author'], 'self-trashed' );
+		$this->trash_as( $post_id, self::$users['author'] );
+
+		$this->assertSame( [], $this->my_post_ids( self::$users['author'] ) );
+	}
+
+	public function test_includes_my_post_someone_else_trashed(): void {
+		$post_id = $this->edited_post( self::$users['author'], self::$users['author'], 'editor-trashed' );
+		$this->trash_as( $post_id, self::$users['editor'] );
+
+		$this->assertSame( (string) self::$users['editor'], get_post_meta( $post_id, Digest::TRASHED_BY_META, true ) );
+		$this->assertSame( [ $post_id ], $this->my_post_ids( self::$users['author'] ) );
+	}
+
+	public function test_includes_my_trashed_post_when_nobody_is_recorded(): void {
+		$post_id = $this->edited_post( self::$users['author'], self::$users['author'], 'unknown-trasher' );
+		$this->trash_as( $post_id, self::$users['author'] );
+
+		// As for a post trashed before 1.2.0.
+		delete_post_meta( $post_id, Digest::TRASHED_BY_META );
+		Digest::flush_cache();
+
+		$this->assertSame( [ $post_id ], $this->my_post_ids( self::$users['author'] ) );
+	}
+
+	public function test_restoring_a_post_forgets_who_trashed_it(): void {
+		$post_id = $this->edited_post( self::$users['author'], self::$users['author'], 'restored' );
+		$this->trash_as( $post_id, self::$users['editor'] );
+		wp_untrash_post( $post_id );
+
+		$this->assertFalse( metadata_exists( 'post', $post_id, Digest::TRASHED_BY_META ) );
+	}
+
+	public function test_edit_saved_with_no_user_counts_as_someone_else(): void {
+		$post_id = $this->edited_post( self::$users['author'], 0, 'cron-edit' );
+
+		$this->assertSame( [ $post_id ], $this->my_post_ids( self::$users['author'] ) );
+	}
+
+	public function test_uninstall_removes_the_publisher_and_trasher_meta(): void {
+		$published = $this->published_post( self::$users['author'], self::$users['editor'] );
+		$this->trash_as( $published, self::$users['editor'] );
+
+		if ( function_exists( 'RevisionsDigest\\uninstall' ) ) {
+			\RevisionsDigest\uninstall();
+		} else {
+			if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
+				define( 'WP_UNINSTALL_PLUGIN', 'revisions-digest/revisions-digest.php' );
+			}
+			require dirname( __DIR__ ) . '/uninstall.php';
+		}
+
+		$this->assertFalse( metadata_exists( 'post', $published, Digest::PUBLISHED_BY_META ) );
+		$this->assertFalse( metadata_exists( 'post', $published, Digest::TRASHED_BY_META ) );
 	}
 
 	public function test_change_filter_decides_what_is_included(): void {
@@ -405,9 +510,28 @@ class Test_My_Content extends TestCase {
 		\RevisionsDigest\render_subscription_scope_fields( 'revisions-digest' );
 		$form = (string) ob_get_clean();
 
-		$this->assertStringContainsString( 'revisions-digest-mine-btn', $widget );
-		$this->assertStringContainsString( 'aria-pressed="false"', $widget );
+		$this->assertStringContainsString( 'revisions-digest-mine-toggle', $widget );
+		$this->assertStringNotContainsString( 'checked', substr( $widget, strpos( $widget, 'revisions-digest-mine-toggle' ), 80 ) );
 		$this->assertStringContainsString( 'name="mine"', $form );
+	}
+
+	public function test_widget_renders_my_content_on_the_first_load_when_remembered(): void {
+		global $_updated_user_settings;
+
+		$this->edited_post( self::$users['author'], self::$users['editor'], 'WIDGET-MINE' );
+		$this->edited_post( self::$users['other_author'], self::$users['editor'], 'WIDGET-THEIRS' );
+		wp_set_current_user( self::$users['author'] );
+		$_updated_user_settings = [ \RevisionsDigest\WIDGET_MINE_SETTING => '1' ];
+
+		ob_start();
+		\RevisionsDigest\widget( null, [] );
+		$widget = (string) ob_get_clean();
+		$_updated_user_settings = null;
+
+		$this->assertMatchesRegularExpression( '/class="revisions-digest-mine-toggle"\s+checked/', $widget );
+		$this->assertStringContainsString( 'Title WIDGET-MINE', $widget );
+		$this->assertStringNotContainsString( 'Title WIDGET-THEIRS', $widget );
+		$this->assertStringContainsString( 'mine=1', $widget, 'The link to the Content Changes screen keeps the view.' );
 	}
 
 	public function test_subscription_section_sits_outside_the_results_the_toggle_replaces(): void {
