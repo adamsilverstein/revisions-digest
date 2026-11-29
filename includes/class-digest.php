@@ -582,14 +582,11 @@ class Digest {
 	/**
 	 * Get the GMT time from which a post's revisions may be diffed.
 	 *
-	 * This is the later of the post's publish date and the time recorded when
-	 * it last became public. The publish date alone is not enough: it can be
-	 * backdated, and it does not move when a private post is made public or a
-	 * password is removed.
-	 *
-	 * A post with nothing recorded was published before the plugin was
-	 * tracking it, so only its current content is known to be public. That
-	 * moment is recorded and its earlier revisions are left alone.
+	 * This is the time recorded when the post last became public. The publish
+	 * date is only the fallback for posts with nothing recorded, such as those
+	 * published before the plugin was active: it can be backdated or moved,
+	 * and it stays put when a private post is made public or a password is
+	 * removed.
 	 *
 	 * @since 1.0.0
 	 *
@@ -603,12 +600,11 @@ class Digest {
 		}
 
 		$public_since = get_post_meta( $post_id, self::PUBLIC_SINCE_META, true );
-		if ( ! is_string( $public_since ) || '' === $public_since ) {
-			$public_since = $post->post_modified_gmt;
-			update_post_meta( $post_id, self::PUBLIC_SINCE_META, $public_since );
+		if ( is_string( $public_since ) && '' !== $public_since ) {
+			return max( $public_since, $post->post_date_gmt );
 		}
 
-		return max( $public_since, $post->post_date_gmt );
+		return $post->post_date_gmt;
 	}
 
 	/**
@@ -644,9 +640,8 @@ class Digest {
 	/**
 	 * Keep the public-since time right when a published post is updated.
 	 *
-	 * Adding a password takes the post out of public view, removing one puts
-	 * it back, and a published post that has nothing recorded yet was public
-	 * as it stood before this update.
+	 * Adding a password takes the post out of public view and removing one
+	 * puts it back.
 	 *
 	 * @since 1.0.0
 	 *
@@ -668,8 +663,6 @@ class Digest {
 			delete_post_meta( $post_id, self::PUBLIC_SINCE_META );
 		} elseif ( '' !== $post_before->post_password ) {
 			update_post_meta( $post_id, self::PUBLIC_SINCE_META, $post_after->post_modified_gmt );
-		} elseif ( ! metadata_exists( 'post', $post_id, self::PUBLIC_SINCE_META ) ) {
-			update_post_meta( $post_id, self::PUBLIC_SINCE_META, $post_before->post_modified_gmt );
 		}
 	}
 

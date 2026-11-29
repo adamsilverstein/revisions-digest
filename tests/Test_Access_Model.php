@@ -324,54 +324,71 @@ class Test_Access_Model extends TestCase {
 		$this->assertStringNotContainsString( 'PUBLISHEDONE', $entry['rendered'] );
 	}
 
-	public function test_post_with_no_public_since_is_diffed_from_its_current_content(): void {
-		$post_id = $this->create_post_with_history();
+	public function test_post_with_no_public_since_falls_back_to_its_publish_date(): void {
+		wp_set_current_user( self::$users['administrator'] );
 
-		// As for a post published before the plugin was active.
-		delete_post_meta( $post_id, Digest::PUBLIC_SINCE_META );
-		Digest::flush_cache();
-
-		$entry = $this->entry_for( ( new Digest() )->get_changes(), $post_id );
-		$this->assertStringNotContainsString( 'PUBLISHEDONE', (string) ( $entry['rendered'] ?? '' ) );
-		$this->assertSame( get_post( $post_id )->post_modified_gmt, get_post_meta( $post_id, Digest::PUBLIC_SINCE_META, true ) );
-
-		$this->age_history( $post_id, HOUR_IN_SECONDS );
-		wp_update_post(
+		// Published last year, before the plugin was recording anything.
+		$post_id = wp_insert_post(
 			[
-				'ID'           => $post_id,
-				'post_content' => 'PUBLISHEDTHREE text',
+				'post_type'    => 'page',
+				'post_status'  => 'publish',
+				'post_title'   => 'Handbook',
+				'post_content' => 'VERSIONZERO text',
 			]
 		);
+		wp_save_post_revision( $post_id );
+		$stamped = array_keys( wp_get_post_revisions( $post_id ) );
+		$this->set_revision_time( $stamped, strtotime( '-1 year' ) );
+		$this->set_post_date( $post_id, strtotime( '-1 year' ) );
+		delete_post_meta( $post_id, Digest::PUBLIC_SINCE_META );
+
+		// Edited three times this week, by three people.
+		$edits = [
+			'-3 days' => [ 'VERSIONONE text', self::$users['administrator'] ],
+			'-2 days' => [ 'VERSIONTWO text', self::$users['editor'] ],
+			'-1 day'  => [ 'VERSIONTHREE text', self::$users['author'] ],
+		];
+		foreach ( $edits as $when => $edit ) {
+			wp_set_current_user( $edit[1] );
+			wp_update_post(
+				[
+					'ID'           => $post_id,
+					'post_content' => $edit[0],
+				]
+			);
+			$new = array_diff( array_keys( wp_get_post_revisions( $post_id ) ), $stamped );
+			$this->set_revision_time( $new, strtotime( $when ) );
+			$stamped = array_merge( $stamped, $new );
+		}
+		$this->set_post_modified( $post_id, strtotime( '-1 day' ) );
 		Digest::flush_cache();
 
 		$entry = $this->entry_for( ( new Digest() )->get_changes(), $post_id );
 
-		$this->assertNotNull( $entry );
-		$this->assertSame( 'PUBLISHEDTWO text', $entry['earliest']->post_content );
-		$this->assertStringContainsString( 'PUBLISHEDTHREE', $entry['rendered'] );
+		$this->assertNotNull( $entry, 'The first digest on an existing site should report this week\'s edits.' );
+		$this->assertSame( 'modified', $entry['type'] );
+		$this->assertSame( 'VERSIONZERO text', $entry['earliest']->post_content );
+		$this->assertSame( 'VERSIONTHREE text', $entry['latest']->post_content );
+		$this->assertContains( self::$users['editor'], $entry['authors'] );
+		$this->assertContains( self::$users['author'], $entry['authors'] );
+		$this->assertFalse(
+			metadata_exists( 'post', $post_id, Digest::PUBLIC_SINCE_META ),
+			'Building a digest should not write post meta.'
+		);
 	}
 
-	public function test_first_edit_to_a_post_with_no_public_since_is_diffed(): void {
+	public function test_editing_a_published_post_does_not_record_public_since(): void {
 		$post_id = $this->create_post_with_history();
-
 		delete_post_meta( $post_id, Digest::PUBLIC_SINCE_META );
-		$this->age_history( $post_id, HOUR_IN_SECONDS );
 
-		// No digest was built in between: the edit itself records the baseline.
 		wp_update_post(
 			[
 				'ID'           => $post_id,
 				'post_content' => 'PUBLISHEDTHREE text',
 			]
 		);
-		Digest::flush_cache();
 
-		$entry = $this->entry_for( ( new Digest() )->get_changes(), $post_id );
-
-		$this->assertNotNull( $entry );
-		$this->assertSame( 'PUBLISHEDTWO text', $entry['earliest']->post_content );
-		$this->assertStringContainsString( 'PUBLISHEDTHREE', $entry['rendered'] );
-		$this->assertStringNotContainsString( 'PUBLISHEDONE', $entry['rendered'] );
+		$this->assertFalse( metadata_exists( 'post', $post_id, Digest::PUBLIC_SINCE_META ) );
 	}
 
 	public function test_last_draft_revision_is_the_baseline_when_publishing_changed_nothing(): void {
