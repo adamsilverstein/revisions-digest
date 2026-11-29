@@ -545,7 +545,7 @@ function get_updated_posts( int $timeframe ): array {
 			'has_password' => false,
 			'date_query'   => [
 				'after'  => $earliest,
-				'column' => 'post_modified',
+				'column' => 'post_modified_gmt',
 			],
 		]
 	);

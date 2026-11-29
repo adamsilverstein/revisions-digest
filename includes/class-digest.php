@@ -385,7 +385,7 @@ class Digest {
 				'has_password' => false,
 				'date_query'   => [
 					'after'  => gmdate( 'Y-m-d H:i:s', $timeframe ),
-					'column' => 'post_modified',
+					'column' => 'post_modified_gmt',
 				],
 			]
 		);
@@ -408,7 +408,7 @@ class Digest {
 				'has_password' => false,
 				'date_query'   => [
 					'after'  => gmdate( 'Y-m-d H:i:s', $timeframe ),
-					'column' => 'post_date',
+					'column' => 'post_date_gmt',
 				],
 			]
 		);
@@ -436,7 +436,7 @@ class Digest {
 				'meta_value'   => 'publish', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
 				'date_query'   => [
 					'after'  => gmdate( 'Y-m-d H:i:s', $timeframe ),
-					'column' => 'post_modified',
+					'column' => 'post_modified_gmt',
 				],
 			]
 		);

@@ -490,6 +490,40 @@ class Test_Access_Model extends TestCase {
 		$this->assertNull( $this->entry_for( $changes, $ids['pending'] ) );
 	}
 
+	public function test_period_is_measured_in_gmt_on_a_site_behind_utc(): void {
+		update_option( 'timezone_string', 'America/Los_Angeles' );
+
+		$post_id   = $this->create_post_with_history();
+		$revisions = array_values( wp_get_post_revisions( $post_id ) );
+
+		// The last edit was 20 hours ago, inside the daily window.
+		$edited_at = strtotime( '-20 hours' );
+		$this->set_revision_time( [ $revisions[0]->ID ], $edited_at );
+		$this->set_post_modified( $post_id, $edited_at );
+		Digest::flush_cache();
+
+		$entry = $this->entry_for( ( new Digest( Digest::PERIOD_DAY ) )->get_changes(), $post_id );
+
+		$this->assertNotNull( $entry, 'An edit from 20 hours ago belongs in the daily digest.' );
+		$this->assertSame( 'modified', $entry['type'] );
+		$this->assertSame( 'PUBLISHEDONE text', $entry['earliest']->post_content );
+	}
+
+	public function test_period_is_measured_in_gmt_on_a_site_ahead_of_utc(): void {
+		update_option( 'timezone_string', 'Asia/Tokyo' );
+
+		$post_id   = $this->create_post_with_history();
+		$revisions = array_values( wp_get_post_revisions( $post_id ) );
+
+		// The last edit was 30 hours ago, outside the daily window.
+		$edited_at = strtotime( '-30 hours' );
+		$this->set_revision_time( [ $revisions[0]->ID ], $edited_at );
+		$this->set_post_modified( $post_id, $edited_at );
+		Digest::flush_cache();
+
+		$this->assertNull( $this->entry_for( ( new Digest( Digest::PERIOD_DAY ) )->get_changes(), $post_id ) );
+	}
+
 	public function test_digests_cached_before_the_access_model_are_not_served(): void {
 		$digest = new Digest();
 
