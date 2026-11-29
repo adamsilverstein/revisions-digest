@@ -271,7 +271,6 @@ class Test_Hardening extends TestCase {
 		try {
 			$this->run_uninstall();
 		} finally {
-			// The flag starts as null, which would leave it switched on.
 			wp_using_ext_object_cache( (bool) $previous );
 		}
 
@@ -306,6 +305,23 @@ class Test_Hardening extends TestCase {
 		$this->assertFalse( get_option( $subscription_lock ) );
 		$this->assertSame( 'keep', get_option( 'revisions_digest_testXuser_1' ) );
 		$this->assertSame( 'keep', get_option( 'unrelated_revisions_digest_test_user_1' ) );
+	}
+
+	public function test_uninstall_removes_post_meta(): void {
+		$tracked = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		$marked  = self::factory()->post->create( [ 'post_type' => 'page' ] );
+
+		update_post_meta( $tracked, \RevisionsDigest\Digest::PUBLIC_REVISION_META, 123 );
+		update_post_meta( $marked, \RevisionsDigest\Digest::PUBLIC_REVISION_META, \RevisionsDigest\Digest::NOT_PUBLIC );
+		update_post_meta( $tracked, 'unrelated_meta', 'keep' );
+
+		$this->assertSame( '_revisions_digest_public_revision', \RevisionsDigest\Digest::PUBLIC_REVISION_META );
+
+		$this->run_uninstall();
+
+		$this->assertFalse( metadata_exists( 'post', $tracked, \RevisionsDigest\Digest::PUBLIC_REVISION_META ) );
+		$this->assertFalse( metadata_exists( 'post', $marked, \RevisionsDigest\Digest::PUBLIC_REVISION_META ) );
+		$this->assertSame( 'keep', get_post_meta( $tracked, 'unrelated_meta', true ) );
 	}
 
 	public function test_uninstall_removes_all_plugin_data(): void {
