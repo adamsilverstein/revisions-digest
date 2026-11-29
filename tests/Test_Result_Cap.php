@@ -14,6 +14,8 @@ class Test_Result_Cap extends TestCase {
 
 	public function set_up(): void {
 		parent::set_up();
+		// The widget and REST output only show what the viewer can edit.
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
 		delete_option( 'revisions_digest_watch' );
 		Digest::flush_cache();
 	}
