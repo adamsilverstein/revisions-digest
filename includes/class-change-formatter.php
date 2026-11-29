@@ -103,6 +103,8 @@ final class Change_Formatter {
 		// Empty for added and removed entries, and when the user cannot edit the post.
 		$revision_url = get_change_revision_url( $change );
 
+		$diffstat = get_change_diffstat( $change );
+
 		$item = [
 			'post_id'          => $change['post_id'],
 			'post_title'       => get_the_title( $post_id ),
@@ -112,6 +114,8 @@ final class Change_Formatter {
 			'rendered'         => $change['rendered'],
 			'title_rendered'   => $change['title_rendered'] ?? '',
 			'excerpt_rendered' => $change['excerpt_rendered'] ?? '',
+			'lines_added'      => $diffstat['added'],
+			'lines_removed'    => $diffstat['removed'],
 			'authors'          => $authors,
 			'time_ago'         => get_change_time_ago( $change ),
 			'modified_gmt'     => self::get_modified_gmt( $change ),
@@ -187,6 +191,16 @@ final class Change_Formatter {
 				'excerpt_rendered' => [
 					'description' => __( 'Rendered diff of the post excerpt.', 'revisions-digest' ),
 					'type'        => 'string',
+				],
+				'lines_added'      => [
+					'description' => __( 'Lines added across the content, title and excerpt.', 'revisions-digest' ),
+					'type'        => 'integer',
+					'minimum'     => 0,
+				],
+				'lines_removed'    => [
+					'description' => __( 'Lines removed across the content, title and excerpt.', 'revisions-digest' ),
+					'type'        => 'integer',
+					'minimum'     => 0,
 				],
 				'authors'          => [
 					'description' => __( 'Authors of the changes.', 'revisions-digest' ),
