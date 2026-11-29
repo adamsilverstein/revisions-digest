@@ -13,6 +13,25 @@ Digests can be consumed via:
 
 The default duration for a digest is weekly. This can be changed to daily or monthly under **Settings → Reading → Revisions Digest Period**, which controls the dashboard widget and RSS feed.
 
+## Who can see what
+
+The dashboard widget, RSS feed and REST endpoint are limited to users with the `edit_posts` capability, and each user only sees changes to posts they are allowed to edit. The capability can be changed with the `revisions_digest_view_capability` filter:
+
+```php
+add_filter( 'revisions_digest_view_capability', function () {
+	return 'edit_others_posts';
+} );
+```
+
+Whatever the channel, a digest never includes:
+
+* Password protected posts.
+* Autosaves, which hold edits that have not been saved to the post.
+* Changes made before a post was published.
+* Trashed posts that were not published when they were trashed.
+
+`Digest::get_changes()` returns the digest for the whole site. Custom code that shows it to a user should pass the result through `Digest::filter_for_user()` first.
+
 ## New Helper Class API
 
 The plugin now includes a `Digest` helper class that encapsulates all revisions digest functionality with enhanced features:
