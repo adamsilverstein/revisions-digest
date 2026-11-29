@@ -1117,4 +1117,69 @@ class Test_Hardening extends TestCase {
 		$this->assertContains( $post->ID, $legacy_ids );
 		$this->assertNotContains( $page->ID, $legacy_ids );
 	}
+
+	/**
+	 * Record the hosts the plugin looks up while sanitizing webhook URLs.
+	 *
+	 * Each host resolves to a public address, so with core's own lookup of
+	 * the made-up hosts failing the URLs are kept as unresolved.
+	 *
+	 * @param string[] $hosts Collects the hosts looked up.
+	 */
+	private function record_webhook_lookups( array &$hosts ): void {
+		add_filter(
+			'revisions_digest_pre_resolve_webhook_host',
+			static function ( $ip, string $host ) use ( &$hosts ): string {
+				$hosts[] = $host;
+				return '93.184.216.34';
+			},
+			10,
+			2
+		);
+	}
+
+	/**
+	 * Saving Settings > Reading re-submits every webhook URL. Only new or
+	 * changed ones should cost a DNS lookup.
+	 */
+	public function test_saving_does_not_look_up_webhook_urls_that_are_already_stored(): void {
+		$stored = [ 'https://one.example.test/hook', 'https://two.example.test/hook' ];
+		update_option( 'revisions_digest_webhook_urls', $stored );
+
+		$hosts = [];
+		$this->record_webhook_lookups( $hosts );
+
+		$result = \RevisionsDigest\sanitize_webhook_urls_setting(
+			"https://one.example.test/hook\nhttps://two.example.test/hook\nhttps://three.example.test/hook"
+		);
+
+		$this->assertSame( [ 'three.example.test' ], $hosts );
+		$this->assertSame( array_merge( $stored, [ 'https://three.example.test/hook' ] ), $result );
+	}
+
+	public function test_changed_webhook_url_is_checked_again(): void {
+		update_option( 'revisions_digest_webhook_urls', [ 'https://93.184.216.34/hook' ] );
+
+		$this->assertSame(
+			[ 'https://93.184.216.34/hook' ],
+			\RevisionsDigest\sanitize_webhook_urls_setting( "https://93.184.216.34/hook\nhttp://127.0.0.1/hook" )
+		);
+	}
+
+	/**
+	 * WordPress runs the sanitize callback twice when the option is new.
+	 */
+	public function test_sanitizing_the_same_webhook_url_twice_looks_it_up_once(): void {
+		delete_option( 'revisions_digest_webhook_urls' );
+
+		$hosts = [];
+		$this->record_webhook_lookups( $hosts );
+
+		$first  = \RevisionsDigest\sanitize_webhook_urls_setting( 'https://one.example.test/hook' );
+		$second = \RevisionsDigest\sanitize_webhook_urls_setting( 'https://one.example.test/hook' );
+
+		$this->assertSame( [ 'one.example.test' ], $hosts );
+		$this->assertSame( [ 'https://one.example.test/hook' ], $first );
+		$this->assertSame( $first, $second );
+	}
 }

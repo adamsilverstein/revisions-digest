@@ -864,13 +864,22 @@ function webhook_due( int $last_sent, string $period ): bool {
 }
 
 /**
+ * Object cache group for webhook URL checks, kept for the current request only.
+ *
+ * @since 1.0.0
+ */
+const WEBHOOK_STATUS_CACHE_GROUP = 'revisions_digest_webhook_status';
+
+wp_cache_add_non_persistent_groups( WEBHOOK_STATUS_CACHE_GROUP );
+
+/**
  * Sanitize the webhook URLs setting.
  *
  * Accepts a newline/comma separated string (or array) and keeps only
  * http(s) URLs. URLs whose host is a loopback, private or link-local address
  * are dropped. A URL whose host cannot be resolved right now is kept, since
  * a DNS outage while saving must not delete a working webhook; delivery
- * checks the host again.
+ * checks the host again. URLs that are already stored are kept as they are.
  *
  * @param mixed $value The submitted value.
  * @return string[] Sanitized list of webhook URLs.
@@ -880,8 +889,23 @@ function sanitize_webhook_urls_setting( $value ): array {
 	$rejected   = false;
 	$unresolved = false;
 
+	// Every save of Settings > Reading re-submits the whole list, and each
+	// check can block on DNS, so only new or changed URLs are checked.
+	// Delivery refuses an unsafe URL whether or not it was checked here.
+	$stored = parse_webhook_urls( get_option( 'revisions_digest_webhook_urls', [] ) );
+
 	foreach ( parse_webhook_urls( $value ) as $url ) {
-		$status = get_webhook_url_status( $url );
+		if ( in_array( $url, $stored, true ) ) {
+			$kept[] = $url;
+			continue;
+		}
+
+		// Kept for the request only: this callback runs twice for a new option.
+		$status = wp_cache_get( md5( $url ), WEBHOOK_STATUS_CACHE_GROUP );
+		if ( ! is_string( $status ) ) {
+			$status = get_webhook_url_status( $url );
+			wp_cache_set( md5( $url ), $status, WEBHOOK_STATUS_CACHE_GROUP );
+		}
 
 		if ( 'unsafe' === $status ) {
 			$rejected = true;
