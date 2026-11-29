@@ -103,7 +103,9 @@ On WordPress 6.9 or later the digest is registered with the [Abilities API](http
 | `period` | `day`, `week`, `month` | `week` |
 | `group_by` | `post`, `date`, `user`, `taxonomy` | `post` |
 
-The output has the same `period`, `group_by`, `count` and `changes` as the REST response, and each change has the same fields, built by the same code. There is no paging: every change in the period is returned. The permission check is the same as the REST endpoint's, and changes are limited to posts the current user can edit. The ability is marked read-only and is shown in the REST API:
+The output has the same `period`, `group_by`, `count` and `changes` as the REST response, and each change has the same fields, built by the same code. There is no paging, but the digest queries are capped at the site's "Blog pages show at most" setting for each kind of change (edited, added and removed), so a busy period can return fewer changes than it holds. The permission check is the same as the REST endpoint's, and changes are limited to posts the current user can edit.
+
+The ability is marked read-only and public. With the [MCP adapter](https://github.com/WordPress/mcp-adapter) active, it is listed on the adapter's default MCP server, so MCP clients connected to the site can call it. It is also shown in the REST API:
 
 ```bash
 # Describe the ability, with its input and output schemas

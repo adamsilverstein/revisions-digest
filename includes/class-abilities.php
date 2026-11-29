@@ -87,6 +87,11 @@ final class Abilities {
 				'execute_callback'    => [ self::class, 'get_digest' ],
 				'permission_callback' => [ self::class, 'can_get_digest' ],
 				'meta'                => [
+					// Read by the MCP adapter, which exposes public abilities on its default server.
+					'mcp'          => [
+						'public' => true,
+					],
+					// Core's own flag since 7.1, set alongside show_in_rest for 6.9 and 7.0.
 					'public'       => true,
 					'show_in_rest' => true,
 					'annotations'  => [
