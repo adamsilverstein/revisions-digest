@@ -57,7 +57,7 @@ The `RevisionsDigest\Digest` class returns the same data every channel uses, gro
 
 Pages only, by default. Choose other post types under Settings > Reading > Revisions Digest Post Types. Revisions must be enabled for a post type for its edits to appear.
 
-Changes to categories, tags and other public taxonomies and to the featured image are listed too, for edits saved since version 1.2.0. Custom fields are only listed when registered with `revisions_enabled` or added with the `revisions_digest_tracked_meta_keys` filter; fields whose key starts with an underscore are never shown unless added that way.
+Changes to categories, tags and other public taxonomies and to the featured image are listed too, for edits saved since version 1.2.0. They are recorded with each content revision, so a change saved on its own shows once a later content edit is saved. Developers can make those saves write their own revision with the `revisions_digest_revision_on_meta_change` filter, but each one counts towards the `WP_POST_REVISIONS` limit and can push older content revisions out. Custom fields are only listed when registered with `revisions_enabled` or added with the `revisions_digest_tracked_meta_keys` filter; fields whose key starts with an underscore are never shown unless added that way.
 
 = How are changes to blocks shown? =
 
@@ -114,7 +114,7 @@ Only to the webhook URLs you add yourself, and to the email addresses that subsc
 * Show block-aware diffs: changed text without block markup, attribute changes in words, and added, removed and moved blocks. Classic content keeps the line diff. Turn it off with the `revisions_digest_block_diffs` filter.
 * Add `diff_format` to REST API changes.
 * Register the digest with the Abilities API as `revisions-digest/get-digest` on WordPress 6.9 or later.
-* Show changes to categories, tags and other public taxonomies, the featured image and tracked custom fields, in the widget, emails and the REST API (`meta_changes`). A save that only changes these now writes a revision. Filters: `revisions_digest_tracked_taxonomies` and `revisions_digest_tracked_meta_keys`.
+* Show changes to categories, tags and other public taxonomies, the featured image and tracked custom fields, in the widget, emails and the REST API (`meta_changes`). Saves that change only these can write their own revision with the `revisions_digest_revision_on_meta_change` filter. Filters: `revisions_digest_tracked_taxonomies` and `revisions_digest_tracked_meta_keys`.
 
 = 1.1.0 =
 

@@ -225,7 +225,17 @@ A post published in the period and then edited is listed as an edit, not as new 
 
 ### Terms, featured image and custom fields
 
-WordPress revisions only hold the title, content and excerpt. So that other changes can be shown, every revision of a post type in the digest gets a snapshot of the post's terms, featured image and tracked custom fields, stored in the revision's `_revisions_digest_snapshot` meta. The digest compares the snapshots on the oldest and newest revisions. A save that only changes a term, the featured image or a tracked field still writes a revision, so the change has an entry.
+WordPress revisions only hold the title, content and excerpt. So that other changes can be shown, every revision of a post type in the digest gets a snapshot of the post's terms, featured image and tracked custom fields, stored in the revision's `_revisions_digest_snapshot` meta. The digest compares the snapshots on the oldest and newest revisions.
+
+By default no extra revisions are written: snapshots ride along on the revisions WordPress saves for title, content and excerpt changes. A term, image or field change saved together with a content edit, or before one, is reported. A change saved on its own is reported once a later content edit in the period saves a revision, and not at all if none follows.
+
+To report those changes on their own, have such saves write a revision:
+
+```php
+add_filter( 'revisions_digest_revision_on_meta_change', '__return_true' );
+```
+
+The trade-off: each of those revisions counts towards `WP_POST_REVISIONS`. On a site that keeps few revisions, a run of category changes pushes older content revisions out, so the digest's diff starts later and those versions can no longer be restored from the revisions screen. Leave it off when revisions are limited.
 
 - **Taxonomies:** public taxonomies with an admin UI, eg. categories and tags. Change the list with `revisions_digest_tracked_taxonomies`.
 - **Featured image:** shown by attachment title, or file name when it has none.
@@ -243,8 +253,10 @@ add_filter( 'revisions_digest_tracked_meta_keys', function ( array $keys, string
 Limits:
 
 - Only revisions saved since 1.2.0 have a snapshot. When the oldest revision in a diff has none, no term, image or field changes are listed for that entry.
-- Snapshots are taken when the revision is saved. A term or field changed without saving the post is picked up at its next save.
-- On WordPress before 6.4, core saves the revision before the block editor's terms and featured image are stored, so a snapshot can trail one save behind.
+- Snapshots are taken when the revision is saved. A term or field changed without saving the post is picked up by the next revision.
+- On WordPress 6.0 to 6.3, core saves the revision before the block editor's REST request stores terms and the featured image. A snapshot then holds the terms from before that save, so the change shows with the next revision instead, and with `revisions_digest_revision_on_meta_change` on, a term-only change from the block editor writes no revision at all. Saves through `wp_update_post()` (classic editor, quick edit, WP-CLI) are not affected.
+- Adding or removing a taxonomy or meta key from what is tracked is not a change to any post: only taxonomies and keys in both snapshots are compared.
+- Long values are cut to 200 characters in the widget, emails and REST descriptions.
 - A renamed term or attachment is not a change to the post; names are shown as they were when each revision was saved.
 
 Each of the three queries (edited, published and trashed posts) returns at most 100 posts, newest first. Posts past that limit are left out of every channel. The widget, emails and WP-CLI say "Up to N more changes are not shown." and the REST API returns the count as `omitted`; the RSS feed and webhook payload are cut off without a note. A post that is both published and edited in the period is counted once. The count is still an upper bound, because not every matching post has a change to show.
@@ -366,6 +378,7 @@ $changes = \RevisionsDigest\get_digest_with_descriptions( Digest::PERIOD_WEEK, D
 | `revisions_digest_webhook_payload` | Change the JSON body sent to webhooks. |
 | `revisions_digest_pre_resolve_webhook_host` | Short-circuit the plugin's own DNS lookup when checking a webhook host. Core's URL validation still does its own lookup; if that fails for a host this filter resolved to a public address, the URL is kept as unresolved. Mostly useful in tests. |
 | `revisions_digest_tracked_taxonomies` | Change the taxonomies whose term changes are shown, per post type. Default: public taxonomies with an admin UI. |
+| `revisions_digest_revision_on_meta_change` | Return `true` to write a revision when a save changes only terms, the featured image or tracked custom fields. Default `false`, because those revisions count towards `WP_POST_REVISIONS`. |
 | `revisions_digest_tracked_meta_keys` | Change the custom fields whose changes are shown, per post type. Default: unprotected meta registered with `revisions_enabled`. |
 | `revisions_digest_view_capability` | Change the capabilities that allow seeing the widget, RSS feed and REST endpoint. Default: the `edit_posts` capability of each post type in the digest. |
 
