@@ -94,7 +94,7 @@
 
 		wp.apiFetch({
 			path:
-				'revisions-digest/v1/digest?period=' +
+				'revisions-digest/v1/digest?per_page=100&period=' +
 				encodeURIComponent(period),
 		})
 			.then(function (response) {
@@ -147,7 +147,8 @@
 
 		if (!response.changes || response.changes.length === 0) {
 			resultsContainer.innerHTML =
-				'<p class="revisions-digest-empty">There have been no content changes in this period.</p>';
+				'<p class="revisions-digest-empty">There have been no content changes in this period.</p>' +
+				renderOmittedNotice(response.omitted);
 			return;
 		}
 
@@ -203,7 +204,37 @@
 			html += '</div>';
 		});
 
+		html += renderOmittedNotice(response.omitted);
+
 		resultsContainer.innerHTML = html;
+	}
+
+	/**
+	 * Render the notice shown when the digest leaves changes out.
+	 *
+	 * @param {number} omitted Number of changes left out.
+	 * @return {string} Notice HTML, or an empty string when nothing was left out.
+	 */
+	function renderOmittedNotice(omitted) {
+		const count = parseInt(omitted, 10);
+		if (!count || count < 1) {
+			return '';
+		}
+
+		const text = wp.i18n.sprintf(
+			/* translators: %s: number of changes */
+			wp.i18n._n(
+				'Up to %s more change is not shown.',
+				'Up to %s more changes are not shown.',
+				count,
+				'revisions-digest'
+			),
+			count.toLocaleString()
+		);
+
+		return (
+			'<p class="revisions-digest-omitted">' + escapeHtml(text) + '</p>'
+		);
 	}
 
 	/**
