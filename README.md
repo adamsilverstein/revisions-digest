@@ -24,8 +24,8 @@ A WordPress plugin that builds digests of content changes from post revisions. I
 For the chosen period (day, week or month) a digest lists:
 
 - **Edited content** - published posts with revisions in the period, with a diff of the title, excerpt and content between the oldest and newest revision, and the authors of the revisions made in the period. The oldest revision is the "before" side of the diff, so its author is not credited, and an entry can have no named author.
-- **New content** - posts first published in the period.
-- **Removed content** - published posts moved to the trash in the period.
+- **New content** - posts first published in the period, shown as "New content by" the post author.
+- **Removed content** - published posts moved to the trash in the period, shown as "Removed content by" the post author.
 
 Only pages are included by default. Other post types can be added in the settings.
 
@@ -58,6 +58,7 @@ Custom code that shows a digest to a user should pass it through `Digest::filter
 | Email | Subscribe from the dashboard widget | Users who can edit the digest's post types, for the posts they can edit |
 | RSS feed | `/feed/revisions-digest/` once enabled | Logged in users who can edit the digest's post types, for the posts they can edit |
 | REST API | `GET /wp-json/revisions-digest/v1/digest` | Logged in users who can edit the digest's post types, for the posts they can edit |
+| Abilities API | `revisions-digest/get-digest`, for AI agents and MCP clients (WordPress 6.9 or later) | Logged in users who can edit the digest's post types, for the posts they can edit |
 | WP-CLI | `wp revisions-digest list` | Anyone with shell access |
 | Webhooks | JSON `POST` to the URLs you configure | Slack or any service that accepts a webhook |
 
@@ -103,7 +104,34 @@ GET /wp-json/revisions-digest/v1/digest?period=week&group_by=post&page=1&per_pag
 | `page` | 1 or higher | `1` |
 | `per_page` | 1 to 100 | `10` |
 
-The response holds `period`, `group_by`, `count`, `total`, `omitted` and a `changes` array. `count` is the number of changes in this page of results and `total` the number across all pages. `omitted` is an upper bound on the changes left out of the digest because a query reached the `revisions_digest_max_posts` limit (see [How a digest is built](#how-a-digest-is-built)); it is counted for the whole site, not just the posts the requester can edit. Each change has `post_id`, `post_title`, `post_url`, `edit_url`, `authors`, `time_ago`, `modified_gmt`, the rendered diffs (`rendered`, `title_rendered`, `excerpt_rendered`), `diff_format` and the line counts (`lines_added`, `lines_removed`). `diff_format` is `blocks` when `rendered` holds a [block diff](#block-diffs) and `lines` when it holds the line diff of the raw content. Each rendered diff is a set of `<tr>` rows for a `<table class="diff">`. The line counts cover the content, title and excerpt diffs together, skip blank lines, and are `0` for new and removed content. When `diff_format` is `blocks` the content's lines are the text lines the block diff shows, not lines of the raw markup. `time_ago` is a translated relative time for the latest change, eg. "3 hours ago", computed for each response; it is an empty string when the date is unknown. `modified_gmt` is the date of that change in GMT, without a timezone offset (eg. `2026-11-29T15:04:05`), or `null` when unknown. `post_url` and `edit_url` are `null` when there is no URL to give, eg. for a post that no longer exists. `post_title` is the rendered title, like `title.rendered` in the core REST API: it may contain HTML entities and markup, so escape it before inserting it as HTML. When [AI summaries](#ai-summaries) are on, each change also has `ai_summary`: plain text, or `null` until one has been generated. Totals are in the `X-WP-Total` and `X-WP-TotalPages` headers. Requests must be authenticated as a user who can edit the digest's post types.
+The response holds `period`, `group_by`, `count`, `total`, `omitted` and a `changes` array. `count` is the number of changes in this page of results and `total` the number across all pages. `omitted` is an upper bound on the changes left out of the digest because a query reached the `revisions_digest_max_posts` limit (see [How a digest is built](#how-a-digest-is-built)); it is counted for the whole site, not just the posts the requester can edit. Each change has `post_id`, `type` (`modified`, `added` or `removed`), `post_title`, `post_url`, `edit_url`, `authors`, `time_ago`, `modified_gmt`, the rendered diffs (`rendered`, `title_rendered`, `excerpt_rendered`), `diff_format` and the line counts (`lines_added`, `lines_removed`). `diff_format` is `blocks` when `rendered` holds a [block diff](#block-diffs) and `lines` when it holds the line diff of the raw content. Each rendered diff is a set of `<tr>` rows for a `<table class="diff">`. The line counts cover the content, title and excerpt diffs together, skip blank lines, and are `0` for new and removed content. When `diff_format` is `blocks` the content's lines are the text lines the block diff shows, not lines of the raw markup. `time_ago` is a translated relative time for the latest change, eg. "3 hours ago", computed for each response; it is an empty string when the date is unknown. `modified_gmt` is the date of that change in GMT, without a timezone offset (eg. `2026-11-29T15:04:05`), or `null` when unknown. `post_url` and `edit_url` are `null` when there is no URL to give, eg. for a post that no longer exists. `post_title` is the rendered title, like `title.rendered` in the core REST API: it may contain HTML entities and markup, so escape it before inserting it as HTML. When [AI summaries](#ai-summaries) are on, each change also has `ai_summary`: plain text, or `null` until one has been generated. Totals are in the `X-WP-Total` and `X-WP-TotalPages` headers. Requests must be authenticated as a user who can edit the digest's post types.
+
+### Abilities API
+
+On WordPress 6.9 or later the digest is registered with the [Abilities API](https://developer.wordpress.org/apis/abilities-api/) as `revisions-digest/get-digest`, in the `revisions-digest` category, so AI agents and MCP clients can discover it and ask a site what changed. On older versions nothing is registered.
+
+| Input | Values | Default |
+| --- | --- | --- |
+| `period` | `day`, `week`, `month` | `week` |
+| `group_by` | `post`, `date`, `user`, `taxonomy` | `post` |
+
+The output has the same `period`, `group_by`, `count`, `total`, `omitted` and `changes` as the REST response, and each change has the same fields, built by the same code. There is no paging, so `total` always equals `count`. Each digest query is still limited by `revisions_digest_max_posts` (see [How a digest is built](#how-a-digest-is-built)), and `omitted` is the upper bound on the changes left out because of it, so a client can tell when the results were cut. The permission check is the same as the REST endpoint's, and changes are limited to posts the current user can edit.
+
+The ability is marked read-only and public. With the [MCP adapter](https://github.com/WordPress/mcp-adapter) active, it is listed on the adapter's default MCP server, so MCP clients connected to the site can call it. It is also shown in the REST API:
+
+```bash
+# Describe the ability, with its input and output schemas
+curl -u editor:application-password https://example.com/wp-json/wp-abilities/v1/abilities/revisions-digest/get-digest
+
+# Run it
+curl -u editor:application-password 'https://example.com/wp-json/wp-abilities/v1/abilities/revisions-digest/get-digest/run?input[period]=day'
+```
+
+From PHP:
+
+```php
+$digest = wp_get_ability( 'revisions-digest/get-digest' )->execute( [ 'period' => 'month' ] );
+```
 
 ### WP-CLI
 
@@ -182,13 +210,15 @@ The setting is off by default, and only administrators can change it. While it i
 **Where summaries come from.** The plugin does not ship a model or store API keys. A summary comes from, in order:
 
 1. The `revisions_digest_ai_summary` filter. Return a string to use it, or `null` to fall through.
-2. The WordPress AI client (`wp_ai_client_prompt()`, WordPress 7.0 and later), when `wp_supports_ai()` is true and a configured provider supports text generation.
+2. The WordPress AI client (`wp_ai_client_prompt()`, WordPress 7.0 and later), when `wp_supports_ai()` is true and a configured provider supports text generation. Whether one does is checked in the background and when the settings screen is opened, not while a digest is displayed. Until a provider is found, the setting shows a notice and the digest is unchanged.
 
 ```php
 add_filter(
 	'revisions_digest_ai_summary',
 	function ( $summary, array $context ) {
 		// $context: post_id, earliest_id, latest_id, title, diff, prompt, system_instruction.
+		// Send system_instruction as the system prompt: it holds every instruction,
+		// and prompt holds only the content.
 		return my_model_complete( $context['prompt'] ) ?: null;
 	},
 	10,
@@ -196,9 +226,15 @@ add_filter(
 );
 ```
 
-**What is sent.** For each edited post: its title, and the lines that changed between the two revisions the digest compares, as plain text (removed lines prefixed `-`, added lines prefixed `+`, tags and block comments stripped, unchanged lines left out, capped at 6,000 characters by default). Only posts the digest already includes are sent, which means published posts without a password. New and removed posts have no diff and get no summary. Nothing about the people who made the edits is sent.
+**What is sent.** For each edited post: its title (at most 200 characters), and the lines that changed between the two revisions the digest compares, as plain text (removed lines prefixed `-`, added lines prefixed `+`, tags and block comments stripped, unchanged lines left out). Title and changes together are capped at 6,000 characters by default. All instructions go in the system instruction; the prompt holds only the title between `<title>` tags and the changes between `<changes>` tags, with any angle brackets in the content replaced, so the content cannot close those tags. The system instruction tells the model to treat it as data, not instructions. A change to markup alone has no changed text and is not sent. Only posts the digest already includes are sent, which means published posts without a password. New and removed posts have no diff and get no summary. Nothing about the people who made the edits is sent.
 
-**When summaries are generated.** Never while a page loads. When a digest is shown and a summary is missing, the change is queued and a background cron event works through the queue, 5 summaries per run by default, a minute apart. Emails and webhooks are sent from cron, so they generate any missing summaries for their own changes straight away, within the same limit. Each summary is generated once per pair of revisions and stored in post meta, so a later edit gets a new summary. If the provider fails or times out, the entry shows no summary and the pair is tried again after six hours. Readers never see an error.
+**When summaries are generated.** Never while a page loads, and displaying a digest writes nothing. A background job runs a minute after a published post is saved, and with the plugin's hourly event. It queues every edited post in the digest for the configured period that has no summary, then requests up to 5 (`revisions_digest_ai_summaries_per_run`), running again a minute later while any remain. Before a queued change is sent, it is checked again: the post must still be published without a password, its post type still in the digest, and the change still end at the post's newest revision. Otherwise it is dropped.
+
+Emails and webhooks are sent from cron, so they generate any missing summaries for their own changes straight away. One limit covers each cron request, so a request never makes more than 5 requests in total. Test emails sent from the dashboard are not sent from cron, so they only include summaries that already exist. The same goes for the widget's other periods: a day or month view shows a summary when its change matches one already generated.
+
+The job relies on WP-Cron. With `DISABLE_WP_CRON` set, summaries are generated when your server's cron runs `wp-cron.php`. With no cron running at all, none are generated.
+
+Each summary is generated once per pair of revisions and stored in post meta, so a later edit gets a new summary. If the provider fails or times out, the entry shows no summary and the pair is tried again after six hours. Readers never see an error.
 
 **Who sees them.** A summary is shown wherever its change is shown, so the same rules apply: only to users who can edit the post. Summaries are model output: the plugin strips tags from them, and escapes them in the widget, email and feed. The REST API and webhook payload return plain text, so escape `ai_summary` before inserting it as HTML.
 
@@ -221,7 +257,9 @@ flowchart TD
     store --> done
 ```
 
-The revision from just before the period is the baseline, so the diff shows everything that changed during the period and nothing older. The baseline never reaches back past the revision that was current when the post became public, and autosaves are ignored. The plugin records that moment when a post is published or has its password removed. For a post with nothing recorded, such as one published before the plugin was activated, the publish date is used instead. A post needs at least two revisions in that window to appear as an edit.
+The revision from just before the period is the baseline, so the diff shows everything that changed during the period and nothing older. The baseline never reaches back past the revision that was current when the post became public, and autosaves are ignored. The plugin records that moment when a post is published or has its password removed. For a post with nothing recorded, such as one published before the plugin was activated, the publish date is used instead. A post needs at least two revisions in that window to appear as an edit. WordPress saves no revision when a post is created already published, as WP-CLI, the REST API and importers do, so before the first edit of such a post the plugin saves its published state as a revision, credited to the post's author. That gives the edit a baseline to diff against. Posts edited before this was in place (1.1.0) still have no baseline for their first edit.
+
+A post published in the period and then edited is listed as an edit, not as new content, with a diff from the version that was published. That keeps edits made after publishing, and who made them, visible. A post published in the period and not edited since is listed as new content.
 
 Each of the three queries (edited, published and trashed posts) returns at most 100 posts, newest first. Posts past that limit are left out of every channel. The widget, emails and WP-CLI say "Up to N more changes are not shown." and the REST API returns the count as `omitted`; the RSS feed and webhook payload are cut off without a note. A post that is both published and edited in the period is counted once. The count is still an upper bound, because not every matching post has a change to show.
 
@@ -343,7 +381,7 @@ $changes = \RevisionsDigest\get_digest_with_descriptions( Digest::PERIOD_WEEK, D
 | `revisions_digest_pre_resolve_webhook_host` | Short-circuit the plugin's own DNS lookup when checking a webhook host. Core's URL validation still does its own lookup; if that fails for a host this filter resolved to a public address, the URL is kept as unresolved. Mostly useful in tests. |
 | `revisions_digest_ai_summary` | Supply the [AI summary](#ai-summaries) of a change from any model. Return a string, or `null` to use the WordPress AI client. |
 | `revisions_digest_ai_summaries_per_run` | How many summaries one cron run may request. Default `5`. |
-| `revisions_digest_ai_summary_max_chars` | The most characters of changed text sent for one summary. Default `6000`. |
+| `revisions_digest_ai_summary_max_chars` | The most characters of title and changed text sent for one summary. Default `6000`. |
 | `revisions_digest_view_capability` | Change the capabilities that allow seeing the widget, RSS feed and REST endpoint. Default: the `edit_posts` capability of each post type in the digest. |
 
 ## Requirements

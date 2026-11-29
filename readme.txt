@@ -26,6 +26,7 @@ For the chosen period (day, week or month) a digest lists:
 * **Email** - subscribe to a daily, weekly or monthly email from the widget, for all tracked content or only some content types, authors, posts or terms. Every email has an unsubscribe link.
 * **RSS feed** - an optional feed for logged in users who can edit the content in the digest.
 * **REST API** - `GET /wp-json/revisions-digest/v1/digest` for users who can edit the content in the digest.
+* **Abilities API** - a `revisions-digest/get-digest` ability on WordPress 6.9 or later, so AI agents and MCP clients can ask what changed, for users who can edit the content in the digest.
 * **WP-CLI** - `wp revisions-digest list` with table, JSON, CSV and YAML output.
 * **Webhooks** - a JSON summary POSTed to the URLs you choose once per period. It works with Slack incoming webhooks as is.
 
@@ -63,7 +64,7 @@ Each changed block gets a heading such as "Paragraph changed" or "Image added", 
 
 = A page I edited is not in the digest. Why? =
 
-Digests are cached for up to an hour and refreshed when content is saved, so check the selected period first. An edit also needs revisions to compare: if revisions are disabled, or limited to a single revision with `WP_POST_REVISIONS`, there is nothing to build a diff from.
+Digests are cached for up to an hour and refreshed when content is saved, so check the selected period first. An edit also needs revisions to compare: if revisions are disabled, or limited to a single revision with `WP_POST_REVISIONS`, there is nothing to build a diff from. A page created with WP-CLI, the REST API or an importer and first edited before version 1.1.0 has no earlier revision for that edit either; later edits are shown.
 
 = The widget says some changes are not shown. Where are they? =
 
@@ -103,7 +104,7 @@ Only to the webhook URLs you add yourself, to the email addresses that subscribe
 
 When an administrator turns on Settings > Reading > Revisions Digest AI Summaries, each edited post gets a one-sentence summary, labelled as AI-generated, in the widget, email, feed, REST API and webhooks. The plugin ships no model and stores no API keys: summaries come from the WordPress AI client (WordPress 7.0 and later) or from a plugin using the `revisions_digest_ai_summary` filter. Without either, nothing changes.
 
-For each edited, published post without a password, the title and the changed lines (as plain text, capped at 6,000 characters) are sent to that provider. Summaries are generated in the background, a few at a time, once per change, and stored. They are only shown to people who can already see that change.
+For each edited, published post without a password, the title and the changed lines (as plain text, capped at 6,000 characters together) are sent to that provider. Summaries are generated in the background by WP-Cron, a few at a time, once per change, and stored. With `DISABLE_WP_CRON` set they are generated when your server's cron runs. Test emails only include summaries that already exist. Summaries are only shown to people who can already see that change.
 
 == Screenshots ==
 
@@ -118,6 +119,7 @@ For each edited, published post without a password, the title and the changed li
 * Each email subscription can choose its own scope: content types, authors, and watched posts and terms. Subscriptions with no scope keep using the site-wide settings.
 * Show block-aware diffs: changed text without block markup, attribute changes in words, and added, removed and moved blocks. Classic content keeps the line diff. Turn it off with the `revisions_digest_block_diffs` filter.
 * Add `diff_format` to REST API changes.
+* Register the digest with the Abilities API as `revisions-digest/get-digest` on WordPress 6.9 or later.
 
 = 1.1.0 =
 
@@ -125,6 +127,9 @@ For each edited, published post without a password, the title and the changed li
 * Digests are no longer cut off at the site's posts per page setting. Each query returns up to 100 posts, the newest first, and the widget and emails say when changes are not shown. Change the limit with the `revisions_digest_max_posts` filter, up to 500 by default.
 * The dashboard widget shows the 20 most recent changes. Change it with the `revisions_digest_widget_limit` filter.
 * The REST API response includes `total` and `omitted` counts.
+* Fix: the first edit of a page created already published, eg. with WP-CLI, the REST API or an importer, now appears in the digest.
+* Fix: newly published and trashed pages read "New content by" and "Removed content by" instead of "Changed by".
+* REST API: each change includes its `type`.
 
 = 1.0.0 =
 

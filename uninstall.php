@@ -38,6 +38,7 @@ function uninstall_site(): void {
 		'revisions_digest_cache_version',
 		'revisions_digest_ai_summaries',
 		'revisions_digest_ai_summary_queue',
+		'revisions_digest_ai_client_supported',
 	];
 
 	foreach ( $options as $option ) {
