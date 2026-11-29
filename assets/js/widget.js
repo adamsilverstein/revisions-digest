@@ -7,6 +7,7 @@
 (function () {
 	'use strict';
 
+	const { _n, sprintf } = wp.i18n;
 	const STORAGE_KEY = 'revisions_digest_period';
 	let widget = null;
 	let resultsContainer = null;
@@ -176,13 +177,33 @@
 				html += '<p class="revisions-digest-diffstat">';
 				html +=
 					'<span class="revisions-digest-added">' +
-					added +
-					(added === 1 ? ' addition' : ' additions') +
+					escapeHtml(
+						sprintf(
+							/* translators: %s: number of lines added */
+							_n(
+								'%s addition',
+								'%s additions',
+								added,
+								'revisions-digest'
+							),
+							added.toLocaleString()
+						)
+					) +
 					'</span> ';
 				html +=
 					'<span class="revisions-digest-removed">' +
-					removed +
-					(removed === 1 ? ' deletion' : ' deletions') +
+					escapeHtml(
+						sprintf(
+							/* translators: %s: number of lines removed */
+							_n(
+								'%s deletion',
+								'%s deletions',
+								removed,
+								'revisions-digest'
+							),
+							removed.toLocaleString()
+						)
+					) +
 					'</span>';
 				html += '</p>';
 			}
