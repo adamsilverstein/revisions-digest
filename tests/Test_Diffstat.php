@@ -162,17 +162,21 @@ class Test_Diffstat extends TestCase {
 	}
 
 	/**
-	 * Whitespace-only lines are not counted.
+	 * Whitespace-only lines render as diff rows, so they are counted.
 	 */
-	public function test_whitespace_only_lines_are_not_counted(): void {
+	public function test_whitespace_only_lines_are_counted(): void {
 		$this->create_modified_page(
 			[ 'post_content' => 'First line' ],
 			[ 'post_content' => "First line\n \nSecond line\n\t\nThird line" ]
 		);
 
+		$changes = ( new Digest() )->get_changes();
+		$this->assertCount( 1, $changes );
+		$this->assertSame( 4, substr_count( $changes[0]['rendered'], 'diff-addedline' ) );
+
 		$this->assertSame(
 			[
-				'added'   => 2,
+				'added'   => 4,
 				'removed' => 0,
 			],
 			$this->get_only_diffstat()
@@ -263,12 +267,12 @@ class Test_Diffstat extends TestCase {
 		$output = (string) ob_get_clean();
 
 		$this->assertSame( 1, substr_count( $output, 'revisions-digest-diffstat' ) );
-		$this->assertStringContainsString( '<span class="revisions-digest-added">2 additions</span>', $output );
-		$this->assertStringContainsString( '<span class="revisions-digest-removed">1 deletion</span>', $output );
+		$this->assertStringContainsString( '<span class="revisions-digest-added">2 lines added</span>', $output );
+		$this->assertStringContainsString( '<span class="revisions-digest-removed">1 line removed</span>', $output );
 	}
 
 	/**
-	 * A side with no lines is left out, so "0 deletions" is never shown.
+	 * A side with no lines is left out, so "0 lines removed" is never shown.
 	 */
 	public function test_widget_omits_a_side_with_no_lines(): void {
 		$this->create_modified_page(
@@ -280,7 +284,7 @@ class Test_Diffstat extends TestCase {
 		render_widget_content( ( new Digest() )->get_changes() );
 		$output = (string) ob_get_clean();
 
-		$this->assertStringContainsString( '<span class="revisions-digest-added">1 addition</span>', $output );
+		$this->assertStringContainsString( '<span class="revisions-digest-added">1 line added</span>', $output );
 		$this->assertStringNotContainsString( 'revisions-digest-removed', $output );
 	}
 
@@ -297,7 +301,7 @@ class Test_Diffstat extends TestCase {
 		render_widget_content( ( new Digest() )->get_changes() );
 		$output = (string) ob_get_clean();
 
-		$this->assertStringContainsString( '<span class="revisions-digest-removed">1 deletion</span>', $output );
+		$this->assertStringContainsString( '<span class="revisions-digest-removed">1 line removed</span>', $output );
 		$this->assertStringNotContainsString( 'revisions-digest-added', $output );
 	}
 
@@ -346,5 +350,65 @@ class Test_Diffstat extends TestCase {
 			$this->assertSame( 'integer', $properties[ $field ]['type'] );
 			$this->assertSame( 0, $properties[ $field ]['minimum'] );
 		}
+	}
+
+	/**
+	 * With several revisions in the period, the counts compare the first and last.
+	 */
+	public function test_counts_span_several_revisions(): void {
+		$page_id = $this->create_modified_page(
+			[ 'post_content' => "First line\nSecond line" ],
+			[ 'post_content' => "First line\nSecond line reworded" ]
+		);
+
+		wp_update_post(
+			[
+				'ID'           => $page_id,
+				'post_content' => "First line\nSecond line reworded\nThird line",
+			]
+		);
+		Digest::flush_cache();
+
+		$this->assertSame(
+			[
+				'added'   => 2,
+				'removed' => 1,
+			],
+			$this->get_only_diffstat()
+		);
+	}
+
+	/**
+	 * Grouped REST responses carry the same counts.
+	 *
+	 * @dataProvider data_groupings
+	 *
+	 * @param string $group_by Grouping to request.
+	 */
+	public function test_grouped_rest_response_includes_line_counts( string $group_by ): void {
+		global $wp_rest_server;
+		$wp_rest_server = new WP_REST_Server();
+		do_action( 'rest_api_init' );
+
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
+		$this->create_changed_page();
+
+		$request = new WP_REST_Request( 'GET', '/revisions-digest/v1/digest' );
+		$request->set_param( 'group_by', $group_by );
+		$data = $wp_rest_server->dispatch( $request )->get_data();
+
+		$this->assertCount( 1, $data['changes'] );
+		$this->assertSame( 2, $data['changes'][0]['lines_added'] );
+		$this->assertSame( 1, $data['changes'][0]['lines_removed'] );
+	}
+
+	/**
+	 * @return array<string, array{string}>
+	 */
+	public function data_groupings(): array {
+		return [
+			'by date' => [ Digest::GROUP_BY_DATE ],
+			'by user' => [ Digest::GROUP_BY_USER ],
+		];
 	}
 }

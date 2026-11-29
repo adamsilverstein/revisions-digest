@@ -1015,8 +1015,12 @@ class Digest {
 	/**
 	 * Count the lines added and removed across a set of diffs.
 	 *
-	 * A changed line counts as one addition plus one deletion. Blank lines are
-	 * skipped, so filling in an empty field is not also counted as a deletion.
+	 * Counts every line the rendered diff shows as added or removed, so a
+	 * changed line counts as one of each. The one line an empty field diffs as
+	 * is skipped, so filling in an empty excerpt is not also a removal.
+	 *
+	 * This differs from count_changed_lines(), which sizes the content change
+	 * for the change description and counts a changed line once.
 	 *
 	 * @since 1.1.0
 	 *
@@ -1046,12 +1050,16 @@ class Digest {
 	}
 
 	/**
-	 * Count the non-blank lines on one side of a diff edit.
+	 * Count the lines on one side of a diff edit, skipping empty ones.
+	 *
+	 * Fields are diffed after normalize_whitespace(), which collapses blank
+	 * lines, so an empty line only stands for an empty field. A line holding
+	 * only whitespace is kept: it renders as a row in the diff.
 	 *
 	 * @since 1.1.0
 	 *
 	 * @param mixed $lines The lines, or false when the edit has none on this side.
-	 * @return int Number of non-blank lines.
+	 * @return int Number of non-empty lines.
 	 */
 	private function count_lines( $lines ): int {
 		if ( ! is_array( $lines ) ) {
@@ -1062,7 +1070,7 @@ class Digest {
 			array_filter(
 				$lines,
 				static function ( $line ): bool {
-					return is_string( $line ) && '' !== trim( $line );
+					return is_string( $line ) && '' !== $line;
 				}
 			)
 		);
@@ -1470,6 +1478,9 @@ class Digest {
 
 	/**
 	 * Count the lines a diff changes.
+	 *
+	 * Used to size the change description. Unlike get_line_counts(), a
+	 * changed line counts once, as the larger side of each run of edits.
 	 *
 	 * @since 1.1.0
 	 *
