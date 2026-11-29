@@ -715,7 +715,10 @@ class Test_Access_Model extends TestCase {
 	}
 
 	public function test_view_capability_defaults_to_edit_posts_and_is_filterable(): void {
-		$this->assertSame( 'edit_posts', \RevisionsDigest\get_view_capability() );
+		$this->assertSame( [ 'edit_pages' ], \RevisionsDigest\get_view_capabilities() );
+
+		update_option( 'revisions_digest_post_types', [ 'page', 'post' ] );
+		$this->assertSame( [ 'edit_pages', 'edit_posts' ], \RevisionsDigest\get_view_capabilities() );
 
 		wp_set_current_user( self::$users['contributor'] );
 		$this->assertTrue( \RevisionsDigest\current_user_can_view_digest() );
@@ -729,12 +732,63 @@ class Test_Access_Model extends TestCase {
 				return 'manage_options';
 			}
 		);
+		$this->assertSame( [ 'manage_options' ], \RevisionsDigest\get_view_capabilities() );
 
 		wp_set_current_user( self::$users['editor'] );
 		$this->assertFalse( \RevisionsDigest\current_user_can_view_digest() );
 
 		wp_set_current_user( self::$users['administrator'] );
 		$this->assertTrue( \RevisionsDigest\current_user_can_view_digest() );
+	}
+
+	public function test_view_gate_follows_the_capabilities_of_the_digest_post_types(): void {
+		register_post_type(
+			'book',
+			[
+				'public'          => true,
+				'supports'        => [ 'title', 'editor', 'revisions' ],
+				'capability_type' => 'book',
+				'map_meta_cap'    => true,
+			]
+		);
+		add_role(
+			'librarian',
+			'Librarian',
+			[
+				'read'                 => true,
+				'edit_books'           => true,
+				'edit_published_books' => true,
+				'publish_books'        => true,
+			]
+		);
+		$librarian = self::factory()->user->create( [ 'role' => 'librarian' ] );
+
+		// Pages only: a librarian has nothing to see.
+		wp_set_current_user( $librarian );
+		$this->assertFalse( current_user_can( 'edit_posts' ) );
+		$this->assertFalse( \RevisionsDigest\current_user_can_view_digest() );
+
+		update_option( 'revisions_digest_post_types', [ 'book' ] );
+		$this->assertTrue( \RevisionsDigest\current_user_can_view_digest() );
+
+		$book = $this->create_post_with_history(
+			[
+				'post_type'   => 'book',
+				'post_author' => $librarian,
+			]
+		);
+		wp_set_current_user( $librarian );
+
+		$this->assertStringContainsString( 'PUBLISHEDTWO', $this->render_widget() );
+		$this->assertSame( 200, $this->rest_request()->get_status() );
+		$this->assertSame( [ $book ], array_column( $this->rest_request()->get_data()['changes'], 'post_id' ) );
+
+		// Editors cannot edit books, so the same digest has nothing for them.
+		wp_set_current_user( self::$users['editor'] );
+		$this->assertFalse( \RevisionsDigest\current_user_can_view_digest() );
+
+		remove_role( 'librarian' );
+		unregister_post_type( 'book' );
 	}
 
 	public function test_widget_is_only_registered_for_users_who_can_view_the_digest(): void {
@@ -774,6 +828,8 @@ class Test_Access_Model extends TestCase {
 	}
 
 	public function test_cache_primed_by_an_editor_is_filtered_for_a_lower_role(): void {
+		// Contributors can edit posts but not pages, so they pass the gate and see no page.
+		update_option( 'revisions_digest_post_types', [ 'page', 'post' ] );
 		$this->create_post_with_history();
 
 		wp_set_current_user( self::$users['editor'] );

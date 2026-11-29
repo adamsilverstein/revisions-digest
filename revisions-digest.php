@@ -85,26 +85,44 @@ function register_dashboard_widget(): void {
 }
 
 /**
- * Get the capability required to view the digest.
+ * Get the capabilities that allow viewing the digest.
  *
- * Gates the dashboard widget, the RSS feed and the REST endpoint. Each
- * entry is additionally limited to users who can edit that post.
+ * Having any one of them is enough. By default these are the `edit_posts`
+ * capability of each post type in the digest, so a role that can edit the
+ * digest's content can see it. Each entry is additionally limited to users
+ * who can edit that post.
+ *
+ * Gates the dashboard widget, the RSS feed and the REST endpoint.
  *
  * @since 1.0.0
  *
- * @return string Capability name.
+ * @return string[] Capability names.
  */
-function get_view_capability(): string {
+function get_view_capabilities(): array {
+	$capabilities = [];
+
+	foreach ( Digest::get_post_types() as $post_type ) {
+		$post_type_object = get_post_type_object( $post_type );
+		if ( $post_type_object ) {
+			$capabilities[] = $post_type_object->cap->edit_posts;
+		}
+	}
+
+	$capabilities = empty( $capabilities ) ? [ 'edit_posts' ] : array_values( array_unique( $capabilities ) );
+
 	/**
-	 * Filters the capability required to view the revisions digest.
+	 * Filters the capabilities that allow viewing the revisions digest.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param string $capability Capability name. Default 'edit_posts'.
+	 * @param string[]|string $capabilities Capability names, any one of which grants
+	 *                                      access. Return a single name to require it.
 	 */
-	$capability = apply_filters( 'revisions_digest_view_capability', 'edit_posts' );
+	$filtered = apply_filters( 'revisions_digest_view_capability', $capabilities );
 
-	return is_string( $capability ) && '' !== $capability ? $capability : 'edit_posts';
+	$filtered = array_values( array_filter( array_map( 'strval', (array) $filtered ) ) );
+
+	return empty( $filtered ) ? $capabilities : $filtered;
 }
 
 /**
@@ -112,10 +130,16 @@ function get_view_capability(): string {
  *
  * @since 1.0.0
  *
- * @return bool Whether the current user has the view capability.
+ * @return bool Whether the current user has one of the view capabilities.
  */
 function current_user_can_view_digest(): bool {
-	return current_user_can( get_view_capability() );
+	foreach ( get_view_capabilities() as $capability ) {
+		if ( current_user_can( $capability ) ) {
+			return true;
+		}
+	}
+
+	return false;
 }
 
 // Register REST API routes.

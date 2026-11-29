@@ -384,7 +384,7 @@ class Digest {
 		$modified = new WP_Query(
 			[
 				'fields'       => 'ids',
-				'post_type'    => $this->get_post_types(),
+				'post_type'    => self::get_post_types(),
 				'post_status'  => 'publish',
 				'has_password' => false,
 				'date_query'   => [
@@ -407,7 +407,7 @@ class Digest {
 		$added = new WP_Query(
 			[
 				'fields'       => 'ids',
-				'post_type'    => $this->get_post_types(),
+				'post_type'    => self::get_post_types(),
 				'post_status'  => 'publish',
 				'has_password' => false,
 				'date_query'   => [
@@ -433,7 +433,7 @@ class Digest {
 		$removed = new WP_Query(
 			[
 				'fields'       => 'ids',
-				'post_type'    => $this->get_post_types(),
+				'post_type'    => self::get_post_types(),
 				'post_status'  => 'trash',
 				'has_password' => false,
 				'meta_key'     => '_wp_trash_meta_status', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
@@ -453,7 +453,7 @@ class Digest {
 	 *
 	 * @return string[] Array of post type slugs.
 	 */
-	private function get_post_types(): array {
+	public static function get_post_types(): array {
 		/**
 		 * Filters the post types included in the revisions digest.
 		 *
