@@ -228,20 +228,21 @@
 	}
 
 	/**
-	 * Turn an HTML-encoded string into plain text.
+	 * Decode the HTML entities in a string.
 	 *
-	 * The REST API returns titles entity-encoded. The parsed document is
-	 * inert, so nothing in the string runs or loads.
+	 * The REST API returns the rendered title, entities included. A textarea
+	 * holds text only, so entities are decoded and any tags stay as text.
 	 *
-	 * @param {string} html HTML-encoded text.
-	 * @return {string} Plain text.
+	 * @param {string} html Text that may contain HTML entities.
+	 * @return {string} The text with entities decoded.
 	 */
 	function decodeEntities(html) {
 		if (!html) {
 			return '';
 		}
-		const doc = new window.DOMParser().parseFromString(html, 'text/html');
-		return doc.body.textContent || '';
+		const textarea = document.createElement('textarea');
+		textarea.innerHTML = html;
+		return textarea.value;
 	}
 
 	/**
