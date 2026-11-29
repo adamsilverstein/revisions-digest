@@ -1480,12 +1480,15 @@ add_action(
 			wp_send_json_error( [ 'message' => $result->get_error_message() ] );
 		}
 
+		// Return what was stored, not what was submitted.
+		$stored = get_subscription( $result ) ?? [];
+
 		wp_send_json_success(
 			[
 				'message'   => __( 'Subscription added successfully.', 'revisions-digest' ),
 				'id'        => $result,
-				'email'     => $email,
-				'frequency' => $frequency,
+				'email'     => $stored['email'] ?? '',
+				'frequency' => $stored['frequency'] ?? '',
 			]
 		);
 	}
@@ -1541,12 +1544,15 @@ add_action(
 			wp_send_json_error( [ 'message' => $result->get_error_message() ] );
 		}
 
+		// Return what was stored, not what was submitted.
+		$stored = get_subscription( $id ) ?? [];
+
 		wp_send_json_success(
 			[
 				'message'   => __( 'Subscription updated successfully.', 'revisions-digest' ),
 				'id'        => $id,
-				'email'     => $email,
-				'frequency' => $frequency,
+				'email'     => $stored['email'] ?? '',
+				'frequency' => $stored['frequency'] ?? '',
 			]
 		);
 	}

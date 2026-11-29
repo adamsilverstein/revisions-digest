@@ -482,4 +482,36 @@ class Test_Subscription_Security extends TestCase {
 			'POST' => [ 'POST' ],
 		];
 	}
+
+	public function test_add_response_returns_the_stored_frequency(): void {
+		$user = $this->act_as( 'contributor' );
+
+		$response = $this->do_ajax(
+			'revisions_digest_add_subscription',
+			[
+				'email'     => $user->user_email,
+				'frequency' => '<b>hourly</b>',
+			]
+		);
+
+		$this->assertTrue( $response['success'] );
+		$this->assertSame( 'weekly', $response['data']['frequency'] );
+	}
+
+	public function test_update_response_returns_the_stored_values(): void {
+		$user = $this->act_as( 'contributor' );
+		$id   = $this->seed_subscription( $user->ID, $user->user_email );
+
+		$response = $this->do_ajax(
+			'revisions_digest_update_subscription',
+			[
+				'id'        => $id,
+				'frequency' => 'hourly',
+			]
+		);
+
+		$this->assertTrue( $response['success'] );
+		$this->assertSame( 'daily', $response['data']['frequency'] );
+		$this->assertSame( $user->user_email, $response['data']['email'] );
+	}
 }

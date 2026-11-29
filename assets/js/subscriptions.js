@@ -223,26 +223,31 @@
 				})
 				.then(function (data) {
 					if (data.success) {
+						// Show the values the server stored.
+						const storedEmail = data.data.email || email;
+						const storedFrequency =
+							data.data.frequency || frequency;
 						const li = document.querySelector(
 							'li[data-id="' + id + '"]'
 						);
 						if (li) {
 							li.querySelector(
 								'.subscription-email'
-							).textContent = email;
+							).textContent = storedEmail;
 							li.querySelector(
 								'.subscription-frequency'
 							).textContent =
 								'(' +
-								(frequencyLabels[frequency] || frequency) +
+								(frequencyLabels[storedFrequency] ||
+									storedFrequency) +
 								')';
 							li.querySelector('.edit-subscription').setAttribute(
 								'data-email',
-								email
+								storedEmail
 							);
 							li.querySelector('.edit-subscription').setAttribute(
 								'data-frequency',
-								frequency
+								storedFrequency
 							);
 						}
 						document.getElementById(
