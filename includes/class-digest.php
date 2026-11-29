@@ -122,7 +122,7 @@ class Digest {
 	 *
 	 * @since 1.2.0
 	 *
-	 * @var array{post_types: string[]|null, authors: int[], watch: array{post_ids: int[], term_ids: int[]}|null}
+	 * @var array{post_types: string[]|null, authors: int[], watch: array{post_ids: int[], term_ids: int[]}|null, mine: int}
 	 */
 	private array $scope;
 
@@ -177,11 +177,13 @@ class Digest {
 	 * - `authors`: user IDs. Only changes by one of them are kept. Empty means any author.
 	 * - `watch`: `post_ids` and `term_ids`. Only posts on this watch list are kept,
 	 *   on top of the site-wide watch list, which still applies.
+	 * - `mine`: a user ID. Only changes to that user's posts are kept, see
+	 *   {@see Digest::apply_my_content_filter()}. Zero or missing means any post.
 	 *
 	 * @since 1.2.0
 	 *
 	 * @param array<mixed> $scope The scope to normalize.
-	 * @return array{post_types: string[]|null, authors: int[], watch: array{post_ids: int[], term_ids: int[]}|null} The normalized scope.
+	 * @return array{post_types: string[]|null, authors: int[], watch: array{post_ids: int[], term_ids: int[]}|null, mine: int} The normalized scope.
 	 */
 	public static function normalize_scope( array $scope ): array {
 		$post_types = null;
@@ -201,6 +203,7 @@ class Digest {
 			'post_types' => $post_types,
 			'authors'    => self::to_ids( $scope['authors'] ?? [] ),
 			'watch'      => $watch,
+			'mine'       => isset( $scope['mine'] ) && is_numeric( $scope['mine'] ) ? max( 0, (int) $scope['mine'] ) : 0,
 		];
 	}
 
@@ -400,7 +403,7 @@ class Digest {
 		$args['fields']         = 'ids';
 		$args['posts_per_page'] = $this->get_max_posts();
 
-		$query = new WP_Query( array_merge( $args, $this->get_watch_query_args() ) );
+		$query = new WP_Query( array_merge( $args, $this->get_watch_query_args(), $this->get_my_content_query_args() ) );
 		$ids   = array_values( array_filter( $query->posts, 'is_int' ) );
 
 		$this->query_results[ $name ] = [
@@ -461,7 +464,8 @@ class Digest {
 						],
 					],
 				],
-				$this->get_watch_query_args()
+				$this->get_watch_query_args(),
+				$this->get_my_content_query_args()
 			)
 		);
 
@@ -496,6 +500,9 @@ class Digest {
 		}
 		if ( null !== $this->scope['watch'] ) {
 			$parts['sw'] = $this->scope['watch'];
+		}
+		if ( $this->scope['mine'] > 0 ) {
+			$parts['mn'] = $this->scope['mine'];
 		}
 
 		return 'revisions_digest_' . md5( (string) wp_json_encode( $parts ) );
@@ -680,6 +687,7 @@ class Digest {
 		}
 
 		$changes = $this->apply_author_filter( $changes );
+		$changes = $this->apply_my_content_filter( $changes );
 
 		// Most recently changed content first, whatever the type of change.
 		// Changes made at the same moment fall back to the newest post ID, so
@@ -696,6 +704,103 @@ class Digest {
 		$this->omitted_count = $this->count_omitted( $timeframe );
 
 		return $this->group_changes( $changes );
+	}
+
+	/**
+	 * Get the query arguments that limit a digest query to one user's posts.
+	 *
+	 * Uses WP_Query's `author` argument, which plugins that add co-authors
+	 * commonly extend, so their posts count as the user's too.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @return array<string, mixed> WP_Query arguments, empty when the scope has no `mine` user.
+	 */
+	private function get_my_content_query_args(): array {
+		$user_id = $this->scope['mine'];
+
+		if ( $user_id <= 0 ) {
+			return [];
+		}
+
+		/**
+		 * Filters the query arguments that find a user's posts for "my content".
+		 *
+		 * Use it to decide what counts as a user's content, for example posts
+		 * a custom authorship plugin credits to them.
+		 *
+		 * @since 1.2.0
+		 *
+		 * @param array<string, mixed> $args    WP_Query arguments. Default `[ 'author' => $user_id ]`.
+		 * @param int                  $user_id The user whose content the digest is limited to.
+		 */
+		$args = apply_filters( 'revisions_digest_my_content_query_args', [ 'author' => $user_id ], $user_id );
+
+		if ( ! is_array( $args ) ) {
+			return [ 'author' => $user_id ];
+		}
+
+		$clean = [];
+		foreach ( $args as $key => $value ) {
+			if ( is_string( $key ) ) {
+				$clean[ $key ] = $value;
+			}
+		}
+
+		return $clean;
+	}
+
+	/**
+	 * Keep only the changes other people made to the scope's user's posts.
+	 *
+	 * An edit is kept when at least one user credited with it is someone else.
+	 * A trashed post is always kept, because who trashed it is not recorded and
+	 * losing a post is worth hearing about. A newly published post is left out:
+	 * its author is the user, so nobody else changed it.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param array<int, array<mixed>> $changes Flat list of changes, already limited to the user's posts.
+	 * @return array<int, array<mixed>> The matching changes.
+	 */
+	private function apply_my_content_filter( array $changes ): array {
+		$user_id = $this->scope['mine'];
+
+		if ( $user_id <= 0 ) {
+			return $changes;
+		}
+
+		return array_values(
+			array_filter(
+				$changes,
+				static function ( array $change ) use ( $user_id ): bool {
+					$type    = $change['type'] ?? 'modified';
+					$authors = [];
+					foreach ( (array) ( $change['authors'] ?? [] ) as $author ) {
+						$authors[] = is_numeric( $author ) ? (int) $author : 0;
+					}
+
+					if ( 'removed' === $type ) {
+						$include = true;
+					} elseif ( 'added' === $type ) {
+						$include = false;
+					} else {
+						$include = [] !== array_diff( $authors, [ $user_id ] );
+					}
+
+					/**
+					 * Filters whether a change belongs in a user's "my content" digest.
+					 *
+					 * @since 1.2.0
+					 *
+					 * @param bool         $include Whether the change is included.
+					 * @param array<mixed> $change  The change entry.
+					 * @param int          $user_id The user whose content the digest is limited to.
+					 */
+					return (bool) apply_filters( 'revisions_digest_my_content_change', $include, $change, $user_id );
+				}
+			)
+		);
 	}
 
 	/**
