@@ -36,6 +36,20 @@ class Digest {
 	const GROUP_BY_TAXONOMY = 'taxonomy';
 
 	/**
+	 * Every supported period.
+	 *
+	 * @since 1.0.0
+	 */
+	const PERIODS = [ self::PERIOD_DAY, self::PERIOD_WEEK, self::PERIOD_MONTH ];
+
+	/**
+	 * Every supported grouping.
+	 *
+	 * @since 1.0.0
+	 */
+	const GROUPINGS = [ self::GROUP_BY_POST, self::GROUP_BY_DATE, self::GROUP_BY_USER, self::GROUP_BY_TAXONOMY ];
+
+	/**
 	 * Option name holding the cache version. Bumping it invalidates every
 	 * cached digest at once, which is reliable even with an external object
 	 * cache (where enumerating transient keys is not).
@@ -66,13 +80,15 @@ class Digest {
 	/**
 	 * Constructor
 	 *
-	 * @param string   $period    Time period (day, week, month).
-	 * @param string   $group_by  How to group results.
+	 * @param string   $period    Time period (day, week, month). Unknown values fall back to week.
+	 * @param string   $group_by  How to group results. Unknown values fall back to post.
 	 * @param int|null $timeframe Custom timeframe timestamp.
 	 */
 	public function __construct( string $period = self::PERIOD_WEEK, string $group_by = self::GROUP_BY_POST, ?int $timeframe = null ) {
-		$this->period           = $period;
-		$this->group_by         = $group_by;
+		// Both values feed the cache key, so unknown ones fall back to the
+		// defaults rather than creating a cached digest per arbitrary string.
+		$this->period           = in_array( $period, self::PERIODS, true ) ? $period : self::PERIOD_WEEK;
+		$this->group_by         = in_array( $group_by, self::GROUPINGS, true ) ? $group_by : self::GROUP_BY_POST;
 		$this->custom_timeframe = $timeframe;
 	}
 
