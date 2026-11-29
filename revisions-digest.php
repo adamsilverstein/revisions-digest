@@ -2458,6 +2458,37 @@ function release_expiring_lock( string $key ): void {
 }
 
 /**
+ * Delete the test email locks that have expired.
+ *
+ * A lock row is only replaced when the same user or subscription is tested
+ * again, so without this the rows of one-off tests would stay in the options
+ * table. Runs with the hourly digest event.
+ *
+ * @since 1.0.0
+ *
+ * @return void
+ */
+function delete_expired_test_email_locks(): void {
+	/**
+	 * WordPress database abstraction object.
+	 *
+	 * @var \wpdb $wpdb
+	 */
+	global $wpdb;
+
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- The option API cannot delete by prefix and stored expiry.
+	$wpdb->query(
+		(string) $wpdb->prepare(
+			"DELETE FROM {$wpdb->options} WHERE ( option_name LIKE %s OR option_name LIKE %s ) AND CAST( option_value AS UNSIGNED ) < %d",
+			$wpdb->esc_like( 'revisions_digest_test_user_' ) . '%',
+			$wpdb->esc_like( 'revisions_digest_test_sub_' ) . '%',
+			time()
+		)
+	);
+}
+add_action( 'revisions_digest_send_emails', __NAMESPACE__ . '\delete_expired_test_email_locks' );
+
+/**
  * Claim the right to send a test email, unless one was sent too recently.
  *
  * Test emails are limited per user and per subscription so the "Send Test"

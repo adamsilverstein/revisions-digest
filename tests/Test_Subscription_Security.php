@@ -1358,4 +1358,51 @@ class Test_Subscription_Security extends TestCase {
 
 		$this->assertIsArray( \RevisionsDigest\get_subscription( $id ) );
 	}
+
+	/**
+	 * Read an option row straight from the database, bypassing the options cache.
+	 *
+	 * @param string $name The option name.
+	 * @return string|null The stored value, or null if there is no row.
+	 */
+	private function get_option_row( string $name ): ?string {
+		/** @var \wpdb $wpdb */
+		global $wpdb;
+
+		$value = $wpdb->get_var(
+			(string) $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name )
+		);
+
+		return is_string( $value ) ? $value : null;
+	}
+
+	public function test_cron_deletes_expired_test_email_locks(): void {
+		/** @var \wpdb $wpdb */
+		global $wpdb;
+
+		$expired = [ 'revisions_digest_test_user_101', 'revisions_digest_test_sub_' . md5( 'sub_old' ) ];
+		$live    = [ 'revisions_digest_test_user_102', 'revisions_digest_test_sub_' . md5( 'sub_new' ) ];
+
+		foreach ( array_merge( $expired, $live ) as $key ) {
+			$this->assertSame( 0, \RevisionsDigest\acquire_expiring_lock( $key, 60 ) );
+		}
+		foreach ( $expired as $key ) {
+			$wpdb->update( $wpdb->options, [ 'option_value' => (string) ( time() - 1 ) ], [ 'option_name' => $key ] );
+		}
+
+		// Options that are not locks must be left alone, whatever they hold.
+		add_option( 'revisions_digest_testXuser_1', '1', '', false );
+		add_option( 'unrelated_old_timestamp', '1', '', false );
+
+		do_action( 'revisions_digest_send_emails' );
+
+		foreach ( $expired as $key ) {
+			$this->assertNull( $this->get_option_row( $key ), "$key has expired and should be deleted." );
+		}
+		foreach ( $live as $key ) {
+			$this->assertNotNull( $this->get_option_row( $key ), "$key is still held and should be kept." );
+		}
+		$this->assertSame( '1', $this->get_option_row( 'revisions_digest_testXuser_1' ) );
+		$this->assertSame( '1', $this->get_option_row( 'unrelated_old_timestamp' ) );
+	}
 }
