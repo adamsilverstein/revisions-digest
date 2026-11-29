@@ -603,26 +603,27 @@ class Test_Digest_Class extends TestCase {
 	 * @group digest
 	 */
 	public function test_description_lists_every_author(): void {
-		global $wpdb;
-
 		$ada   = self::factory()->user->create( [ 'display_name' => 'Ada Editor' ] );
 		$grace = self::factory()->user->create( [ 'display_name' => 'Grace Writer' ] );
 
 		wp_set_current_user( $ada );
 		$page = $this->create_page_with_revisions( 'Old text', 'New text', strtotime( '-10 days' ), strtotime( '-2 days' ) );
 
-		// Hand the newest revision to the second author.
-		$revisions = wp_get_post_revisions( $page->ID );
-		$newest    = reset( $revisions );
-		$this->assertInstanceOf( \WP_Post::class, $newest );
-		$wpdb->update( $wpdb->posts, [ 'post_author' => $grace ], [ 'ID' => $newest->ID ] );
-		clean_post_cache( $newest->ID );
+		// A second author edits the page again.
+		wp_set_current_user( $grace );
+		wp_update_post(
+			[
+				'ID'           => $page->ID,
+				'post_content' => 'Newer text',
+			]
+		);
+		wp_save_post_revision( $page->ID );
 		Digest::flush_cache();
 
 		$grouped = ( new Digest( Digest::PERIOD_WEEK ) )->get_grouped_changes();
 
 		$this->assertCount( 1, $grouped );
-		$this->assertSame( 'Grace Writer and Ada Editor made small changes 2 days ago', reset( $grouped )['description'] );
+		$this->assertSame( 'Grace Writer and Ada Editor made small changes today', reset( $grouped )['description'] );
 	}
 
 	/**
@@ -774,5 +775,91 @@ class Test_Digest_Class extends TestCase {
 
 		$this->assertSame( 'vor 3 days: kleine Änderungen von Ada Editor', reset( $single )['description'] );
 		$this->assertSame( 'Ada Editor: 2 Änderungen in der letzten Woche', reset( $group )['description'] );
+	}
+
+	/**
+	 * A rewritten run counts once when the diff engine reports it as separate
+	 * delete and add ops, as the xdiff engine does.
+	 *
+	 * @group digest
+	 */
+	public function test_change_size_counts_split_delete_and_add_ops_once(): void {
+		require_once ABSPATH . WPINC . '/wp-diff.php';
+
+		$diff = new \Text_Diff( 'auto', [ [], [] ] );
+
+		// Three rewritten lines between unchanged ones, then two more further down.
+		$diff->_edits = [
+			new \Text_Diff_Op_copy( [ 'same' ] ),
+			new \Text_Diff_Op_delete( [ 'old 1' ] ),
+			new \Text_Diff_Op_delete( [ 'old 2' ] ),
+			new \Text_Diff_Op_delete( [ 'old 3' ] ),
+			new \Text_Diff_Op_add( [ 'new 1' ] ),
+			new \Text_Diff_Op_add( [ 'new 2' ] ),
+			new \Text_Diff_Op_add( [ 'new 3' ] ),
+			new \Text_Diff_Op_copy( [ 'same' ] ),
+			new \Text_Diff_Op_add( [ 'new 4' ] ),
+		];
+
+		$count = \Closure::bind(
+			function () use ( $diff ): int {
+				return $this->count_changed_lines( $diff );
+			},
+			new Digest(),
+			Digest::class
+		);
+
+		// Counting the deletes and adds separately gives seven.
+		$this->assertSame( 4, $count() );
+	}
+
+	/**
+	 * The author of the baseline revision made no change in the period, so is
+	 * not credited in the stored change, the description or the widget.
+	 *
+	 * @group digest
+	 */
+	public function test_baseline_revision_author_is_not_credited(): void {
+		global $wpdb;
+
+		$bob = self::factory()->user->create( [ 'display_name' => 'Bob Baseline' ] );
+		$ada = self::factory()->user->create(
+			[
+				'display_name' => 'Ada Editor',
+				'role'         => 'editor',
+			]
+		);
+
+		wp_set_current_user( $ada );
+		$page = $this->create_page_with_revisions(
+			'Old text',
+			'New text',
+			strtotime( '-1 month' ),
+			strtotime( '-2 days' )
+		);
+
+		// Bob saved the page a month ago, Ada edited it this week.
+		$revisions = wp_get_post_revisions( $page->ID );
+		$baseline  = end( $revisions );
+		$this->assertInstanceOf( \WP_Post::class, $baseline );
+		$wpdb->update( $wpdb->posts, [ 'post_author' => $bob ], [ 'ID' => $baseline->ID ] );
+		clean_post_cache( $baseline->ID );
+		Digest::flush_cache();
+
+		$digest  = new Digest( Digest::PERIOD_WEEK );
+		$changes = $digest->get_changes();
+
+		$this->assertCount( 1, $changes );
+		$this->assertSame( [ $ada ], $changes[0]['authors'] );
+
+		$grouped = $digest->get_grouped_changes();
+		$this->assertSame( 'Ada Editor made small changes 2 days ago', reset( $grouped )['description'] );
+
+		ob_start();
+		\RevisionsDigest\render_widget_content( $changes );
+		$widget = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'Changed by Ada Editor<', $widget );
+		$this->assertStringNotContainsString( 'Bob Baseline', $widget );
 	}
 }
