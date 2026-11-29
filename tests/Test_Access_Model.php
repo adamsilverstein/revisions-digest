@@ -394,6 +394,49 @@ class Test_Access_Model extends TestCase {
 		$this->assertStringContainsString( 'PUBLISHEDTWO', $entry['rendered'] );
 	}
 
+	public function test_edit_in_the_same_second_as_publication_is_diffed(): void {
+		wp_set_current_user( self::$users['administrator'] );
+
+		$post_id = wp_insert_post(
+			[
+				'post_type'    => 'page',
+				'post_status'  => 'draft',
+				'post_title'   => 'Imported page',
+				'post_content' => 'DRAFT-ERA-SECRET one',
+			]
+		);
+		$this->set_revision_time( array_keys( wp_get_post_revisions( $post_id ) ), strtotime( '-1 day' ) );
+
+		wp_update_post(
+			[
+				'ID'           => $post_id,
+				'post_status'  => 'publish',
+				'post_content' => 'PUBLISHEDONE text',
+			]
+		);
+		wp_update_post(
+			[
+				'ID'           => $post_id,
+				'post_content' => 'PUBLISHEDTWO text',
+			]
+		);
+
+		// Pin both saves to the same second, as an importer would produce.
+		$published_at = strtotime( get_post_meta( $post_id, Digest::PUBLIC_SINCE_META, true ) . ' UTC' );
+		$revisions    = array_values( wp_get_post_revisions( $post_id ) );
+		$this->set_revision_time( [ $revisions[0]->ID, $revisions[1]->ID ], $published_at );
+		$this->set_post_modified( $post_id, $published_at );
+		Digest::flush_cache();
+
+		$entry = $this->entry_for( ( new Digest() )->get_changes(), $post_id );
+
+		$this->assertNotNull( $entry );
+		$this->assertSame( 'modified', $entry['type'] );
+		$this->assertSame( 'PUBLISHEDONE text', $entry['earliest']->post_content );
+		$this->assertSame( 'PUBLISHEDTWO text', $entry['latest']->post_content );
+		$this->assertStringNotContainsString( 'DRAFT-ERA-SECRET', $entry['rendered'] );
+	}
+
 	public function test_editing_a_published_post_does_not_record_public_since(): void {
 		$post_id = $this->create_post_with_history();
 		delete_post_meta( $post_id, Digest::PUBLIC_SINCE_META );

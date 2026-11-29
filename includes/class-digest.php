@@ -553,10 +553,16 @@ class Digest {
 		$public_since  = self::get_public_since( $post_id );
 		$revisions     = wp_get_post_revisions( $post_id );
 		$use_revisions = [];
+		$at_baseline   = false;
 
 		foreach ( $revisions as $revision ) {
 			if ( ! $revision instanceof WP_Post || wp_is_post_autosave( $revision ) ) {
 				continue;
+			}
+
+			// Past the last revision saved in the second the post became public.
+			if ( $at_baseline && $revision->post_modified_gmt !== $public_since ) {
+				break;
 			}
 
 			$use_revisions[] = $revision;
@@ -566,9 +572,19 @@ class Digest {
 				break;
 			}
 
-			// The newest revision from when the post became public is what went public.
-			if ( null !== $public_since && $revision->post_modified_gmt <= $public_since ) {
+			if ( null === $public_since ) {
+				continue;
+			}
+
+			// The newest revision from before the post became public is what went public.
+			if ( $revision->post_modified_gmt < $public_since ) {
 				break;
+			}
+
+			// Several revisions can share that second, eg. an import that publishes
+			// and edits at once. The oldest of them is the baseline.
+			if ( $revision->post_modified_gmt === $public_since ) {
+				$at_baseline = true;
 			}
 		}
 
