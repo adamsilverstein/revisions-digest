@@ -973,6 +973,7 @@ add_action(
 	'revisions_digest_send_emails',
 	function (): void {
 		$subscriptions = get_email_subscriptions();
+		$now           = time();
 
 		foreach ( $subscriptions as $id => $subscription ) {
 			/*
@@ -985,7 +986,7 @@ add_action(
 			}
 
 			if ( should_send_digest( $subscription ) ) {
-				send_digest_email( $id );
+				send_digest_email( $id, $now );
 			}
 		}
 	}
@@ -1198,7 +1199,8 @@ add_action( 'revisions_digest_send_emails', __NAMESPACE__ . '\send_digest_webhoo
  *
  * The timestamp is part of the digest cache key. Without rounding, a relative
  * timeframe such as "-1 week" resolves to a new value every second, so every
- * call would write a transient that is never read again.
+ * call would write a transient that is never read again. Rounding widens the
+ * digest by up to an hour, so it is only used for test emails.
  *
  * @since 1.0.0
  *
@@ -1221,10 +1223,61 @@ function get_digest_changes_for_timeframe( string $timeframe ): array {
 		return [];
 	}
 
-	$timestamp = normalize_timeframe_timestamp( $timestamp );
+	return get_digest_changes_since( $timestamp );
+}
 
+/**
+ * Get digest changes made since a timestamp.
+ *
+ * @since 1.0.0
+ *
+ * @param int $timestamp The Unix timestamp the digest starts at.
+ * @return array<int|string, mixed> Array of changes.
+ */
+function get_digest_changes_since( int $timestamp ): array {
 	$digest = new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_POST, $timestamp );
 	return $digest->get_changes();
+}
+
+/**
+ * Get the timestamp a scheduled digest for a subscription starts at.
+ *
+ * A digest picks up exactly where the previous one stopped, so an edit is
+ * never reported twice and never missed, however late the cron event runs.
+ * The first digest covers one full interval.
+ *
+ * @since 1.0.0
+ *
+ * @param array<mixed> $subscription The subscription data.
+ * @return int The Unix timestamp.
+ */
+function get_subscription_window_start( array $subscription ): int {
+	$last_sent = $subscription['last_sent'] ?? 0;
+	if ( is_numeric( $last_sent ) && (int) $last_sent > 0 ) {
+		return (int) $last_sent;
+	}
+
+	$frequency = $subscription['frequency'] ?? 'weekly';
+	$start     = strtotime( get_timeframe_for_frequency( is_string( $frequency ) ? $frequency : 'weekly' ) );
+
+	return false === $start ? time() - WEEK_IN_SECONDS : $start;
+}
+
+/**
+ * Get the timestamp a test email for a frequency starts at.
+ *
+ * A test email is a preview, so its start is rounded down to the hour and
+ * repeated tests share one cached digest.
+ *
+ * @since 1.0.0
+ *
+ * @param string $frequency The frequency (daily, weekly, monthly).
+ * @return int The Unix timestamp.
+ */
+function get_test_email_window_start( string $frequency ): int {
+	$start = strtotime( get_timeframe_for_frequency( $frequency ) );
+
+	return normalize_timeframe_timestamp( false === $start ? time() - WEEK_IN_SECONDS : $start );
 }
 
 /**
@@ -1450,17 +1503,20 @@ function get_email_content( array $changes, string $unsubscribe_url = '' ): stri
 /**
  * Send a digest email for a subscription.
  *
- * @param string $subscription_id The subscription ID.
+ * @param string   $subscription_id The subscription ID.
+ * @param int|null $now             Optional. The time to record as the send time. Subscriptions
+ *                                  sent in one cron run share it, so their next digests start at
+ *                                  the same moment and share one cached digest. Default now.
  * @return bool Whether the email was sent successfully.
  */
-function send_digest_email( string $subscription_id ): bool {
+function send_digest_email( string $subscription_id, ?int $now = null ): bool {
 	$subscription = get_subscription( $subscription_id );
 	if ( ! $subscription || ! is_subscription_owner_valid( $subscription ) ) {
 		return false;
 	}
 
-	$timeframe   = get_timeframe_for_frequency( $subscription['frequency'] );
-	$changes     = get_digest_changes_for_timeframe( $timeframe );
+	$now         = $now ?? time();
+	$changes     = get_digest_changes_since( get_subscription_window_start( $subscription ) );
 	$subject     = get_email_subject( count( $changes ) );
 	$unsubscribe = get_unsubscribe_url( $subscription_id );
 	$content     = get_email_content( $changes, $unsubscribe );
@@ -1474,7 +1530,7 @@ function send_digest_email( string $subscription_id ): bool {
 	$sent = wp_mail( $subscription['email'], $subject, $content, $headers );
 
 	if ( $sent ) {
-		update_email_subscription( $subscription_id, [ 'last_sent' => time() ] );
+		update_email_subscription( $subscription_id, [ 'last_sent' => $now ] );
 	}
 
 	return $sent;
@@ -1841,8 +1897,7 @@ add_action(
 		}
 
 		// Send the email without updating last_sent so scheduled digests are not affected.
-		$timeframe = get_timeframe_for_frequency( $subscription['frequency'] );
-		$changes   = get_digest_changes_for_timeframe( $timeframe );
+		$changes   = get_digest_changes_since( get_test_email_window_start( $subscription['frequency'] ) );
 		$subject   = get_email_subject( count( $changes ) );
 		$unsub_url = get_unsubscribe_url( $id );
 		$content   = get_email_content( $changes, $unsub_url );

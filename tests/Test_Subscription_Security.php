@@ -396,25 +396,144 @@ class Test_Subscription_Security extends TestCase {
 		$this->assertSame( $hour + HOUR_IN_SECONDS, \RevisionsDigest\normalize_timeframe_timestamp( $hour + HOUR_IN_SECONDS ) );
 	}
 
-	public function test_timeframe_digest_reuses_one_cache_entry(): void {
-		// Without an external object cache each new transient is a new option.
-		$keys = [];
-		add_action(
-			'added_option',
-			static function ( string $option ) use ( &$keys ): void {
-				if ( 0 === strpos( $option, '_transient_revisions_digest_' ) ) {
-					$keys[] = $option;
-				}
-			}
+	public function test_test_emails_in_the_same_hour_share_one_cache_key(): void {
+		$start = \RevisionsDigest\get_test_email_window_start( 'weekly' );
+		$this->assertSame( 0, $start % HOUR_IN_SECONDS );
+
+		$hour   = 1700000000 - ( 1700000000 % HOUR_IN_SECONDS );
+		$first  = new \RevisionsDigest\Digest(
+			\RevisionsDigest\Digest::PERIOD_WEEK,
+			\RevisionsDigest\Digest::GROUP_BY_POST,
+			\RevisionsDigest\normalize_timeframe_timestamp( $hour + 10 )
+		);
+		$second = new \RevisionsDigest\Digest(
+			\RevisionsDigest\Digest::PERIOD_WEEK,
+			\RevisionsDigest\Digest::GROUP_BY_POST,
+			\RevisionsDigest\normalize_timeframe_timestamp( $hour + 11 )
 		);
 
-		// Step away from the nearest hour boundary so both calls share an hour.
-		$step = ( time() % HOUR_IN_SECONDS ) > ( HOUR_IN_SECONDS / 2 ) ? '-1 second' : '+1 second';
+		$this->assertSame( $first->get_cache_key(), $second->get_cache_key() );
+	}
 
-		\RevisionsDigest\get_digest_changes_for_timeframe( '-1 week' );
-		\RevisionsDigest\get_digest_changes_for_timeframe( '-1 week ' . $step );
+	public function test_scheduled_digest_starts_where_the_previous_one_stopped(): void {
+		$last_sent = time() - DAY_IN_SECONDS - 1234;
 
-		$this->assertCount( 1, $keys );
+		$this->assertSame(
+			$last_sent,
+			\RevisionsDigest\get_subscription_window_start(
+				[
+					'frequency' => 'daily',
+					'last_sent' => $last_sent,
+				]
+			)
+		);
+	}
+
+	public function test_first_scheduled_digest_covers_one_interval(): void {
+		$start = \RevisionsDigest\get_subscription_window_start(
+			[
+				'frequency' => 'daily',
+				'last_sent' => 0,
+			]
+		);
+
+		$this->assertEqualsWithDelta( time() - DAY_IN_SECONDS, $start, 5 );
+	}
+
+	/**
+	 * Create a page with one edit, both dated at the given time.
+	 *
+	 * @param string $title The page title.
+	 * @param int    $when  The Unix timestamp of the edit.
+	 */
+	private function create_page_edited_at( string $title, int $when ): void {
+		/** @var \wpdb $wpdb */
+		global $wpdb;
+
+		$page = self::post_factory(
+			[
+				'post_title'   => $title,
+				'post_content' => 'Before',
+			]
+		);
+		wp_update_post(
+			[
+				'ID'           => $page->ID,
+				'post_content' => 'After',
+			]
+		);
+
+		$date = gmdate( 'Y-m-d H:i:s', $when );
+		$wpdb->query(
+			(string) $wpdb->prepare(
+				"UPDATE {$wpdb->posts} SET post_modified = %s, post_modified_gmt = %s, post_date = %s, post_date_gmt = %s WHERE ID = %d OR post_parent = %d",
+				$date,
+				$date,
+				$date,
+				$date,
+				$page->ID,
+				$page->ID
+			)
+		);
+		clean_post_cache( $page->ID );
+		\RevisionsDigest\Digest::flush_cache();
+	}
+
+	/**
+	 * Run the scheduled sender and return the body of the one email it sent.
+	 *
+	 * @return string The email body.
+	 */
+	private function run_cron_and_get_body(): string {
+		wp_set_current_user( 0 );
+		do_action( 'revisions_digest_send_emails' );
+
+		$mailer = tests_retrieve_phpmailer_instance();
+		$this->assertInstanceOf( \MockPHPMailer::class, $mailer );
+		/** @var array<int, array{body: string}> $mock_sent */
+		$mock_sent = $mailer->mock_sent;
+		$this->assertCount( 1, $mock_sent );
+
+		return $mock_sent[0]['body'];
+	}
+
+	public function test_scheduled_digest_does_not_repeat_an_edit_already_sent(): void {
+		$user = $this->act_as( 'administrator' );
+		$id   = $this->seed_subscription( $user->ID, $user->user_email );
+
+		// The previous digest went out just over a day ago and already covered this edit.
+		$last_sent = time() - DAY_IN_SECONDS - ( 30 * MINUTE_IN_SECONDS );
+		\RevisionsDigest\update_email_subscription( $id, [ 'last_sent' => $last_sent ] );
+		$this->create_page_edited_at( 'Already reported page', $last_sent - ( 15 * MINUTE_IN_SECONDS ) );
+
+		$this->assertStringNotContainsString( 'Already reported page', $this->run_cron_and_get_body() );
+	}
+
+	public function test_scheduled_digest_includes_an_edit_made_since_the_previous_one(): void {
+		$user = $this->act_as( 'administrator' );
+		$id   = $this->seed_subscription( $user->ID, $user->user_email );
+
+		// Cron ran late: the edit is older than one interval but newer than the previous digest.
+		$last_sent = time() - DAY_IN_SECONDS - ( 3 * HOUR_IN_SECONDS );
+		\RevisionsDigest\update_email_subscription( $id, [ 'last_sent' => $last_sent ] );
+		$this->create_page_edited_at( 'Not yet reported page', $last_sent + ( 15 * MINUTE_IN_SECONDS ) );
+
+		$this->assertStringContainsString( 'Not yet reported page', $this->run_cron_and_get_body() );
+	}
+
+	public function test_subscriptions_sent_in_one_run_record_the_same_send_time(): void {
+		$user   = $this->act_as( 'contributor' );
+		$first  = $this->seed_subscription( $user->ID, $user->user_email );
+		$second = $this->seed_subscription( $user->ID, $user->user_email );
+
+		do_action( 'revisions_digest_send_emails' );
+
+		$first_sub  = \RevisionsDigest\get_subscription( $first );
+		$second_sub = \RevisionsDigest\get_subscription( $second );
+		$this->assertIsArray( $first_sub );
+		$this->assertIsArray( $second_sub );
+		$this->assertGreaterThan( 0, $first_sub['last_sent'] );
+		$this->assertSame( $first_sub['last_sent'], $second_sub['last_sent'] );
 	}
 
 	/**
