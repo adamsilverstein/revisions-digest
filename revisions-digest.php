@@ -178,7 +178,8 @@ function enqueue_dashboard_assets( string $hook_suffix ): void {
  * Get the URL of the revisions screen for a change.
  *
  * Only edits have a revision to open: added and removed entries carry the
- * post itself rather than a revision.
+ * post itself rather than a revision. The URL compares the earliest and
+ * latest revisions in the period, matching the diff shown for the entry.
  *
  * @since 1.1.0
  *
@@ -192,7 +193,25 @@ function get_change_revision_url( array $change ): string {
 		return '';
 	}
 
-	return (string) get_edit_post_link( $latest->ID, 'raw' );
+	// Empty when the current user cannot edit the parent post.
+	$latest_url = (string) get_edit_post_link( $latest->ID, 'raw' );
+	if ( '' === $latest_url ) {
+		return '';
+	}
+
+	// Compare the same two revisions the entry's diff spans, when there are two.
+	$earliest = $change['earliest'] ?? null;
+	if ( $earliest instanceof \WP_Post && wp_is_post_revision( $earliest ) && $earliest->ID !== $latest->ID ) {
+		return add_query_arg(
+			[
+				'from' => $earliest->ID,
+				'to'   => $latest->ID,
+			],
+			admin_url( 'revision.php' )
+		);
+	}
+
+	return $latest_url;
 }
 
 /**

@@ -87,6 +87,18 @@ class Test_Revision_Link extends TestCase {
 	}
 
 	/**
+	 * The revisions screen URL comparing a post's earliest and latest revisions.
+	 *
+	 * @param int $post_id Post ID.
+	 * @return string The URL.
+	 */
+	private function range_url( int $post_id ): string {
+		$revisions = array_keys( wp_get_post_revisions( $post_id ) );
+
+		return admin_url( 'revision.php?from=' . end( $revisions ) . '&to=' . reset( $revisions ) );
+	}
+
+	/**
 	 * Find the digest entry for a post.
 	 *
 	 * @param array<mixed> $changes Digest changes.
@@ -103,12 +115,42 @@ class Test_Revision_Link extends TestCase {
 		$this->fail( 'No digest entry for post ' . $post_id );
 	}
 
-	public function test_modified_entry_links_to_its_latest_revision(): void {
+	/**
+	 * The link compares the same two revisions the entry's diff spans.
+	 */
+	public function test_modified_entry_links_to_the_revision_range_of_its_diff(): void {
+		$page_id = $this->create_changed_page();
+		wp_update_post(
+			[
+				'ID'           => $page_id,
+				'post_content' => 'Updated again',
+			]
+		);
+
+		$revisions = array_keys( wp_get_post_revisions( $page_id ) );
+		$this->assertCount( 3, $revisions );
+
+		$entry = $this->entry_for( ( new Digest() )->get_changes(), $page_id );
+
+		$this->assertSame( $this->range_url( $page_id ), get_change_revision_url( $entry ) );
+		$this->assertSame(
+			admin_url( 'revision.php?from=' . end( $revisions ) . '&to=' . reset( $revisions ) ),
+			get_change_revision_url( $entry )
+		);
+	}
+
+	/**
+	 * Without an earlier revision to compare from, the link opens the latest revision.
+	 */
+	public function test_entry_without_earliest_revision_links_to_latest_revision(): void {
 		$page_id = $this->create_changed_page();
 		$latest  = array_key_first( wp_get_post_revisions( $page_id ) );
 		$entry   = $this->entry_for( ( new Digest() )->get_changes(), $page_id );
+		$single  = admin_url( 'revision.php?revision=' . $latest );
 
-		$this->assertSame( admin_url( 'revision.php?revision=' . $latest ), get_change_revision_url( $entry ) );
+		$this->assertSame( $single, get_change_revision_url( array_merge( $entry, [ 'earliest' => null ] ) ) );
+		$this->assertSame( $single, get_change_revision_url( array_merge( $entry, [ 'earliest' => $entry['latest'] ] ) ) );
+		$this->assertSame( $single, get_change_revision_url( array_merge( $entry, [ 'earliest' => get_post( $page_id ) ] ) ) );
 	}
 
 	public function test_added_entry_has_no_revision_link(): void {
@@ -130,21 +172,18 @@ class Test_Revision_Link extends TestCase {
 
 	public function test_widget_renders_revision_link(): void {
 		$page_id = $this->create_changed_page();
-		$latest  = array_key_first( wp_get_post_revisions( $page_id ) );
 
-		ob_start();
-		render_widget_content( ( new Digest() )->get_changes() );
-		$output = (string) ob_get_clean();
-
-		$this->assertStringContainsString( 'revision.php?revision=' . $latest . '" class="revisions-digest-edit-link revisions-digest-revision-link">Revisions</a>', $output );
+		$this->assertStringContainsString(
+			'<a href="' . esc_url( $this->range_url( $page_id ) ) . '" class="revisions-digest-edit-link revisions-digest-revision-link">Revisions</a>',
+			$this->render_widget()
+		);
 	}
 
 	public function test_rest_response_includes_revision_url(): void {
 		$page_id = $this->create_changed_page();
-		$latest  = array_key_first( wp_get_post_revisions( $page_id ) );
 		$entry   = $this->entry_for( $this->get_rest_changes(), $page_id );
 
-		$this->assertSame( admin_url( 'revision.php?revision=' . $latest ), $entry['revision_url'] );
+		$this->assertSame( $this->range_url( $page_id ), $entry['revision_url'] );
 	}
 
 	public function test_widget_renders_edit_link(): void {
