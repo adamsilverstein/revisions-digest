@@ -348,7 +348,7 @@ function widget( $no_idea, array $meta_box ): void {
 		</div>
 
 		<p class="revisions-digest-view-all">
-			<a href="<?php echo esc_url( Digest_Screen::get_url( [ 'period' => Digest::PERIOD_WEEK ] ) ); ?>">
+			<a href="<?php echo esc_url( Digest_Screen::get_url( [ 'period' => get_configured_period() ] ) ); ?>">
 				<?php esc_html_e( 'View all changes', 'revisions-digest' ); ?>
 			</a>
 		</p>

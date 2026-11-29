@@ -208,6 +208,17 @@ class Test_Digest_Screen extends TestCase {
 		$this->assertStringContainsString( esc_url( Digest_Screen::get_url( [ 'period' => 'week' ] ) ), $html );
 	}
 
+	public function test_widget_link_opens_the_configured_period(): void {
+		update_option( 'revisions_digest_period', 'month' );
+		wp_set_current_user( self::$users['editor'] );
+
+		ob_start();
+		\RevisionsDigest\widget( null, [] );
+		$html = (string) ob_get_clean();
+
+		$this->assertStringContainsString( esc_url( Digest_Screen::get_url( [ 'period' => 'month' ] ) ), $html );
+	}
+
 	public function test_post_type_param_filters_changes(): void {
 		$page_id = $this->create_edited_post( 'page', self::$users['editor'] );
 		$post_id = $this->create_edited_post( 'post', self::$users['editor'] );
