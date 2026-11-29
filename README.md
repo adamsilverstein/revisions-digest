@@ -67,6 +67,12 @@ The widget includes an **Email Subscriptions** form. Pick daily, weekly or month
 
 - Digests go to your own account email address, and follow it if you change it. Administrators can subscribe any address, and can see and manage every subscription. They can change the frequency of another user's subscription, but not where it is sent.
 - Each digest covers the changes made since the previous one, going back at most three days, weeks or months for a daily, weekly or monthly subscription. It only includes posts the subscription's owner can edit.
+- Each subscription can be limited to some content. Open **Limit what this subscription includes** in the form (or when editing a subscription) and pick any of:
+  - **Content types**: some of the post types the digest covers. A subscription can only narrow the site-wide list on Settings > Reading, and only offers types its owner can edit.
+  - **Authors**: only changes made by these users. An edit counts when one of the users who saved it is picked; a new or trashed post counts by its author.
+  - **Watch post IDs** and **Watch term IDs**: only these posts and the posts in these terms. They replace the site-wide watch list for this subscription. Watched posts must be ones the owner can edit.
+
+  Leave a part empty to use the site-wide setting, so a subscription with nothing picked gets the same digest as before 1.2.0. Each part narrows the digest further, and the email still only includes posts the owner can edit. If the site stops covering a picked content type, or the owner can no longer edit it, the subscription includes nothing rather than widening back to every type. Each list holds up to 50 items.
 - Each user can have up to 5 subscriptions. Change the limit with the `revisions_digest_max_subscriptions_per_user` filter.
 - **Send Test** is limited to one email per minute, per user and per subscription. Change the wait with the `revisions_digest_test_email_throttle` filter.
 - Every email carries an unsubscribe link, which opens a page asking you to confirm. Scheduled digests also carry the headers mail clients use for one-click unsubscribe.
@@ -209,6 +215,24 @@ Grouping: `Digest::GROUP_BY_POST`, `Digest::GROUP_BY_DATE`, `Digest::GROUP_BY_US
 
 `get_grouped_changes()` returns the same changes with a plain language `description` added, eg. "Sarah made major changes 3 days ago" or "3 authors made 12 changes in the last month".
 
+A fourth argument narrows the digest. Each key is optional, and a missing key leaves that part at the site-wide setting:
+
+```php
+$digest = new Digest(
+	Digest::PERIOD_WEEK,
+	Digest::GROUP_BY_POST,
+	null,
+	[
+		'post_types' => [ 'post' ],          // Only within the site-wide post types.
+		'authors'    => [ 2, 5 ],            // Only changes by these users.
+		'watch'      => [                    // Replaces the site-wide watch list.
+			'post_ids' => [ 12 ],
+			'term_ids' => [ 7 ],
+		],
+	]
+);
+```
+
 `get_changes()` returns the digest for the whole site. `Digest::filter_for_user( $changes, $user_id )` narrows it to the posts a user can edit; the user defaults to the current one.
 
 Function wrappers are available too:
@@ -225,6 +249,7 @@ $changes = \RevisionsDigest\get_digest_with_descriptions( Digest::PERIOD_WEEK, D
 | --- | --- |
 | `revisions_digest_post_types` | Change the post types included in the digest. |
 | `revisions_digest_watch` | Change the watch list (`post_ids` and `term_ids`). |
+| `revisions_digest_subscription_scope` | Change the scope an email subscription's digest is built with (`post_types`, `authors`, `watch`). Receives the scope and the subscription. It can only narrow the digest. |
 | `revisions_digest_cache_ttl` | Change how long a digest is cached, in seconds. Return `0` to turn caching off. |
 | `revisions_digest_webhook_payload` | Change the JSON body sent to webhooks. |
 | `revisions_digest_pre_resolve_webhook_host` | Short-circuit the plugin's own DNS lookup when checking a webhook host. Core's URL validation still does its own lookup; if that fails for a host this filter resolved to a public address, the URL is kept as unresolved. Mostly useful in tests. |
