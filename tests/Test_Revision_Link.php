@@ -22,6 +22,13 @@ class Test_Revision_Link extends TestCase {
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
 	}
 
+	public function tear_down(): void {
+		// Reset here so a failed assertion cannot leak the server into later tests.
+		global $wp_rest_server;
+		$wp_rest_server = null;
+		parent::tear_down();
+	}
+
 	/**
 	 * Create a page edited within the last week.
 	 *
@@ -60,6 +67,26 @@ class Test_Revision_Link extends TestCase {
 	}
 
 	/**
+	 * Fetch the digest changes over REST as the current user.
+	 *
+	 * @return array<mixed> The REST change items.
+	 */
+	private function get_rest_changes(): array {
+		global $wp_rest_server;
+		$wp_rest_server = new WP_REST_Server();
+		do_action( 'rest_api_init' );
+
+		$response = $wp_rest_server->dispatch( new WP_REST_Request( 'GET', '/revisions-digest/v1/digest' ) );
+		$this->assertSame( 200, $response->get_status() );
+
+		$data = $response->get_data();
+		$this->assertIsArray( $data );
+		$this->assertIsArray( $data['changes'] );
+
+		return $data['changes'];
+	}
+
+	/**
 	 * Find the digest entry for a post.
 	 *
 	 * @param array<mixed> $changes Digest changes.
@@ -68,7 +95,7 @@ class Test_Revision_Link extends TestCase {
 	 */
 	private function entry_for( array $changes, int $post_id ): array {
 		foreach ( $changes as $change ) {
-			if ( (int) $change['post_id'] === $post_id ) {
+			if ( is_array( $change ) && ( $change['post_id'] ?? null ) === $post_id ) {
 				return $change;
 			}
 		}
@@ -113,19 +140,11 @@ class Test_Revision_Link extends TestCase {
 	}
 
 	public function test_rest_response_includes_revision_url(): void {
-		global $wp_rest_server;
-		$wp_rest_server = new WP_REST_Server();
-		do_action( 'rest_api_init' );
-
 		$page_id = $this->create_changed_page();
 		$latest  = array_key_first( wp_get_post_revisions( $page_id ) );
-
-		$data  = $wp_rest_server->dispatch( new WP_REST_Request( 'GET', '/revisions-digest/v1/digest' ) )->get_data();
-		$entry = $this->entry_for( $data['changes'], $page_id );
+		$entry   = $this->entry_for( $this->get_rest_changes(), $page_id );
 
 		$this->assertSame( admin_url( 'revision.php?revision=' . $latest ), $entry['revision_url'] );
-
-		$wp_rest_server = null;
 	}
 
 	public function test_widget_renders_edit_link(): void {
@@ -148,5 +167,52 @@ class Test_Revision_Link extends TestCase {
 		$this->assertStringContainsString( 'activity-block', $output );
 		$this->assertStringNotContainsString( 'revisions-digest-edit-link', $output );
 		$this->assertStringNotContainsString( 'href=""', $output );
+	}
+
+	/**
+	 * Authors can read the digest (edit_posts) but cannot edit pages.
+	 */
+	public function test_author_gets_no_revision_link(): void {
+		$page_id = $this->create_changed_page();
+
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'author' ] ) );
+
+		$entry = $this->entry_for( ( new Digest() )->get_changes(), $page_id );
+		$this->assertSame( '', get_change_revision_url( $entry ) );
+
+		$output = $this->render_widget();
+		$this->assertStringContainsString( 'activity-block', $output );
+		$this->assertStringNotContainsString( 'revisions-digest-revision-link', $output );
+		$this->assertStringNotContainsString( 'revision.php', $output );
+
+		$this->assertSame( '', $this->entry_for( $this->get_rest_changes(), $page_id )['revision_url'] );
+	}
+
+	public function test_rest_response_has_empty_revision_url_for_added_entry(): void {
+		$page  = self::post_factory( [ 'post_date' => gmdate( 'Y-m-d H:i:s', strtotime( '-2 days' ) ) ] );
+		$entry = $this->entry_for( $this->get_rest_changes(), $page->ID );
+
+		$this->assertSame( '', $entry['revision_url'] );
+	}
+
+	/**
+	 * A digest cached while an editor was viewing must not hand the editor's
+	 * revision URL to a user who cannot edit the post.
+	 *
+	 * @group cache
+	 */
+	public function test_cached_digest_does_not_leak_revision_url(): void {
+		$page_id = $this->create_changed_page();
+
+		// Prime the cache as the editor.
+		$digest = new Digest();
+		$digest->get_changes();
+		$this->assertIsArray( get_transient( $digest->get_cache_key() ) );
+		$this->assertNotSame( '', $this->entry_for( $this->get_rest_changes(), $page_id )['revision_url'] );
+
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'author' ] ) );
+
+		$this->assertSame( '', $this->entry_for( $this->get_rest_changes(), $page_id )['revision_url'] );
+		$this->assertStringNotContainsString( 'revision.php', $this->render_widget() );
 	}
 }
