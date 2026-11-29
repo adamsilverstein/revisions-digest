@@ -1204,7 +1204,7 @@ class Test_Subscription_Security extends TestCase {
 		$this->assertTrue( $response['success'] );
 
 		ob_start();
-		\RevisionsDigest\render_widget_content( [] );
+		\RevisionsDigest\widget( null, [] );
 		$html = (string) ob_get_clean();
 		$this->assertStringContainsString( 'revisions-digest-add-subscription', $html );
 
@@ -1212,11 +1212,43 @@ class Test_Subscription_Security extends TestCase {
 		$this->assertSame( [ $user->user_email ], $this->get_mail_recipients() );
 	}
 
+	/**
+	 * The widget script replaces the results container on a period switch, so
+	 * the subscription section has to sit outside it or it disappears.
+	 */
+	public function test_subscription_section_is_rendered_outside_the_results_container(): void {
+		$this->act_as( 'editor' );
+
+		ob_start();
+		\RevisionsDigest\render_widget_content( [] );
+		$results = (string) ob_get_clean();
+		$this->assertStringNotContainsString( 'revisions-digest-subscriptions', $results );
+		$this->assertStringNotContainsString( 'revisions-digest-add-subscription', $results );
+
+		ob_start();
+		\RevisionsDigest\widget( null, [] );
+		$html = (string) ob_get_clean();
+
+		$document = new \DOMDocument();
+		libxml_use_internal_errors( true );
+		$document->loadHTML( '<?xml encoding="UTF-8"><div id="root">' . $html . '</div>' );
+		libxml_clear_errors();
+		$xpath = new \DOMXPath( $document );
+
+		$in_widget = $xpath->query( '//div[contains(concat(" ", normalize-space(@class), " "), " revisions-digest-widget ")]//div[contains(concat(" ", normalize-space(@class), " "), " revisions-digest-subscriptions ")]' );
+		$this->assertInstanceOf( \DOMNodeList::class, $in_widget );
+		$this->assertSame( 1, $in_widget->length, 'The subscription section should be rendered once inside the widget.' );
+
+		$in_results = $xpath->query( '//div[contains(concat(" ", normalize-space(@class), " "), " revisions-digest-results ")]//*[contains(concat(" ", normalize-space(@class), " "), " revisions-digest-subscriptions ") or @id="revisions-digest-add-subscription" or @id="revisions-digest-subscription-list"]' );
+		$this->assertInstanceOf( \DOMNodeList::class, $in_results );
+		$this->assertSame( 0, $in_results->length, 'The subscription section should not be inside the results container.' );
+	}
+
 	public function test_subscription_form_is_hidden_from_users_who_cannot_view_the_digest(): void {
 		$this->act_as( 'contributor' );
 
 		ob_start();
-		\RevisionsDigest\render_widget_content( [] );
+		\RevisionsDigest\widget( null, [] );
 		$html = (string) ob_get_clean();
 		$this->assertStringNotContainsString( 'revisions-digest-add-subscription', $html );
 

@@ -299,6 +299,13 @@ function widget( $no_idea, array $meta_box ): void {
 		<div class="revisions-digest-results">
 			<?php render_widget_content( Digest::filter_for_user( get_digest_changes() ) ); ?>
 		</div>
+
+		<?php
+		// Kept outside the results container, which the widget script replaces on a period switch.
+		if ( current_user_can_view_digest() ) {
+			render_subscription_section();
+		}
+		?>
 	</div>
 	<?php
 }
@@ -387,11 +394,6 @@ function render_widget_content( array $changes ): void {
 			echo '</details>';
 			echo '</div>';
 		}
-	}
-
-	// Email subscription section.
-	if ( current_user_can_view_digest() ) {
-		render_subscription_section();
 	}
 }
 
