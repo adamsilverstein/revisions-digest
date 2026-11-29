@@ -424,6 +424,37 @@ function get_change_time_html( array $change ): string {
 }
 
 /**
+ * Get the line that says who is behind a change.
+ *
+ * Only edits are "changed by" someone. Added and removed entries name the
+ * post author, who wrote the content but did not necessarily publish or
+ * trash it.
+ *
+ * @since 1.1.0
+ *
+ * @param array<mixed>  $change  A change entry from the digest.
+ * @param array<string> $authors Display names of the change's authors.
+ * @return string The unescaped line, or an empty string when no author is known.
+ */
+function get_change_byline( array $change, array $authors ): string {
+	if ( empty( $authors ) ) {
+		return '';
+	}
+
+	switch ( $change['type'] ?? 'modified' ) {
+		case 'added':
+			/* translators: %l: comma-separated list of author names */
+			return wp_sprintf( __( 'New content by %l', 'revisions-digest' ), $authors );
+		case 'removed':
+			/* translators: %l: comma-separated list of author names */
+			return wp_sprintf( __( 'Removed content by %l', 'revisions-digest' ), $authors );
+		default:
+			/* translators: %l: comma-separated list of author names */
+			return wp_sprintf( __( 'Changed by %l', 'revisions-digest' ), $authors );
+	}
+}
+
+/**
  * Render the widget content from changes array.
  *
  * @param array $changes Array of changes to render.
@@ -496,11 +527,7 @@ function render_widget_content( array $changes ): void {
 					$changes_by = __( 'View changes', 'revisions-digest' );
 				}
 			} else {
-				/* translators: %l: comma-separated list of author names */
-				$changes_by = wp_sprintf(
-					__( 'Changed by %l', 'revisions-digest' ),
-					$authors
-				);
+				$changes_by = get_change_byline( $change, $authors );
 			}
 			echo '<details class="revisions-digest-details">';
 			printf(
@@ -2277,13 +2304,7 @@ function get_email_content( array $changes, string $unsubscribe_url = '' ): stri
 				<?php if ( ! empty( $authors ) ) : ?>
 				<p class="authors">
 					<?php
-					echo esc_html(
-						wp_sprintf(
-						/* translators: %l: comma-separated list of author names */
-							__( 'Changed by %l', 'revisions-digest' ),
-							$authors
-						)
-					);
+					echo esc_html( get_change_byline( $change, $authors ) );
 					?>
 				</p>
 				<?php endif; ?>
