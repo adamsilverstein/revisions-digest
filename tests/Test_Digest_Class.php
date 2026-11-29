@@ -1070,4 +1070,29 @@ class Test_Digest_Class extends TestCase {
 		$this->assertCount( 1, $grouped );
 		$this->assertSame( '2 changes were made in the last week', reset( $grouped )['description'] );
 	}
+
+	/**
+	 * Grouping by user keys on the first author that resolves to a user.
+	 *
+	 * @group digest
+	 */
+	public function test_grouping_by_user_uses_first_resolvable_author(): void {
+		$ada = self::factory()->user->create();
+
+		$key = \Closure::bind(
+			function ( array $authors ): string {
+				return $this->get_grouping_key(
+					[
+						'post_id' => 1,
+						'authors' => $authors,
+					]
+				);
+			},
+			new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_USER ),
+			Digest::class
+		);
+
+		$this->assertSame( (string) $ada, $key( [ 0, 999999, $ada ] ) );
+		$this->assertSame( '0', $key( [ 0, 999999 ] ) );
+	}
 }

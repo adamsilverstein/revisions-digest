@@ -623,8 +623,8 @@ class Digest {
 				return gmdate( 'Y-m-d', strtotime( $change['latest']->post_modified ) );
 
 			case self::GROUP_BY_USER:
-				// Group by the first author (primary contributor).
-				return (string) ( $change['authors'][0] ?? 0 );
+				// Group by the first author that is still a user, or 0 when none is.
+				return (string) ( array_key_first( self::get_author_names( (array) ( $change['authors'] ?? [] ) ) ) ?? 0 );
 
 			case self::GROUP_BY_TAXONOMY:
 				// Get all taxonomies for the post.
