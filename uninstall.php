@@ -36,6 +36,7 @@ function uninstall_site(): void {
 		'revisions_digest_period',
 		'revisions_digest_rss_enabled',
 		'revisions_digest_cache_version',
+		'revisions_digest_network_cache',
 	];
 
 	foreach ( $options as $option ) {
@@ -47,6 +48,7 @@ function uninstall_site(): void {
 	delete_post_meta_by_key( '_revisions_digest_public_revision' );
 
 	wp_clear_scheduled_hook( 'revisions_digest_send_emails' );
+	wp_clear_scheduled_hook( 'revisions_digest_build_network_summary' );
 
 	// Cached digests are keyed by a hash, so they can only be found by prefix.
 	// Their rows are deleted directly: with an external object cache the

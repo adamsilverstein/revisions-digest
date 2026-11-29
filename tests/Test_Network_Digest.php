@@ -34,11 +34,13 @@ class Test_Network_Digest extends TestCase {
 		require_once ABSPATH . 'wp-admin/includes/dashboard.php';
 
 		add_filter( 'revisions_digest_network_enabled', '__return_true' );
+		add_filter( 'revisions_digest_network_spawn_cron', '__return_false' );
 		wp_set_current_user( self::$super_admin );
 	}
 
 	public function tear_down(): void {
 		remove_all_filters( 'revisions_digest_network_enabled' );
+		remove_all_filters( 'revisions_digest_network_spawn_cron' );
 		remove_all_filters( 'revisions_digest_network_capability' );
 		remove_all_filters( 'revisions_digest_network_max_sites' );
 		remove_all_filters( 'revisions_digest_network_entries_per_site' );
@@ -48,7 +50,7 @@ class Test_Network_Digest extends TestCase {
 	}
 
 	/**
-	 * Create a site with one page edited twice this week.
+	 * Create a site with one page edited this week.
 	 *
 	 * @return array{0: int, 1: int} Site ID and page ID.
 	 */
@@ -68,17 +70,30 @@ class Test_Network_Digest extends TestCase {
 				'post_content' => 'Original content',
 			]
 		);
-		for ( $i = 1; $i <= $edits; $i++ ) {
-			wp_update_post(
-				[
-					'ID'           => $post->ID,
-					'post_content' => "Changed content $i",
-				]
-			);
-		}
+		$this->edit( $post->ID, $edits );
 		restore_current_blog();
 
 		return [ $site_id, $post->ID ];
+	}
+
+	private function edit( int $post_id, int $edits ): void {
+		for ( $i = 1; $i <= $edits; $i++ ) {
+			wp_update_post(
+				[
+					'ID'           => $post_id,
+					'post_content' => "Changed content $i " . wp_generate_password( 6, false ),
+				]
+			);
+		}
+	}
+
+	/**
+	 * Run the site's build event, as its cron runner would.
+	 */
+	private function build( int $site_id ): void {
+		switch_to_blog( $site_id );
+		Network_Digest::build_site_cache();
+		restore_current_blog();
 	}
 
 	private function set_last_updated( int $site_id, int $timestamp ): void {
@@ -111,8 +126,7 @@ class Test_Network_Digest extends TestCase {
 	}
 
 	public function test_capability_is_filterable(): void {
-		$user_id = self::factory()->user->create( [ 'role' => 'editor' ] );
-		wp_set_current_user( $user_id );
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
 		add_filter(
 			'revisions_digest_network_capability',
 			static function (): string {
@@ -129,15 +143,16 @@ class Test_Network_Digest extends TestCase {
 		[ $stale ] = $this->create_site_with_change( 'Stale' );
 		[ $spam ]  = $this->create_site_with_change( 'Spam' );
 
-		$this->set_last_updated( $older, time() - DAY_IN_SECONDS );
+		$this->set_last_updated( $older, time() - 2 * WEEK_IN_SECONDS );
 		$this->set_last_updated( $newer, time() - HOUR_IN_SECONDS );
-		$this->set_last_updated( $stale, time() - 2 * WEEK_IN_SECONDS );
+		$this->set_last_updated( $stale, time() - 2 * MONTH_IN_SECONDS );
 		update_blog_status( $spam, 'spam', '1' );
 
-		$ids = Network_Digest::get_site_ids( Digest::PERIOD_WEEK );
+		$ids = Network_Digest::get_site_ids();
 
 		$this->assertNotContains( $stale, $ids );
 		$this->assertNotContains( $spam, $ids );
+		$this->assertContains( $older, $ids, 'A site on a monthly period is still covered.' );
 		$this->assertLessThan( array_search( $older, $ids, true ), array_search( $newer, $ids, true ) );
 	}
 
@@ -152,53 +167,51 @@ class Test_Network_Digest extends TestCase {
 			}
 		);
 
-		$this->assertCount( 2, Network_Digest::get_site_ids( Digest::PERIOD_WEEK ) );
+		$this->assertCount( 2, Network_Digest::get_site_ids() );
 	}
 
-	public function test_editing_published_content_marks_the_site_updated(): void {
+	public function test_core_marks_the_site_updated_when_published_content_is_edited(): void {
 		[ $site_id, $post_id ] = $this->create_site_with_change( 'Touched', 0 );
-		$old                   = time() - 2 * WEEK_IN_SECONDS;
+		$old                   = time() - 2 * MONTH_IN_SECONDS;
 		$this->set_last_updated( $site_id, $old );
 
 		switch_to_blog( $site_id );
-		wp_update_post(
-			[
-				'ID'           => $post_id,
-				'post_content' => 'Edited',
-			]
-		);
+		$this->edit( $post_id, 1 );
 		restore_current_blog();
 
-		$this->assertGreaterThan( $old + WEEK_IN_SECONDS, strtotime( get_site( $site_id )->last_updated . ' +0000' ) );
-		$this->assertContains( $site_id, Network_Digest::get_site_ids( Digest::PERIOD_WEEK ) );
+		$this->assertGreaterThan( $old + MONTH_IN_SECONDS, strtotime( get_site( $site_id )->last_updated . ' +0000' ) );
+		$this->assertContains( $site_id, Network_Digest::get_site_ids() );
 	}
 
-	public function test_editing_a_draft_does_not_mark_the_site_updated(): void {
-		$site_id = (int) self::factory()->blog->create();
-		$old     = gmdate( 'Y-m-d H:i:s', time() - 2 * WEEK_IN_SECONDS );
+	public function test_uncached_site_is_pending_and_asked_to_build_on_the_site(): void {
+		[ $site_id ] = $this->create_site_with_change( 'Cold' );
+		$current     = get_current_blog_id();
 
-		switch_to_blog( $site_id );
-		$draft = self::post_factory( [ 'post_status' => 'draft' ] );
-		update_blog_details( $site_id, [ 'last_updated' => $old ] );
-		wp_update_post(
-			[
-				'ID'           => $draft->ID,
-				'post_content' => 'Edited draft',
-			]
-		);
-		restore_current_blog();
-
-		$this->assertSame( $old, get_site( $site_id )->last_updated );
-	}
-
-	public function test_site_summary_lists_changes_with_links_to_the_site(): void {
-		[ $site_id, $post_id ] = $this->create_site_with_change( 'Summarised' );
-		$current               = get_current_blog_id();
-
-		$summary = Network_Digest::get_site_summary( $site_id, Digest::PERIOD_WEEK );
+		$summary = Network_Digest::get_site_summary( $site_id );
 
 		$this->assertSame( $current, get_current_blog_id(), 'The current site must be restored.' );
-		$this->assertNotNull( $summary );
+		$this->assertSame( Network_Digest::STATUS_PENDING, $summary['status'] );
+		$this->assertSame( [], $summary['entries'] );
+
+		switch_to_blog( $site_id );
+		$scheduled = wp_next_scheduled( Network_Digest::BUILD_HOOK );
+		$pointer   = get_option( Network_Digest::CACHE_POINTER_OPTION );
+		restore_current_blog();
+
+		$this->assertNotFalse( $scheduled, 'The build is scheduled on the site itself.' );
+		$this->assertFalse( $pointer, 'Nothing is built from the network context.' );
+		$this->assertFalse( wp_next_scheduled( Network_Digest::BUILD_HOOK ), 'Nothing is scheduled on the current site.' );
+	}
+
+	public function test_built_site_summary_lists_changes_with_links_to_the_site(): void {
+		[ $site_id, $post_id ] = $this->create_site_with_change( 'Summarised' );
+		$this->build( $site_id );
+		$current = get_current_blog_id();
+
+		$summary = Network_Digest::get_site_summary( $site_id );
+
+		$this->assertSame( $current, get_current_blog_id(), 'The current site must be restored.' );
+		$this->assertSame( Network_Digest::STATUS_READY, $summary['status'] );
 		$this->assertSame( 'Summarised', $summary['name'] );
 		$this->assertSame( 1, $summary['total'] );
 		$this->assertSame( $post_id, $summary['entries'][0]['post_id'] );
@@ -207,27 +220,81 @@ class Test_Network_Digest extends TestCase {
 		$this->assertStringStartsWith( get_admin_url( $site_id ), $summary['dashboard_url'] );
 	}
 
-	public function test_cached_only_summary_reuses_the_sites_cache(): void {
-		[ $site_id ] = $this->create_site_with_change( 'Cached' );
+	public function test_build_uses_the_sites_period_and_the_site_widgets_cache(): void {
+		[ $site_id ] = $this->create_site_with_change( 'Monthly' );
 
-		$this->assertNull( Network_Digest::get_site_summary( $site_id, Digest::PERIOD_WEEK, true ), 'A cold site is not built.' );
+		switch_to_blog( $site_id );
+		update_option( 'revisions_digest_period', Digest::PERIOD_MONTH );
+		Network_Digest::build_site_cache();
+		$pointer    = get_option( Network_Digest::CACHE_POINTER_OPTION );
+		$widget_key = ( new Digest( \RevisionsDigest\get_configured_period() ) )->get_cache_key();
+		restore_current_blog();
 
-		Network_Digest::get_site_summary( $site_id, Digest::PERIOD_WEEK );
+		$this->assertSame( $widget_key, $pointer['key'], 'The network view reads the same cache as the site widget.' );
+		$this->assertSame( Digest::PERIOD_MONTH, Network_Digest::get_site_summary( $site_id )['period'] );
+		$this->assertStringContainsString( 'This Month', Network_Digest::render_site( Network_Digest::get_site_summary( $site_id ) ) );
+	}
 
-		$cached = Network_Digest::get_site_summary( $site_id, Digest::PERIOD_WEEK, true );
-		$this->assertNotNull( $cached );
-		$this->assertSame( 1, $cached['total'] );
+	public function test_summary_goes_back_to_pending_when_the_sites_period_changes(): void {
+		[ $site_id ] = $this->create_site_with_change( 'Repointed' );
+		$this->build( $site_id );
+
+		switch_to_blog( $site_id );
+		update_option( 'revisions_digest_period', Digest::PERIOD_DAY );
+		restore_current_blog();
+
+		$this->assertSame( Network_Digest::STATUS_PENDING, Network_Digest::get_site_summary( $site_id )['status'] );
+	}
+
+	public function test_summary_goes_back_to_pending_when_the_site_cache_is_flushed(): void {
+		[ $site_id, $post_id ] = $this->create_site_with_change( 'Flushed' );
+		$this->build( $site_id );
+
+		switch_to_blog( $site_id );
+		$this->edit( $post_id, 1 );
+		restore_current_blog();
+
+		$this->assertSame( Network_Digest::STATUS_PENDING, Network_Digest::get_site_summary( $site_id )['status'] );
+	}
+
+	public function test_post_types_registered_only_on_the_site_are_left_out(): void {
+		[ $site_id, $page_id ] = $this->create_site_with_change( 'Library' );
+
+		// The post type exists only while the site's own code runs.
+		switch_to_blog( $site_id );
+		register_post_type( 'rd_book', [ 'public' => true ] );
+		update_option( 'revisions_digest_post_types', [ 'page', 'rd_book' ] );
+		$book = self::post_factory(
+			[
+				'post_type'    => 'rd_book',
+				'post_content' => 'Chapter one',
+			]
+		);
+		$this->edit( $book->ID, 2 );
+		Network_Digest::build_site_cache();
+		$built = ( new Digest( \RevisionsDigest\get_configured_period() ) )->get_changes();
+		unregister_post_type( 'rd_book' );
+		restore_current_blog();
+
+		$this->assertCount( 2, $built, 'The site itself sees both changes.' );
+
+		// Any _doing_it_wrong() from map_meta_cap fails the test.
+		$summary = Network_Digest::get_site_summary( $site_id );
+
+		$this->assertSame( 1, $summary['total'] );
+		$this->assertSame( $page_id, $summary['entries'][0]['post_id'] );
 	}
 
 	public function test_summary_is_limited_to_posts_the_viewer_can_edit(): void {
 		[ $site_id ] = $this->create_site_with_change( 'Private' );
-		$user_id     = self::factory()->user->create();
+		$this->build( $site_id );
+		$user_id = self::factory()->user->create();
 		add_user_to_blog( $site_id, $user_id, 'subscriber' );
 		wp_set_current_user( $user_id );
 
-		$summary = Network_Digest::get_site_summary( $site_id, Digest::PERIOD_WEEK );
+		$summary = Network_Digest::get_site_summary( $site_id );
 
-		$this->assertNotNull( $summary );
+		$this->assertSame( Network_Digest::STATUS_READY, $summary['status'] );
 		$this->assertSame( 0, $summary['total'] );
 		$this->assertSame( '', Network_Digest::render_site( $summary ) );
 	}
@@ -236,13 +303,9 @@ class Test_Network_Digest extends TestCase {
 		[ $site_id ] = $this->create_site_with_change( 'Busy' );
 		switch_to_blog( $site_id );
 		$second = self::post_factory( [ 'post_content' => 'Second original' ] );
-		wp_update_post(
-			[
-				'ID'           => $second->ID,
-				'post_content' => 'Second changed',
-			]
-		);
+		$this->edit( $second->ID, 1 );
 		restore_current_blog();
+		$this->build( $site_id );
 		add_filter(
 			'revisions_digest_network_entries_per_site',
 			static function (): int {
@@ -250,7 +313,7 @@ class Test_Network_Digest extends TestCase {
 			}
 		);
 
-		$summary = Network_Digest::get_site_summary( $site_id, Digest::PERIOD_WEEK );
+		$summary = Network_Digest::get_site_summary( $site_id );
 		$html    = Network_Digest::render_site( $summary );
 
 		$this->assertSame( 2, $summary['total'] );
@@ -258,10 +321,10 @@ class Test_Network_Digest extends TestCase {
 		$this->assertStringContainsString( 'View 1 more on the site dashboard', $html );
 	}
 
-	public function test_widget_renders_cached_sites_and_placeholders_for_the_rest(): void {
+	public function test_widget_renders_built_sites_and_placeholders_for_the_rest(): void {
 		[ $warm ] = $this->create_site_with_change( 'Warm' );
 		[ $cold ] = $this->create_site_with_change( 'Cold' );
-		Network_Digest::get_site_summary( $warm, Digest::PERIOD_WEEK );
+		$this->build( $warm );
 		$current = get_current_blog_id();
 
 		ob_start();
@@ -272,15 +335,19 @@ class Test_Network_Digest extends TestCase {
 		$this->assertStringContainsString( 'Warm page', $html );
 		$this->assertStringNotContainsString( 'Cold page', $html );
 		$this->assertStringContainsString( 'is-pending" data-site-id="' . $cold . '"', $html );
+		$this->assertStringContainsString( get_admin_url( $cold, 'index.php' ), $html, 'A pending site links to its dashboard.' );
 	}
 
-	public function test_ajax_response_renders_a_covered_site(): void {
+	public function test_ajax_response_reports_pending_then_ready(): void {
 		[ $site_id ] = $this->create_site_with_change( 'Lazy' );
 
-		$response = Network_Digest::get_ajax_response( $site_id );
+		$pending = Network_Digest::get_ajax_response( $site_id );
+		$this->build( $site_id );
+		$ready = Network_Digest::get_ajax_response( $site_id );
 
-		$this->assertIsArray( $response );
-		$this->assertStringContainsString( 'Lazy page', $response['html'] );
+		$this->assertSame( Network_Digest::STATUS_PENDING, $pending['status'] );
+		$this->assertSame( Network_Digest::STATUS_READY, $ready['status'] );
+		$this->assertStringContainsString( 'Lazy page', $ready['html'] );
 	}
 
 	public function test_ajax_response_rejects_users_without_the_capability(): void {
@@ -295,7 +362,7 @@ class Test_Network_Digest extends TestCase {
 
 	public function test_ajax_response_rejects_sites_outside_the_digest(): void {
 		[ $site_id ] = $this->create_site_with_change( 'Stale' );
-		$this->set_last_updated( $site_id, time() - 2 * WEEK_IN_SECONDS );
+		$this->set_last_updated( $site_id, time() - 2 * MONTH_IN_SECONDS );
 
 		$response = Network_Digest::get_ajax_response( $site_id );
 
@@ -303,14 +370,29 @@ class Test_Network_Digest extends TestCase {
 		$this->assertSame( 'invalid_site', $response->get_error_code() );
 	}
 
-	public function test_cli_rows_name_each_site(): void {
-		[ $site_id, $post_id ] = $this->create_site_with_change( 'Listed' );
+	public function test_ajax_response_accepts_a_site_shown_before_it_dropped_out(): void {
+		[ $site_id ] = $this->create_site_with_change( 'Dropped' );
 
-		$rows = array_values(
+		ob_start();
+		Network_Digest::render_widget();
+		ob_end_clean();
+
+		$this->set_last_updated( $site_id, time() - 2 * MONTH_IN_SECONDS );
+
+		$this->assertIsArray( Network_Digest::get_ajax_response( $site_id ) );
+	}
+
+	public function test_cli_rows_list_built_sites_and_report_pending_ones(): void {
+		[ $built, $post_id ] = $this->create_site_with_change( 'Listed' );
+		[ $cold ]            = $this->create_site_with_change( 'Unlisted' );
+		$this->build( $built );
+
+		$result = Network_Digest::get_cli_rows();
+		$rows   = array_values(
 			array_filter(
-				Network_Digest::get_cli_rows( Digest::PERIOD_WEEK ),
-				static function ( array $row ) use ( $site_id ): bool {
-					return $row['site_id'] === $site_id;
+				$result['rows'],
+				static function ( array $row ) use ( $built ): bool {
+					return $row['site_id'] === $built;
 				}
 			)
 		);
@@ -318,5 +400,7 @@ class Test_Network_Digest extends TestCase {
 		$this->assertCount( 1, $rows );
 		$this->assertSame( 'Listed', $rows[0]['site'] );
 		$this->assertSame( $post_id, $rows[0]['post_id'] );
+		$this->assertSame( Digest::PERIOD_WEEK, $rows[0]['period'] );
+		$this->assertContains( $cold, $result['pending'] );
 	}
 }

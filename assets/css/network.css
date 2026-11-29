@@ -38,8 +38,17 @@
 	margin-bottom: 4px;
 }
 
-.revisions-digest-network-site .revisions-digest-loading {
-	padding: 0;
+.revisions-digest-network-status {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	margin: 0;
+	color: #646970;
+}
+
+.revisions-digest-network-status .spinner {
+	float: none;
+	margin: 0;
 }
 
 .revisions-digest-network-site.is-error {

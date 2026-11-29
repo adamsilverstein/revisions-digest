@@ -17,21 +17,21 @@ use WP_Post;
 /**
  * Summarises content changes across the sites of a network.
  *
- * Each site is summarised from its own cached digest, built with that site's
- * post type and watch settings. Only the most recently updated sites are
- * considered, and sites whose digest is not cached yet are loaded one at a
- * time after the page renders, so a network dashboard never builds every
- * site's digest in one request.
+ * A site's digest is never built from the network admin: switch_to_blog()
+ * does not load the site's own plugins and theme, so post types and filters
+ * they add would be missing. Each site builds its digest itself, in a cron
+ * event on that site, and records where it cached the result. The network
+ * view only reads those cached digests.
  *
  * @since 1.2.0
  *
  * @phpstan-type Entry array{post_id: int, title: string, edit_url: string, type: string, authors: string[], time_html: string, lines_added: int, lines_removed: int}
- * @phpstan-type Summary array{site_id: int, name: string, url: string, dashboard_url: string, total: int, entries: list<Entry>}
+ * @phpstan-type Summary array{site_id: int, name: string, url: string, dashboard_url: string, status: string, period: string, total: int, entries: list<Entry>}
  */
 class Network_Digest {
 
 	/**
-	 * AJAX action that loads one site's summary.
+	 * AJAX action that checks on one site's summary.
 	 *
 	 * @since 1.2.0
 	 */
@@ -52,11 +52,39 @@ class Network_Digest {
 	const WIDGET_ID = 'revisions_digest_network_dashboard';
 
 	/**
-	 * Minimum seconds between two `last_updated` bumps for one site.
+	 * Cron hook that builds a site's digest on that site.
 	 *
 	 * @since 1.2.0
 	 */
-	const TOUCH_INTERVAL = 5 * MINUTE_IN_SECONDS;
+	const BUILD_HOOK = 'revisions_digest_build_network_summary';
+
+	/**
+	 * Site option recording where the site's digest is cached.
+	 *
+	 * @since 1.2.0
+	 */
+	const CACHE_POINTER_OPTION = 'revisions_digest_network_cache';
+
+	/**
+	 * Prefix of the site transient holding the sites a user's widget showed.
+	 *
+	 * @since 1.2.0
+	 */
+	const SHOWN_SITES_TRANSIENT = 'revisions_digest_network_shown_';
+
+	/**
+	 * Summary status for a site whose digest is cached.
+	 *
+	 * @since 1.2.0
+	 */
+	const STATUS_READY = 'ready';
+
+	/**
+	 * Summary status for a site whose digest is still being built.
+	 *
+	 * @since 1.2.0
+	 */
+	const STATUS_PENDING = 'pending';
 
 	/**
 	 * Hook the network digest in. Does nothing outside multisite.
@@ -71,7 +99,7 @@ class Network_Digest {
 		add_action( 'wp_network_dashboard_setup', [ self::class, 'register_widget' ] );
 		add_action( 'admin_enqueue_scripts', [ self::class, 'enqueue_assets' ] );
 		add_action( 'wp_ajax_' . self::AJAX_ACTION, [ self::class, 'handle_ajax' ] );
-		add_action( 'save_post', [ self::class, 'touch_site' ], 10, 2 );
+		add_action( self::BUILD_HOOK, [ self::class, 'build_site_cache' ] );
 
 		if ( defined( 'WP_CLI' ) && WP_CLI ) {
 			\WP_CLI::add_command( 'revisions-digest network', [ self::class, 'cli_network' ] );
@@ -137,26 +165,6 @@ class Network_Digest {
 	}
 
 	/**
-	 * Get the period the network digest covers.
-	 *
-	 * @since 1.2.0
-	 *
-	 * @return string A Digest::PERIOD_* constant.
-	 */
-	public static function get_period(): string {
-		/**
-		 * Filters the period the network-wide digest covers.
-		 *
-		 * @since 1.2.0
-		 *
-		 * @param string $period One of 'day', 'week' or 'month'. Default 'week'.
-		 */
-		$period = apply_filters( 'revisions_digest_network_period', Digest::PERIOD_WEEK );
-
-		return is_string( $period ) && in_array( $period, Digest::PERIODS, true ) ? $period : Digest::PERIOD_WEEK;
-	}
-
-	/**
 	 * Get the most number of sites the network digest covers.
 	 *
 	 * @since 1.2.0
@@ -197,17 +205,17 @@ class Network_Digest {
 	/**
 	 * Get the IDs of the sites the network digest covers.
 	 *
-	 * Only active sites updated within the period are included, newest first.
-	 * A site's `last_updated` date moves when content is published, trashed or
-	 * (through {@see Network_Digest::touch_site()}) edited, so a site with no
-	 * recent change is never switched to.
+	 * Only active sites updated within the last month (the longest digest
+	 * period) are included, newest first. Core moves a site's `last_updated`
+	 * date whenever a published post of a public post type is saved,
+	 * published or unpublished, so a site with no recent change is never
+	 * switched to.
 	 *
 	 * @since 1.2.0
 	 *
-	 * @param string $period A Digest::PERIOD_* constant.
 	 * @return int[] Site IDs.
 	 */
-	public static function get_site_ids( string $period ): array {
+	public static function get_site_ids(): array {
 		$args = [
 			'fields'                 => 'ids',
 			'network_id'             => get_current_network_id(),
@@ -221,7 +229,7 @@ class Network_Digest {
 			'date_query'             => [
 				[
 					'column'    => 'last_updated',
-					'after'     => gmdate( 'Y-m-d H:i:s', time() - get_period_interval( $period ) ),
+					'after'     => gmdate( 'Y-m-d H:i:s', time() - get_period_interval( Digest::PERIOD_MONTH ) ),
 					'inclusive' => true,
 				],
 			],
@@ -232,10 +240,9 @@ class Network_Digest {
 		 *
 		 * @since 1.2.0
 		 *
-		 * @param array<string, mixed> $args   Arguments for get_sites().
-		 * @param string               $period The digest period.
+		 * @param array<string, mixed> $args Arguments for get_sites().
 		 */
-		$filtered = apply_filters( 'revisions_digest_network_site_query_args', $args, $period );
+		$filtered = apply_filters( 'revisions_digest_network_site_query_args', $args );
 		if ( is_array( $filtered ) ) {
 			$args = array_merge( $filtered, [ 'fields' => 'ids' ] );
 		}
@@ -256,69 +263,62 @@ class Network_Digest {
 	}
 
 	/**
-	 * Summarise one site's digest for the current user.
+	 * Build the current site's digest and record where it is cached.
 	 *
-	 * Uses the site's cached digest, building it when `$cached_only` is false.
-	 * Entries are limited to posts the current user can edit on that site.
+	 * Runs on the site itself (as a cron event), so the site's own plugins,
+	 * theme, post types and filters are loaded. Uses the site's configured
+	 * period, the same digest its dashboard widget shows.
 	 *
 	 * @since 1.2.0
-	 *
-	 * @param int    $site_id     Site ID.
-	 * @param string $period      A Digest::PERIOD_* constant.
-	 * @param bool   $cached_only Return null rather than build an uncached digest.
-	 * @return array|null The summary, or null when the site is missing or
-	 *                    (with `$cached_only`) not cached.
-	 * @phpstan-return Summary|null
 	 */
-	public static function get_site_summary( int $site_id, string $period, bool $cached_only = false ): ?array {
-		if ( ! get_site( $site_id ) ) {
-			return null;
-		}
+	public static function build_site_cache(): void {
+		$period = get_configured_period();
+		$digest = new Digest( $period );
 
-		switch_to_blog( $site_id );
+		$digest->get_changes();
 
-		try {
-			$changes = self::get_site_changes( $period, $cached_only );
-			if ( null === $changes ) {
-				return null;
-			}
-
-			$changes = Digest::filter_for_user( $changes );
-			$entries = [];
-
-			foreach ( array_slice( $changes, 0, self::get_entries_per_site() ) as $change ) {
-				if ( is_array( $change ) ) {
-					$entries[] = self::summarise_change( $change );
-				}
-			}
-
-			return [
-				'site_id'       => $site_id,
-				'name'          => (string) get_bloginfo( 'name' ),
-				'url'           => home_url( '/' ),
-				'dashboard_url' => admin_url( 'index.php' ),
-				'total'         => count( $changes ),
-				'entries'       => $entries,
-			];
-		} finally {
-			restore_current_blog();
-		}
+		update_option(
+			self::CACHE_POINTER_OPTION,
+			[
+				'key'     => $digest->get_cache_key(),
+				'version' => self::get_cache_version(),
+				'period'  => $period,
+			],
+			false
+		);
 	}
 
 	/**
-	 * Get the current site's digest changes.
+	 * Get the current site's digest cache version.
+	 *
+	 * @since 1.2.0
+	 */
+	private static function get_cache_version(): int {
+		$version = get_option( Digest::CACHE_VERSION_OPTION, 1 );
+
+		return is_numeric( $version ) ? (int) $version : 1;
+	}
+
+	/**
+	 * Read the current site's cached digest, as recorded by the site itself.
 	 *
 	 * @since 1.2.0
 	 *
-	 * @param string $period      A Digest::PERIOD_* constant.
-	 * @param bool   $cached_only Return null rather than build an uncached digest.
-	 * @return array<int|string, mixed>|null Changes, or null when not cached.
+	 * @return array{changes: array<int|string, mixed>, period: string}|null
+	 *         The cached changes and their period, or null when the site has
+	 *         no cached digest for its current period and content.
 	 */
-	private static function get_site_changes( string $period, bool $cached_only ): ?array {
-		$digest = new Digest( $period );
+	private static function get_cached_site_changes(): ?array {
+		$pointer = get_option( self::CACHE_POINTER_OPTION );
 
-		if ( ! $cached_only ) {
-			return $digest->get_changes();
+		if (
+			! is_array( $pointer )
+			|| ! is_string( $pointer['key'] ?? null )
+			|| ! is_string( $pointer['period'] ?? null )
+			|| ( $pointer['version'] ?? null ) !== self::get_cache_version()
+			|| get_configured_period() !== $pointer['period']
+		) {
+			return null;
 		}
 
 		// Cached entries hold Text_Diff objects, whose classes must be loaded
@@ -327,9 +327,129 @@ class Network_Digest {
 			require_once ABSPATH . WPINC . '/wp-diff.php';
 		}
 
-		$cached = get_transient( $digest->get_cache_key() );
+		$changes = get_transient( $pointer['key'] );
 
-		return is_array( $cached ) ? $cached : null;
+		if ( ! is_array( $changes ) ) {
+			return null;
+		}
+
+		return [
+			'changes' => $changes,
+			'period'  => $pointer['period'],
+		];
+	}
+
+	/**
+	 * Ask the current site to build its digest.
+	 *
+	 * Schedules a single cron event on the site (once) and, unless WP-Cron is
+	 * turned off, starts that site's cron runner.
+	 *
+	 * @since 1.2.0
+	 */
+	private static function schedule_site_build(): void {
+		if ( false !== wp_next_scheduled( self::BUILD_HOOK ) ) {
+			return;
+		}
+
+		wp_schedule_single_event( time(), self::BUILD_HOOK );
+
+		/**
+		 * Filters whether to start a site's cron runner right after asking it
+		 * to build its digest for the network view.
+		 *
+		 * @since 1.2.0
+		 *
+		 * @param bool $spawn Default true, unless DISABLE_WP_CRON is set.
+		 */
+		if ( apply_filters( 'revisions_digest_network_spawn_cron', ! ( defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON ) ) ) {
+			spawn_cron();
+		}
+	}
+
+	/**
+	 * Summarise one site's cached digest for the current user.
+	 *
+	 * When the site has no current cached digest, the summary is pending and
+	 * the site is asked to build one. Nothing is built here.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param int $site_id Site ID.
+	 * @return array|null The summary, or null when the site does not exist.
+	 * @phpstan-return Summary|null
+	 */
+	public static function get_site_summary( int $site_id ): ?array {
+		if ( ! get_site( $site_id ) ) {
+			return null;
+		}
+
+		switch_to_blog( $site_id );
+
+		try {
+			$summary = [
+				'site_id'       => $site_id,
+				'name'          => (string) get_bloginfo( 'name' ),
+				'url'           => home_url( '/' ),
+				'dashboard_url' => admin_url( 'index.php' ),
+				'status'        => self::STATUS_PENDING,
+				'period'        => get_configured_period(),
+				'total'         => 0,
+				'entries'       => [],
+			];
+
+			$cached = self::get_cached_site_changes();
+			if ( null === $cached ) {
+				self::schedule_site_build();
+				return $summary;
+			}
+
+			$changes = Digest::filter_for_user( self::without_unknown_post_types( $cached['changes'] ) );
+
+			foreach ( array_slice( $changes, 0, self::get_entries_per_site() ) as $change ) {
+				if ( is_array( $change ) ) {
+					$summary['entries'][] = self::summarise_change( $change );
+				}
+			}
+
+			$summary['status'] = self::STATUS_READY;
+			$summary['period'] = $cached['period'];
+			$summary['total']  = count( $changes );
+
+			return $summary;
+		} finally {
+			restore_current_blog();
+		}
+	}
+
+	/**
+	 * Drop entries whose post type is not registered in this request.
+	 *
+	 * A post type registered only by the site's own plugins or theme is not
+	 * loaded by switch_to_blog(), so the edit capability of its posts can't be
+	 * checked from the network admin. Those entries are left to the site's
+	 * own dashboard.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param array<int|string, mixed> $changes Cached digest changes.
+	 * @return array<int, mixed> The entries whose post type is registered.
+	 */
+	private static function without_unknown_post_types( array $changes ): array {
+		$known = [];
+
+		foreach ( $changes as $change ) {
+			if ( ! is_array( $change ) || ! is_numeric( $change['post_id'] ?? null ) ) {
+				continue;
+			}
+
+			$post_type = get_post_type( (int) $change['post_id'] );
+			if ( is_string( $post_type ) && post_type_exists( $post_type ) ) {
+				$known[] = $change;
+			}
+		}
+
+		return $known;
 	}
 
 	/**
@@ -408,8 +528,8 @@ class Network_Digest {
 				'action'  => self::AJAX_ACTION,
 				'nonce'   => wp_create_nonce( self::NONCE_ACTION ),
 				'i18n'    => [
-					'error' => __( 'Changes for this site could not be loaded.', 'revisions-digest' ),
-					'empty' => __( 'There have been no content changes on the network in this period.', 'revisions-digest' ),
+					'error'    => __( 'Changes for this site could not be loaded.', 'revisions-digest' ),
+					'notReady' => __( 'This site\'s digest is not ready yet.', 'revisions-digest' ),
 				],
 			]
 		);
@@ -419,38 +539,25 @@ class Network_Digest {
 	 * Render the network dashboard widget.
 	 *
 	 * Sites with a cached digest render straight away. The rest render as
-	 * placeholders that the widget's script fills in one site at a time.
+	 * placeholders that the widget's script checks on until each site has
+	 * built its digest.
 	 *
 	 * @since 1.2.0
 	 */
 	public static function render_widget(): void {
-		$period   = self::get_period();
-		$site_ids = self::get_site_ids( $period );
+		$site_ids = self::get_site_ids();
 		$shown    = 0;
+
+		// Remember the list, so the widget's script can still check on a site
+		// that drops out of it before its digest is ready.
+		set_site_transient( self::SHOWN_SITES_TRANSIENT . get_current_user_id(), $site_ids, 15 * MINUTE_IN_SECONDS );
 
 		echo '<div class="revisions-digest-widget revisions-digest-network">';
 
 		foreach ( $site_ids as $site_id ) {
-			$summary = self::get_site_summary( $site_id, $period, true );
+			$summary = self::get_site_summary( $site_id );
+			$html    = null === $summary ? '' : self::render_site( $summary );
 
-			if ( null === $summary ) {
-				$name = get_blog_option( $site_id, 'blogname' );
-				printf(
-					'<div class="revisions-digest-network-site is-pending" data-site-id="%1$d"><p class="revisions-digest-loading"><span class="spinner is-active"></span> %2$s</p></div>',
-					(int) $site_id,
-					esc_html(
-						sprintf(
-							/* translators: %s: site name */
-							__( 'Loading changes for %s...', 'revisions-digest' ),
-							is_string( $name ) ? $name : ''
-						)
-					)
-				);
-				++$shown;
-				continue;
-			}
-
-			$html = self::render_site( $summary );
 			if ( '' !== $html ) {
 				echo $html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in render_site().
 				++$shown;
@@ -460,7 +567,7 @@ class Network_Digest {
 		printf(
 			'<p class="revisions-digest-empty"%1$s>%2$s</p>',
 			$shown > 0 ? ' hidden' : '',
-			esc_html__( 'There have been no content changes on the network in this period.', 'revisions-digest' )
+			esc_html__( 'There have been no content changes on the network recently.', 'revisions-digest' )
 		);
 
 		if ( count( $site_ids ) >= self::get_max_sites() ) {
@@ -485,6 +592,24 @@ class Network_Digest {
 	}
 
 	/**
+	 * Get the label for a digest period.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param string $period A Digest::PERIOD_* constant.
+	 */
+	private static function get_period_label( string $period ): string {
+		switch ( $period ) {
+			case Digest::PERIOD_DAY:
+				return __( 'Today', 'revisions-digest' );
+			case Digest::PERIOD_MONTH:
+				return __( 'This Month', 'revisions-digest' );
+			default:
+				return __( 'This Week', 'revisions-digest' );
+		}
+	}
+
+	/**
 	 * Render one site's summary.
 	 *
 	 * @since 1.2.0
@@ -494,22 +619,33 @@ class Network_Digest {
 	 * @return string Escaped HTML, or an empty string when the site has no changes to show.
 	 */
 	public static function render_site( array $summary ): string {
+		$site_link = sprintf( '<a href="%1$s">%2$s</a>', esc_url( $summary['dashboard_url'] ), esc_html( $summary['name'] ) );
+
+		if ( self::STATUS_PENDING === $summary['status'] ) {
+			return sprintf(
+				'<div class="revisions-digest-network-site is-pending" data-site-id="%1$d"><h3 class="revisions-digest-network-site-title">%2$s</h3><p class="revisions-digest-network-status"><span class="spinner is-active"></span> <span class="revisions-digest-network-status-text">%3$s</span></p></div>',
+				(int) $summary['site_id'],
+				$site_link,
+				esc_html__( 'Building this site\'s digest...', 'revisions-digest' )
+			);
+		}
+
 		if ( $summary['total'] < 1 ) {
 			return '';
 		}
 
 		$html  = sprintf( '<div class="revisions-digest-network-site" data-site-id="%d">', (int) $summary['site_id'] );
-		$html .= '<h3 class="revisions-digest-network-site-title">';
-		$html .= sprintf( '<a href="%1$s">%2$s</a> ', esc_url( $summary['dashboard_url'] ), esc_html( $summary['name'] ) );
+		$html .= '<h3 class="revisions-digest-network-site-title">' . $site_link . ' ';
 		$html .= sprintf(
-			'<span class="revisions-digest-network-count">%s</span>',
+			'<span class="revisions-digest-network-count">%1$s &middot; %2$s</span>',
 			esc_html(
 				sprintf(
 					/* translators: %s: number of changed items */
 					_n( '%s change', '%s changes', $summary['total'], 'revisions-digest' ),
 					number_format_i18n( $summary['total'] )
 				)
-			)
+			),
+			esc_html( self::get_period_label( $summary['period'] ) )
 		);
 		$html .= '</h3><ul class="revisions-digest-network-entries">';
 
@@ -584,28 +720,38 @@ class Network_Digest {
 	/**
 	 * Build the AJAX response for one site.
 	 *
-	 * The site must be one the network digest covers, so the endpoint can't be
-	 * used to build digests for arbitrary sites.
+	 * The site must be one the user's network widget showed, or one the
+	 * network digest covers now, so the endpoint can't be pointed at other
+	 * sites. Nothing is built here: a site without a cached digest stays
+	 * pending until its own cron event has run.
 	 *
 	 * @since 1.2.0
 	 *
 	 * @param int $site_id Site ID.
-	 * @return array{html: string}|WP_Error Rendered summary, or an error.
+	 * @return array{status: string, html: string}|WP_Error Summary status and markup, or an error.
 	 */
 	public static function get_ajax_response( int $site_id ) {
 		if ( ! self::current_user_can_view() ) {
 			return new WP_Error( 'forbidden', __( 'You are not allowed to view the network digest.', 'revisions-digest' ), [ 'status' => 403 ] );
 		}
 
-		$period = self::get_period();
+		$shown = get_site_transient( self::SHOWN_SITES_TRANSIENT . get_current_user_id() );
+		$shown = is_array( $shown ) ? array_map( 'absint', array_filter( $shown, 'is_numeric' ) ) : [];
 
-		if ( ! in_array( $site_id, self::get_site_ids( $period ), true ) ) {
+		if ( ! in_array( $site_id, $shown, true ) && ! in_array( $site_id, self::get_site_ids(), true ) ) {
 			return new WP_Error( 'invalid_site', __( 'That site is not part of the network digest.', 'revisions-digest' ), [ 'status' => 404 ] );
 		}
 
-		$summary = self::get_site_summary( $site_id, $period );
+		$summary = self::get_site_summary( $site_id );
 
-		return [ 'html' => null === $summary ? '' : self::render_site( $summary ) ];
+		if ( null === $summary ) {
+			return new WP_Error( 'invalid_site', __( 'That site is not part of the network digest.', 'revisions-digest' ), [ 'status' => 404 ] );
+		}
+
+		return [
+			'status' => $summary['status'],
+			'html'   => self::render_site( $summary ),
+		];
 	}
 
 	/**
@@ -628,58 +774,13 @@ class Network_Digest {
 	}
 
 	/**
-	 * Mark the current site as updated when digest content is edited.
-	 *
-	 * Core moves a site's `last_updated` date when a post is published or
-	 * unpublished, but not when a published post is edited. Moving it on edits
-	 * too lets {@see Network_Digest::get_site_ids()} find sites with recent
-	 * changes from the sites table alone. Throttled to one write per site
-	 * every few minutes.
-	 *
-	 * @since 1.2.0
-	 *
-	 * @param int|string $post_id Post ID (unused).
-	 * @param mixed      $post    Post object.
-	 */
-	public static function touch_site( $post_id, $post ): void {
-		if ( ! $post instanceof WP_Post || 'publish' !== $post->post_status || wp_is_post_revision( $post ) || wp_is_post_autosave( $post ) ) {
-			return;
-		}
-
-		if ( ! in_array( $post->post_type, Digest::get_post_types(), true ) ) {
-			return;
-		}
-
-		$site = get_site();
-		if ( ! $site ) {
-			return;
-		}
-
-		$last_updated = strtotime( $site->last_updated . ' +0000' );
-		if ( false !== $last_updated && $last_updated > time() - self::TOUCH_INTERVAL ) {
-			return;
-		}
-
-		wpmu_update_blogs_date();
-	}
-
-	/**
 	 * List recent content changes across the network.
 	 *
-	 * Covers the most recently updated sites, using each site's own digest
-	 * settings and cache.
+	 * Covers the most recently updated sites, reading the digest each site
+	 * has cached for its own period. Sites without a cached digest are asked
+	 * to build one and listed as warnings; run the command again later.
 	 *
 	 * ## OPTIONS
-	 *
-	 * [--period=<period>]
-	 * : How far back to look. One of day, week, month.
-	 * ---
-	 * default: week
-	 * options:
-	 *   - day
-	 *   - week
-	 *   - month
-	 * ---
 	 *
 	 * [--max-sites=<number>]
 	 * : Most sites to include. Defaults to the revisions_digest_network_max_sites filter (20).
@@ -698,7 +799,7 @@ class Network_Digest {
 	 *
 	 * ## EXAMPLES
 	 *
-	 *     wp revisions-digest network --period=day --format=json
+	 *     wp revisions-digest network --max-sites=50 --format=json
 	 *
 	 * @since 1.2.0
 	 *
@@ -706,9 +807,8 @@ class Network_Digest {
 	 * @param array<string, mixed> $assoc_args Associative arguments.
 	 */
 	public static function cli_network( array $args, array $assoc_args ): void {
-		$period = CLI_Command::normalize_period( is_string( $assoc_args['period'] ?? null ) ? $assoc_args['period'] : Digest::PERIOD_WEEK );
-		if ( null === $period ) {
-			\WP_CLI::error( 'Invalid --period. Use day, week, or month.' );
+		if ( ! self::is_enabled() ) {
+			\WP_CLI::error( 'The network digest needs the plugin to be network activated.' );
 			return;
 		}
 
@@ -721,21 +821,25 @@ class Network_Digest {
 			add_filter( 'revisions_digest_network_max_sites', $limit );
 		}
 
-		$rows = self::get_cli_rows( $period );
+		$result = self::get_cli_rows();
 
 		if ( null !== $max_sites ) {
 			remove_filter( 'revisions_digest_network_max_sites', $limit );
 		}
 
-		if ( empty( $rows ) ) {
-			\WP_CLI::success( 'No content changes on the network in the selected period.' );
+		foreach ( $result['pending'] as $site_id ) {
+			\WP_CLI::warning( sprintf( 'Site %d has no cached digest yet. It has been asked to build one.', $site_id ) );
+		}
+
+		if ( empty( $result['rows'] ) ) {
+			\WP_CLI::success( 'No cached content changes on the network.' );
 			return;
 		}
 
 		\WP_CLI\Utils\format_items(
 			is_string( $assoc_args['format'] ?? null ) ? $assoc_args['format'] : 'table',
-			$rows,
-			[ 'site_id', 'site', 'post_id', 'title', 'authors', 'modified' ]
+			$result['rows'],
+			[ 'site_id', 'site', 'period', 'post_id', 'title', 'authors', 'modified' ]
 		);
 	}
 
@@ -744,22 +848,31 @@ class Network_Digest {
 	 *
 	 * @since 1.2.0
 	 *
-	 * @param string $period A Digest::PERIOD_* constant.
-	 * @return array<int, array{site_id: int, site: string, post_id: int, title: string, authors: int, modified: string}>
+	 * @return array{rows: array<int, array{site_id: int, site: string, period: string, post_id: int, title: string, authors: int, modified: string}>, pending: int[]}
+	 *         Rows from sites with a cached digest, and the IDs of sites asked to build one.
 	 */
-	public static function get_cli_rows( string $period ): array {
-		$rows = [];
+	public static function get_cli_rows(): array {
+		$rows    = [];
+		$pending = [];
 
-		foreach ( self::get_site_ids( $period ) as $site_id ) {
+		foreach ( self::get_site_ids() as $site_id ) {
 			switch_to_blog( $site_id );
 
 			try {
+				$cached = self::get_cached_site_changes();
+				if ( null === $cached ) {
+					self::schedule_site_build();
+					$pending[] = $site_id;
+					continue;
+				}
+
 				$name = (string) get_bloginfo( 'name' );
-				foreach ( CLI_Command::to_rows( ( new Digest( $period ) )->get_changes() ) as $row ) {
+				foreach ( CLI_Command::to_rows( $cached['changes'] ) as $row ) {
 					$rows[] = array_merge(
 						[
 							'site_id' => $site_id,
 							'site'    => $name,
+							'period'  => $cached['period'],
 						],
 						$row
 					);
@@ -769,6 +882,9 @@ class Network_Digest {
 			}
 		}
 
-		return $rows;
+		return [
+			'rows'    => $rows,
+			'pending' => $pending,
+		];
 	}
 }
