@@ -2273,15 +2273,18 @@ function get_email_content( array $changes, string $unsubscribe_url = '' ): stri
 		}
 		table.diff del {
 			background-color: #faa;
-			text-decoration: none;
+			text-decoration: line-through;
 		}
 		table.diff ins {
 			background-color: #afa;
-			text-decoration: none;
+			text-decoration: underline;
 		}
 		table.diff .revisions-digest-block-heading {
 			background-color: #f0f0f1;
 			font-weight: 600;
+			text-align: left;
+			padding: 5px 10px;
+			border: 1px solid #ddd;
 		}
 		table.diff .revisions-digest-block-note {
 			color: #50575e;

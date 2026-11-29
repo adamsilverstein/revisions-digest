@@ -194,7 +194,8 @@
 }
 
 .revisions-digest-widget table.diff .revisions-digest-block-heading {
-	padding-left: 8px;
+	padding: 4px 8px;
+	text-align: left;
 	background: #f0f0f1;
 	font-weight: 600;
 }
