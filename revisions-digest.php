@@ -53,6 +53,9 @@ const VERSION = '1.0.0';
 // Include the Digest helper class.
 require_once __DIR__ . '/includes/class-digest.php';
 
+// Include the formatter for REST API change items.
+require_once __DIR__ . '/includes/class-change-formatter.php';
+
 // Include the REST controller class.
 require_once __DIR__ . '/includes/class-rest-controller.php';
 
