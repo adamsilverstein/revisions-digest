@@ -575,13 +575,8 @@ class Network_Digest {
 			$meta[] = implode( ' ', $lines );
 		}
 
-		if ( '' !== $entry['time_html'] ) {
-			$meta[] = trim( $entry['time_html'] );
-		}
-
-		if ( ! empty( $meta ) ) {
-			$html .= ' <span class="revisions-digest-network-meta">' . implode( ' &middot; ', $meta ) . '</span>';
-		}
+		// The widget styles put a separator before the time.
+		$html .= ' <span class="revisions-digest-network-meta">' . implode( ' &middot; ', $meta ) . $entry['time_html'] . '</span>';
 
 		return $html;
 	}
