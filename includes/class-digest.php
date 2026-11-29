@@ -685,7 +685,7 @@ class Digest {
 		if ( $author_count <= 1 ) {
 			return sprintf(
 				'%s made %d changes %s',
-				$author_count ? reset( $unique_authors ) : 'Someone',
+				$author_count ? reset( $unique_authors ) : __( 'Someone', 'revisions-digest' ),
 				$count,
 				$period_desc
 			);
@@ -715,7 +715,7 @@ class Digest {
 		}
 
 		// Revisions saved by cron or WP-CLI, or by a since deleted user, have no author to name.
-		$author_list = empty( $authors ) ? 'Someone' : implode( ' and ', $authors );
+		$author_list = empty( $authors ) ? __( 'Someone', 'revisions-digest' ) : implode( ' and ', $authors );
 		$latest      = $change['latest'] ?? null;
 		$time_desc   = $latest instanceof WP_Post ? $this->get_time_description( $latest->post_modified ) : '';
 		$type        = $change['type'] ?? 'modified';
