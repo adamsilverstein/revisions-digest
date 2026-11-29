@@ -64,6 +64,17 @@ class Digest {
 	private $custom_timeframe = null;
 
 	/**
+	 * Number of changed posts left out because a query reached its limit.
+	 *
+	 * Null until the changes have been computed or read from the cache.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @var int|null
+	 */
+	private $omitted_count = null;
+
+	/**
 	 * Constructor
 	 *
 	 * @param string   $period    Time period (day, week, month).
@@ -119,6 +130,10 @@ class Digest {
 		if ( $ttl > 0 ) {
 			$cached = get_transient( $cache_key );
 			if ( is_array( $cached ) ) {
+				// Digests cached before 1.1.0 have no count stored with them.
+				$omitted             = get_transient( $cache_key . '_omitted' );
+				$this->omitted_count = is_numeric( $omitted ) ? max( 0, (int) $omitted ) : 0;
+
 				return $cached;
 			}
 		}
@@ -126,10 +141,76 @@ class Digest {
 		$changes = $this->compute_changes();
 
 		if ( $ttl > 0 ) {
+			set_transient( $cache_key . '_omitted', (int) $this->omitted_count, $ttl );
 			set_transient( $cache_key, $changes, $ttl );
 		}
 
 		return $changes;
+	}
+
+	/**
+	 * Get the number of changed posts left out of the digest.
+	 *
+	 * Each digest query returns at most {@see Digest::get_max_posts()} posts.
+	 * This is how many more posts matched across those queries, counted for
+	 * the whole site. It is an upper bound on the changes left out: a post
+	 * can match more than one query, and not every matching post has a
+	 * change to show.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @return int Number of posts left out, or 0 when nothing was truncated.
+	 */
+	public function get_omitted_count(): int {
+		if ( null === $this->omitted_count ) {
+			$this->get_changes();
+		}
+
+		return (int) $this->omitted_count;
+	}
+
+	/**
+	 * Get the maximum number of posts each digest query returns.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @return int Maximum number of posts, at least 1.
+	 */
+	private function get_max_posts(): int {
+		/**
+		 * Filters the maximum number of posts each digest query returns.
+		 *
+		 * The limit applies separately to edited, added and removed posts.
+		 * Posts past the limit are left out of the digest and counted by
+		 * {@see Digest::get_omitted_count()}.
+		 *
+		 * @since 1.1.0
+		 *
+		 * @param int $max_posts Maximum number of posts per query. Default 100.
+		 */
+		$max_posts = apply_filters( 'revisions_digest_max_posts', 100 );
+
+		return max( 1, is_numeric( $max_posts ) ? (int) $max_posts : 100 );
+	}
+
+	/**
+	 * Run a digest query and record how many matching posts it left out.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param array<string, mixed> $args WP_Query arguments.
+	 * @return int[] The IDs of the posts found, filtered to the watch list.
+	 */
+	private function query_post_ids( array $args ): array {
+		$args['fields']         = 'ids';
+		$args['posts_per_page'] = $this->get_max_posts();
+
+		$query = new WP_Query( $args );
+		$ids   = array_values( array_filter( $query->posts, 'is_int' ) );
+
+		$this->omitted_count += max( 0, (int) $query->found_posts - count( $ids ) );
+
+		return $this->apply_watch_filter( $ids );
 	}
 
 	/**
@@ -146,6 +227,7 @@ class Digest {
 			'p'  => $this->period,
 			'g'  => $this->group_by,
 			't'  => $this->custom_timeframe,
+			'm'  => $this->get_max_posts(),
 			'pt' => get_option( 'revisions_digest_post_types', [ 'page' ] ),
 			'w'  => $this->get_watch_config(),
 		];
@@ -179,6 +261,8 @@ class Digest {
 	 * @return array[] See {@see Digest::get_changes()} for the shape.
 	 */
 	private function compute_changes(): array {
+		$this->omitted_count = 0;
+
 		$timeframe = $this->get_timeframe();
 		$modified  = $this->get_updated_posts( $timeframe );
 		$changes   = [];
@@ -339,10 +423,9 @@ class Digest {
 	 * @return int[] Array of post IDs.
 	 */
 	private function get_updated_posts( int $timeframe ): array {
-		// Fetch IDs of all posts that have been modified within the time period.
-		$modified = new WP_Query(
+		// Fetch IDs of the posts most recently modified within the time period.
+		return $this->query_post_ids(
 			[
-				'fields'      => 'ids',
 				'post_type'   => $this->get_post_types(),
 				'post_status' => 'publish',
 				'orderby'     => 'modified',
@@ -353,8 +436,6 @@ class Digest {
 				],
 			]
 		);
-
-		return $this->apply_watch_filter( $modified->posts );
 	}
 
 	/**
@@ -364,9 +445,8 @@ class Digest {
 	 * @return int[] Array of post IDs.
 	 */
 	private function get_added_posts( int $timeframe ): array {
-		$added = new WP_Query(
+		return $this->query_post_ids(
 			[
-				'fields'      => 'ids',
 				'post_type'   => $this->get_post_types(),
 				'post_status' => 'publish',
 				'date_query'  => [
@@ -375,8 +455,6 @@ class Digest {
 				],
 			]
 		);
-
-		return $this->apply_watch_filter( $added->posts );
 	}
 
 	/**
@@ -386,9 +464,8 @@ class Digest {
 	 * @return int[] Array of post IDs.
 	 */
 	private function get_removed_posts( int $timeframe ): array {
-		$removed = new WP_Query(
+		return $this->query_post_ids(
 			[
-				'fields'      => 'ids',
 				'post_type'   => $this->get_post_types(),
 				'post_status' => 'trash',
 				'orderby'     => 'modified',
@@ -399,8 +476,6 @@ class Digest {
 				],
 			]
 		);
-
-		return $this->apply_watch_filter( $removed->posts );
 	}
 
 	/**
