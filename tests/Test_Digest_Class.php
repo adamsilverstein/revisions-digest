@@ -655,10 +655,13 @@ class Test_Digest_Class extends TestCase {
 	 */
 	public function data_change_ages(): array {
 		return [
-			'under a day'   => [ '-2 hours', 'today' ],
-			'under 2 days'  => [ '-30 hours', 'yesterday' ],
-			'a few days'    => [ '-3 days', '3 days ago' ],
-			'over a week'   => [ '-15 days', '2 weeks ago' ],
+			'under a day'      => [ '-2 hours', 'today' ],
+			'under 2 days'     => [ '-30 hours', 'yesterday' ],
+			'a few days'       => [ '-3 days', '3 days ago' ],
+			'days round down'  => [ '-61 hours', '2 days ago' ],
+			'a week'           => [ '-8 days', '1 week ago' ],
+			'weeks round down' => [ '-13 days', '1 week ago' ],
+			'over 2 weeks'     => [ '-15 days', '2 weeks ago' ],
 		];
 	}
 
@@ -751,17 +754,21 @@ class Test_Digest_Class extends TestCase {
 
 			$map = [
 				'%1$s made small changes %2$s' => '%2$s: kleine Änderungen von %1$s',
-				'%s ago'                       => 'vor %s',
 			];
 
 			return $map[ $text ] ?? $translation;
 		};
 		$translate_plural = static function ( string $translation, string $single, string $plural, int $number, string $domain ): string {
-			if ( 'revisions-digest' === $domain && '%1$s made %2$d changes in the last week' === $plural ) {
-				return '%1$s: %2$d Änderungen in der letzten Woche';
+			if ( 'revisions-digest' !== $domain ) {
+				return $translation;
 			}
 
-			return $translation;
+			$map = [
+				'%1$s made %2$d changes in the last week' => '%1$s: %2$d Änderungen in der letzten Woche',
+				'%d days ago'                             => 'vor %d Tagen',
+			];
+
+			return $map[ $plural ] ?? $translation;
 		};
 
 		add_filter( 'gettext', $translate, 10, 3 );
@@ -780,7 +787,7 @@ class Test_Digest_Class extends TestCase {
 		remove_filter( 'gettext', $translate, 10 );
 		remove_filter( 'ngettext', $translate_plural, 10 );
 
-		$this->assertSame( 'vor 3 days: kleine Änderungen von Ada Editor', reset( $single )['description'] );
+		$this->assertSame( 'vor 3 Tagen: kleine Änderungen von Ada Editor', reset( $single )['description'] );
 		$this->assertSame( 'Ada Editor: 2 Änderungen in der letzten Woche', reset( $group )['description'] );
 	}
 

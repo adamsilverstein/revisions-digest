@@ -1327,8 +1327,25 @@ class Digest {
 			return _x( 'yesterday', 'when a change was made', 'revisions-digest' );
 		}
 
-		/* translators: %s: Human-readable time difference, eg. "3 days". */
-		return sprintf( __( '%s ago', 'revisions-digest' ), human_time_diff( $modified, $now ) );
+		// Round down, so an age is never overstated.
+		if ( $time_diff < WEEK_IN_SECONDS ) {
+			$days = (int) floor( $time_diff / DAY_IN_SECONDS );
+
+			/* translators: %d: Number of days, always two or more. */
+			return sprintf( _n( '%d day ago', '%d days ago', $days, 'revisions-digest' ), $days );
+		}
+
+		if ( $time_diff < MONTH_IN_SECONDS ) {
+			$weeks = (int) floor( $time_diff / WEEK_IN_SECONDS );
+
+			/* translators: %d: Number of weeks. */
+			return sprintf( _n( '%d week ago', '%d weeks ago', $weeks, 'revisions-digest' ), $weeks );
+		}
+
+		$months = (int) floor( $time_diff / MONTH_IN_SECONDS );
+
+		/* translators: %d: Number of months. */
+		return sprintf( _n( '%d month ago', '%d months ago', $months, 'revisions-digest' ), $months );
 	}
 
 	/**
