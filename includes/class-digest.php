@@ -96,6 +96,9 @@ class Digest {
 	/**
 	 * Get digest changes
 	 *
+	 * The result is shared by every viewer. Pass it through
+	 * {@see Digest::filter_for_user()} before showing it to a user.
+	 *
 	 * @return array[] {
 	 *     Array of data about the changes.
 	 *
@@ -189,6 +192,49 @@ class Digest {
 	 */
 	public static function flush_cache(): void {
 		update_option( self::CACHE_VERSION_OPTION, self::get_cache_version() + 1 );
+	}
+
+	/**
+	 * Limit digest changes to the posts a user is allowed to edit.
+	 *
+	 * Revisions are only readable by users who can edit the parent post, so a
+	 * digest entry is held to the same `edit_post` check. Works on the flat
+	 * list returned for post grouping and on the keyed groups returned for the
+	 * other groupings; groups left empty are dropped.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param array<int|string, mixed> $changes Output of {@see Digest::get_changes()}.
+	 * @param int|null                 $user_id User to check. Defaults to the current user.
+	 * @return array<int|string, mixed> The changes the user may see, in the same shape.
+	 */
+	public static function filter_for_user( array $changes, ?int $user_id = null ): array {
+		$user_id  = $user_id ?? get_current_user_id();
+		$filtered = [];
+		$is_list  = false;
+
+		foreach ( $changes as $key => $change ) {
+			if ( ! is_array( $change ) ) {
+				continue;
+			}
+
+			if ( isset( $change['post_id'] ) ) {
+				$is_list = true;
+				$post_id = $change['post_id'];
+				if ( is_numeric( $post_id ) && user_can( $user_id, 'edit_post', (int) $post_id ) ) {
+					$filtered[ $key ] = $change;
+				}
+				continue;
+			}
+
+			$group = self::filter_for_user( $change, $user_id );
+			if ( ! empty( $group ) ) {
+				$filtered[ $key ] = $group;
+			}
+		}
+
+		// Keep a flat list a list; grouped results stay keyed by group.
+		return $is_list ? array_values( $filtered ) : $filtered;
 	}
 
 	/**

@@ -347,4 +347,224 @@ class Test_Access_Model extends TestCase {
 		$this->assertNotSame( $legacy_key, $digest->get_cache_key() );
 		$this->assertNull( $this->entry_for( $digest->get_changes(), 999999 ) );
 	}
+
+	/*
+	 * Who gets to see which entries.
+	 */
+
+	public function test_filter_for_user_requires_edit_post_on_each_entry(): void {
+		update_option( 'revisions_digest_post_types', [ 'page', 'post' ] );
+
+		$page       = $this->create_post_with_history();
+		$own_post   = $this->create_post_with_history(
+			[
+				'post_type'   => 'post',
+				'post_author' => self::$users['author'],
+			]
+		);
+		$other_post = $this->create_post_with_history(
+			[
+				'post_type'   => 'post',
+				'post_author' => self::$users['editor'],
+			]
+		);
+
+		$changes = ( new Digest() )->get_changes();
+		$this->assertCount( 3, $changes );
+
+		$for_editor = Digest::filter_for_user( $changes, self::$users['editor'] );
+		$this->assertCount( 3, $for_editor );
+
+		$for_author = Digest::filter_for_user( $changes, self::$users['author'] );
+		$this->assertSame( [ $own_post ], array_column( $for_author, 'post_id' ) );
+
+		$this->assertSame( [], Digest::filter_for_user( $changes, self::$users['contributor'] ) );
+		$this->assertSame( [], Digest::filter_for_user( $changes, self::$users['subscriber'] ) );
+		$this->assertSame( [], Digest::filter_for_user( $changes, 0 ) );
+
+		$this->assertNotNull( $this->entry_for( $for_editor, $page ) );
+		$this->assertNotNull( $this->entry_for( $for_editor, $other_post ) );
+	}
+
+	public function test_filter_for_user_defaults_to_the_current_user(): void {
+		$page    = $this->create_post_with_history();
+		$changes = ( new Digest() )->get_changes();
+
+		wp_set_current_user( self::$users['editor'] );
+		$this->assertNotNull( $this->entry_for( Digest::filter_for_user( $changes ), $page ) );
+
+		wp_set_current_user( self::$users['contributor'] );
+		$this->assertSame( [], Digest::filter_for_user( $changes ) );
+	}
+
+	public function test_filter_for_user_handles_grouped_changes(): void {
+		update_option( 'revisions_digest_post_types', [ 'page', 'post' ] );
+
+		$this->create_post_with_history();
+		$own_post = $this->create_post_with_history(
+			[
+				'post_type'   => 'post',
+				'post_author' => self::$users['author'],
+			]
+		);
+
+		$grouped  = ( new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_USER ) )->get_changes();
+		$filtered = Digest::filter_for_user( $grouped, self::$users['author'] );
+
+		$this->assertCount( 2, $grouped );
+		$this->assertSame( [ (string) self::$users['author'] ], array_map( 'strval', array_keys( $filtered ) ) );
+		$this->assertSame( [ $own_post ], array_column( $filtered[ self::$users['author'] ], 'post_id' ) );
+	}
+
+	public function test_view_capability_defaults_to_edit_posts_and_is_filterable(): void {
+		$this->assertSame( 'edit_posts', \RevisionsDigest\get_view_capability() );
+
+		wp_set_current_user( self::$users['contributor'] );
+		$this->assertTrue( \RevisionsDigest\current_user_can_view_digest() );
+
+		wp_set_current_user( self::$users['subscriber'] );
+		$this->assertFalse( \RevisionsDigest\current_user_can_view_digest() );
+
+		add_filter(
+			'revisions_digest_view_capability',
+			static function (): string {
+				return 'manage_options';
+			}
+		);
+
+		wp_set_current_user( self::$users['editor'] );
+		$this->assertFalse( \RevisionsDigest\current_user_can_view_digest() );
+
+		wp_set_current_user( self::$users['administrator'] );
+		$this->assertTrue( \RevisionsDigest\current_user_can_view_digest() );
+	}
+
+	public function test_widget_is_only_registered_for_users_who_can_view_the_digest(): void {
+		global $wp_meta_boxes;
+
+		require_once ABSPATH . 'wp-admin/includes/dashboard.php';
+		require_once ABSPATH . 'wp-admin/includes/template.php';
+		set_current_screen( 'dashboard' );
+
+		$wp_meta_boxes = [];
+		wp_set_current_user( self::$users['subscriber'] );
+		\RevisionsDigest\register_dashboard_widget();
+		$this->assertStringNotContainsString( 'revisions_digest_dashboard', (string) wp_json_encode( $wp_meta_boxes ) );
+
+		$wp_meta_boxes = [];
+		wp_set_current_user( self::$users['editor'] );
+		\RevisionsDigest\register_dashboard_widget();
+		$this->assertStringContainsString( 'revisions_digest_dashboard', (string) wp_json_encode( $wp_meta_boxes ) );
+
+		$wp_meta_boxes = [];
+		set_current_screen( 'front' );
+	}
+
+	public function test_widget_shows_only_entries_the_viewer_can_edit(): void {
+		$this->create_post_with_history();
+
+		wp_set_current_user( self::$users['editor'] );
+		$this->assertStringContainsString( 'PUBLISHEDTWO', $this->render_widget() );
+
+		foreach ( [ 'contributor', 'subscriber' ] as $role ) {
+			wp_set_current_user( self::$users[ $role ] );
+			$output = $this->render_widget();
+
+			$this->assertStringNotContainsString( 'PUBLISHEDTWO', $output, $role );
+			$this->assertStringNotContainsString( 'Launch plan', $output, $role );
+		}
+	}
+
+	public function test_cache_primed_by_an_editor_is_filtered_for_a_lower_role(): void {
+		$this->create_post_with_history();
+
+		wp_set_current_user( self::$users['editor'] );
+		$digest = new Digest();
+		$this->assertStringContainsString( 'PUBLISHEDTWO', $this->render_widget() );
+		$this->assertIsArray( get_transient( $digest->get_cache_key() ), 'The editor request should have primed the shared cache.' );
+
+		wp_set_current_user( self::$users['contributor'] );
+		$this->assertStringNotContainsString( 'PUBLISHEDTWO', $this->render_widget() );
+
+		$response = $this->rest_request();
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( [], $response->get_data()['changes'] );
+
+		$this->assertStringNotContainsString( 'PUBLISHEDTWO', $this->render_feed() );
+
+		// The shared cache still serves the full digest to the editor.
+		wp_set_current_user( self::$users['editor'] );
+		$this->assertStringContainsString( 'PUBLISHEDTWO', $this->render_widget() );
+	}
+
+	public function test_feed_requires_the_view_capability(): void {
+		$this->create_post_with_history();
+
+		wp_set_current_user( self::$users['editor'] );
+		$this->assertStringContainsString( 'PUBLISHEDTWO', $this->render_feed() );
+
+		wp_set_current_user( self::$users['subscriber'] );
+		$this->expectException( \WPDieException::class );
+		$this->render_feed();
+	}
+
+	public function test_feed_is_denied_to_logged_out_visitors(): void {
+		$this->create_post_with_history();
+
+		wp_set_current_user( 0 );
+		$this->expectException( \WPDieException::class );
+		$this->render_feed();
+	}
+
+	public function test_rest_totals_are_counted_after_filtering(): void {
+		update_option( 'revisions_digest_post_types', [ 'page', 'post' ] );
+
+		$this->create_post_with_history();
+		$this->create_post_with_history(
+			[
+				'post_type'   => 'post',
+				'post_author' => self::$users['editor'],
+			]
+		);
+		$own_post = $this->create_post_with_history(
+			[
+				'post_type'   => 'post',
+				'post_author' => self::$users['author'],
+			]
+		);
+
+		wp_set_current_user( self::$users['editor'] );
+		$response = $this->rest_request( [ 'per_page' => 1 ] );
+		$this->assertSame( '3', $response->get_headers()['X-WP-Total'] );
+		$this->assertSame( '3', $response->get_headers()['X-WP-TotalPages'] );
+
+		wp_set_current_user( self::$users['author'] );
+		$response = $this->rest_request( [ 'per_page' => 1 ] );
+		$this->assertSame( '1', $response->get_headers()['X-WP-Total'] );
+		$this->assertSame( '1', $response->get_headers()['X-WP-TotalPages'] );
+		$this->assertSame( [ $own_post ], array_column( $response->get_data()['changes'], 'post_id' ) );
+
+		$response = $this->rest_request(
+			[
+				'per_page' => 1,
+				'group_by' => Digest::GROUP_BY_USER,
+			]
+		);
+		$this->assertSame( '1', $response->get_headers()['X-WP-Total'] );
+		$this->assertSame( [ $own_post ], array_column( $response->get_data()['changes'], 'post_id' ) );
+	}
+
+	public function test_rest_honours_the_view_capability_filter(): void {
+		wp_set_current_user( self::$users['editor'] );
+		$this->assertSame( 200, $this->rest_request()->get_status() );
+
+		add_filter(
+			'revisions_digest_view_capability',
+			static function (): string {
+				return 'manage_options';
+			}
+		);
+
+		$this->assertSame( 403, $this->rest_request()->get_status() );
+	}
 }

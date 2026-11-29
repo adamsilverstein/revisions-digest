@@ -69,7 +69,7 @@ class REST_Controller extends WP_REST_Controller {
 			);
 		}
 
-		if ( ! current_user_can( 'edit_posts' ) ) {
+		if ( ! current_user_can_view_digest() ) {
 			return new WP_Error(
 				'rest_forbidden',
 				__( 'You do not have permission to access this endpoint.', 'revisions-digest' ),
@@ -93,7 +93,7 @@ class REST_Controller extends WP_REST_Controller {
 		$per_page = (int) $request->get_param( 'per_page' );
 
 		$digest      = new Digest( $period, $group_by );
-		$all_changes = $digest->get_changes();
+		$all_changes = Digest::filter_for_user( $digest->get_changes() );
 
 		// Flatten grouped results into a flat list for pagination.
 		// Non-default group_by modes return associative arrays of arrays.

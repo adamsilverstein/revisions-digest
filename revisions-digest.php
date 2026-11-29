@@ -53,19 +53,63 @@ if ( defined( 'WP_CLI' ) && WP_CLI ) {
 	\WP_CLI::add_command( 'revisions-digest', __NAMESPACE__ . '\CLI_Command' );
 }
 
-add_action(
-	'wp_dashboard_setup',
-	function () {
-		add_meta_box(
-			'revisions_digest_dashboard',
-			__( 'Recent Changes', 'revisions-digest' ),
-			__NAMESPACE__ . '\widget',
-			'index.php',
-			'column3',
-			'high'
-		);
+add_action( 'wp_dashboard_setup', __NAMESPACE__ . '\register_dashboard_widget' );
+
+/**
+ * Register the dashboard widget for users who can view the digest.
+ *
+ * @since 1.0.0
+ *
+ * @return void
+ */
+function register_dashboard_widget(): void {
+	if ( ! current_user_can_view_digest() ) {
+		return;
 	}
-);
+
+	add_meta_box(
+		'revisions_digest_dashboard',
+		__( 'Recent Changes', 'revisions-digest' ),
+		__NAMESPACE__ . '\widget',
+		'index.php',
+		'column3',
+		'high'
+	);
+}
+
+/**
+ * Get the capability required to view the digest.
+ *
+ * Gates the dashboard widget, the RSS feed and the REST endpoint. Each
+ * entry is additionally limited to users who can edit that post.
+ *
+ * @since 1.0.0
+ *
+ * @return string Capability name.
+ */
+function get_view_capability(): string {
+	/**
+	 * Filters the capability required to view the revisions digest.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param string $capability Capability name. Default 'edit_posts'.
+	 */
+	$capability = apply_filters( 'revisions_digest_view_capability', 'edit_posts' );
+
+	return is_string( $capability ) && '' !== $capability ? $capability : 'edit_posts';
+}
+
+/**
+ * Determine whether the current user can view the digest.
+ *
+ * @since 1.0.0
+ *
+ * @return bool Whether the current user has the view capability.
+ */
+function current_user_can_view_digest(): bool {
+	return current_user_can( get_view_capability() );
+}
 
 // Register REST API routes.
 add_action(
@@ -90,7 +134,7 @@ add_action( 'admin_enqueue_scripts', __NAMESPACE__ . '\enqueue_dashboard_assets'
  * @return void
  */
 function enqueue_dashboard_assets( string $hook_suffix ): void {
-	if ( 'index.php' !== $hook_suffix ) {
+	if ( 'index.php' !== $hook_suffix || ! current_user_can_view_digest() ) {
 		return;
 	}
 
@@ -197,7 +241,7 @@ function widget( $no_idea, array $meta_box ): void {
 		<div class="revisions-digest-error" style="display: none;"></div>
 
 		<div class="revisions-digest-results">
-			<?php render_widget_content( get_digest_changes() ); ?>
+			<?php render_widget_content( Digest::filter_for_user( get_digest_changes() ) ); ?>
 		</div>
 	</div>
 	<?php
@@ -1696,9 +1740,20 @@ function render_feed(): void {
 		);
 	}
 
-	header( 'Content-Type: application/rss+xml; charset=' . get_option( 'blog_charset' ) );
+	if ( ! current_user_can_view_digest() ) {
+		status_header( 403 );
+		wp_die(
+			esc_html__( 'You do not have permission to view the Revisions Digest feed.', 'revisions-digest' ),
+			esc_html__( 'Access Denied', 'revisions-digest' ),
+			array( 'response' => 403 )
+		);
+	}
 
-	$changes = get_digest_changes();
+	if ( ! headers_sent() ) {
+		header( 'Content-Type: application/rss+xml; charset=' . get_bloginfo( 'charset' ) );
+	}
+
+	$changes = Digest::filter_for_user( get_digest_changes() );
 
 	echo '<?xml version="1.0" encoding="' . esc_attr( get_option( 'blog_charset' ) ) . '"?>' . "\n";
 	?>
