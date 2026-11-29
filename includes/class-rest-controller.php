@@ -296,6 +296,16 @@ class REST_Controller extends WP_REST_Controller {
 								'description' => __( 'Rendered diff of the post excerpt.', 'revisions-digest' ),
 								'type'        => 'string',
 							],
+							'lines_added'      => [
+								'description' => __( 'Lines added across the content, title and excerpt.', 'revisions-digest' ),
+								'type'        => 'integer',
+								'minimum'     => 0,
+							],
+							'lines_removed'    => [
+								'description' => __( 'Lines removed across the content, title and excerpt.', 'revisions-digest' ),
+								'type'        => 'integer',
+								'minimum'     => 0,
+							],
 							'authors'          => [
 								'description' => __( 'Authors of the changes.', 'revisions-digest' ),
 								'type'        => 'array',
