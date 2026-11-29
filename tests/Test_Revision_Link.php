@@ -68,6 +68,20 @@ class Test_Revision_Link extends TestCase {
 	}
 
 	/**
+	 * Create a user who can view the digest but cannot edit other people's pages.
+	 *
+	 * @return int User ID.
+	 */
+	private function create_restricted_viewer(): int {
+		$user_id = self::factory()->user->create( [ 'role' => 'author' ] );
+		$user    = get_userdata( $user_id );
+		$this->assertInstanceOf( \WP_User::class, $user );
+		$user->add_cap( 'edit_pages' );
+
+		return $user_id;
+	}
+
+	/**
 	 * Fetch the digest changes over REST as the current user.
 	 *
 	 * @return array<mixed> The REST change items.
@@ -141,6 +155,59 @@ class Test_Revision_Link extends TestCase {
 	}
 
 	/**
+	 * Revisions saved before the page went public are not in its diff, so the
+	 * link must not open on them either.
+	 */
+	public function test_link_stays_at_or_above_the_public_revision_floor(): void {
+		$page_id = self::factory()->post->create(
+			[
+				'post_type'    => 'page',
+				'post_status'  => 'draft',
+				'post_content' => 'Private draft',
+			]
+		);
+
+		foreach ( [ 'Private draft two', 'Private draft three' ] as $content ) {
+			wp_update_post(
+				[
+					'ID'           => $page_id,
+					'post_content' => $content,
+				]
+			);
+		}
+
+		wp_publish_post( $page_id );
+
+		foreach ( [ 'Public one', 'Public two' ] as $content ) {
+			wp_update_post(
+				[
+					'ID'           => $page_id,
+					'post_content' => $content,
+				]
+			);
+		}
+
+		$floor = get_post_meta( $page_id, Digest::PUBLIC_REVISION_META, true );
+		$this->assertIsNumeric( $floor );
+		$this->assertGreaterThan( 0, (int) $floor );
+
+		$oldest = array_key_last( wp_get_post_revisions( $page_id ) );
+		$this->assertLessThan( (int) $floor, $oldest, 'The draft revisions should sit below the floor.' );
+
+		$entry = $this->entry_for( ( new Digest() )->get_changes(), $page_id );
+		$url   = get_change_revision_url( $entry );
+		$query = [];
+		$parts = wp_parse_url( $url );
+		$this->assertIsArray( $parts );
+		parse_str( $parts['query'] ?? '', $query );
+
+		$this->assertArrayHasKey( 'from', $query, $url );
+		$this->assertArrayHasKey( 'to', $query, $url );
+		$this->assertGreaterThanOrEqual( (int) $floor, (int) $query['from'] );
+		$this->assertGreaterThan( (int) $query['from'], (int) $query['to'] );
+	}
+
+	/**
 	 * Without an earlier revision to compare from, the link opens the latest revision.
 	 */
 	public function test_entry_without_earliest_revision_links_to_latest_revision(): void {
@@ -194,13 +261,13 @@ class Test_Revision_Link extends TestCase {
 	}
 
 	/**
-	 * Authors can see the digest but cannot edit pages, so they get no Edit
-	 * link, rather than one with an empty href.
+	 * An entry for a page the viewer cannot edit gets no Edit link, rather
+	 * than one with an empty href.
 	 */
 	public function test_widget_omits_edit_link_without_edit_permission(): void {
 		$this->create_changed_page();
 
-		wp_set_current_user( self::factory()->user->create( [ 'role' => 'author' ] ) );
+		wp_set_current_user( $this->create_restricted_viewer() );
 
 		$output = $this->render_widget();
 
@@ -210,12 +277,16 @@ class Test_Revision_Link extends TestCase {
 	}
 
 	/**
-	 * Authors can read the digest (edit_posts) but cannot edit pages.
+	 * A user who can view the digest but cannot edit this page gets no link.
+	 *
+	 * The digest already drops entries the viewer cannot edit, so the helper's
+	 * own check is a second line of defence: it is exercised here on the
+	 * unfiltered changes.
 	 */
-	public function test_author_gets_no_revision_link(): void {
+	public function test_viewer_who_cannot_edit_the_page_gets_no_revision_link(): void {
 		$page_id = $this->create_changed_page();
 
-		wp_set_current_user( self::factory()->user->create( [ 'role' => 'author' ] ) );
+		wp_set_current_user( $this->create_restricted_viewer() );
 
 		$entry = $this->entry_for( ( new Digest() )->get_changes(), $page_id );
 		$this->assertSame( '', get_change_revision_url( $entry ) );
@@ -225,7 +296,7 @@ class Test_Revision_Link extends TestCase {
 		$this->assertStringNotContainsString( 'revisions-digest-revision-link', $output );
 		$this->assertStringNotContainsString( 'revision.php', $output );
 
-		$this->assertSame( '', $this->entry_for( $this->get_rest_changes(), $page_id )['revision_url'] );
+		$this->assertStringNotContainsString( 'revision.php', (string) wp_json_encode( $this->get_rest_changes() ) );
 	}
 
 	public function test_rest_response_has_empty_revision_url_for_added_entry(): void {
@@ -250,9 +321,9 @@ class Test_Revision_Link extends TestCase {
 		$this->assertIsArray( get_transient( $digest->get_cache_key() ) );
 		$this->assertNotSame( '', $this->entry_for( $this->get_rest_changes(), $page_id )['revision_url'] );
 
-		wp_set_current_user( self::factory()->user->create( [ 'role' => 'author' ] ) );
+		wp_set_current_user( $this->create_restricted_viewer() );
 
-		$this->assertSame( '', $this->entry_for( $this->get_rest_changes(), $page_id )['revision_url'] );
+		$this->assertStringNotContainsString( 'revision.php', (string) wp_json_encode( $this->get_rest_changes() ) );
 		$this->assertStringNotContainsString( 'revision.php', $this->render_widget() );
 	}
 
