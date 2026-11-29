@@ -153,9 +153,9 @@ class REST_Controller extends WP_REST_Controller {
 
 			$item = [
 				'post_id'          => $change['post_id'],
+				'type'             => $change['type'] ?? 'modified',
 				'post_title'       => get_the_title( $change['post_id'] ),
 				'post_type'        => false === $post_type ? null : $post_type,
-				'type'             => $change['type'] ?? 'modified',
 				'post_url'         => false === $post_url ? null : $post_url,
 				'edit_url'         => get_edit_post_link( $change['post_id'], 'raw' ),
 				'revision_url'     => '' === $revision_url ? null : $revision_url,
@@ -387,6 +387,11 @@ class REST_Controller extends WP_REST_Controller {
 								'description' => __( 'ID of the changed post.', 'revisions-digest' ),
 								'type'        => 'integer',
 							],
+							'type'             => [
+								'description' => __( 'Kind of change: an edit, newly published content, or content moved to the trash.', 'revisions-digest' ),
+								'type'        => 'string',
+								'enum'        => [ 'modified', 'added', 'removed' ],
+							],
 							'post_title'       => [
 								'description' => __( 'Title of the changed post.', 'revisions-digest' ),
 								'type'        => 'string',
@@ -394,11 +399,6 @@ class REST_Controller extends WP_REST_Controller {
 							'post_type'        => [
 								'description' => __( 'Post type of the changed post, or null if it no longer exists.', 'revisions-digest' ),
 								'type'        => [ 'string', 'null' ],
-							],
-							'type'             => [
-								'description' => __( 'Kind of change: an edit, new content or removed content.', 'revisions-digest' ),
-								'type'        => 'string',
-								'enum'        => [ 'modified', 'added', 'removed' ],
 							],
 							'post_url'         => [
 								'description' => __( 'URL of the changed post, or null if it no longer exists.', 'revisions-digest' ),

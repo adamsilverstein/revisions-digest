@@ -23,8 +23,8 @@ A WordPress plugin that builds digests of content changes from post revisions. I
 For the chosen period (day, week or month) a digest lists:
 
 - **Edited content** - published posts with revisions in the period, with a diff of the title, excerpt and content between the oldest and newest revision, and the authors of the revisions made in the period. The oldest revision is the "before" side of the diff, so its author is not credited, and an entry can have no named author.
-- **New content** - posts first published in the period.
-- **Removed content** - published posts moved to the trash in the period.
+- **New content** - posts first published in the period, shown as "New content by" the post author.
+- **Removed content** - published posts moved to the trash in the period, shown as "Removed content by" the post author.
 
 Only pages are included by default. Other post types can be added in the settings.
 
@@ -212,7 +212,9 @@ flowchart TD
     store --> done
 ```
 
-The revision from just before the period is the baseline, so the diff shows everything that changed during the period and nothing older. The baseline never reaches back past the revision that was current when the post became public, and autosaves are ignored. The plugin records that moment when a post is published or has its password removed. For a post with nothing recorded, such as one published before the plugin was activated, the publish date is used instead. A post needs at least two revisions in that window to appear as an edit.
+The revision from just before the period is the baseline, so the diff shows everything that changed during the period and nothing older. The baseline never reaches back past the revision that was current when the post became public, and autosaves are ignored. The plugin records that moment when a post is published or has its password removed. For a post with nothing recorded, such as one published before the plugin was activated, the publish date is used instead. A post needs at least two revisions in that window to appear as an edit. WordPress saves no revision when a post is created already published, as WP-CLI, the REST API and importers do, so before the first edit of such a post the plugin saves its published state as a revision, credited to the post's author. That gives the edit a baseline to diff against. Posts edited before this was in place (1.1.0) still have no baseline for their first edit.
+
+A post published in the period and then edited is listed as an edit, not as new content, with a diff from the version that was published. That keeps edits made after publishing, and who made them, visible. A post published in the period and not edited since is listed as new content.
 
 Each of the three queries (edited, published and trashed posts) returns at most 100 posts, newest first. Posts past that limit are left out of every channel. The widget, emails and WP-CLI say "Up to N more changes are not shown." and the REST API returns the count as `omitted`; the RSS feed and webhook payload are cut off without a note. A post that is both published and edited in the period is counted once. The count is still an upper bound, because not every matching post has a change to show.
 
