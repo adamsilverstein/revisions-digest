@@ -87,6 +87,40 @@ class Test_Change_Time extends TestCase {
 		return $page->ID;
 	}
 
+	/**
+	 * Create a page written a month ago that was scheduled and has gone live.
+	 *
+	 * @param string $published GMT date the page went live, in MySQL format.
+	 * @return int Page ID.
+	 */
+	private function create_scheduled_page( string $published ): int {
+		global $wpdb;
+
+		$page = self::post_factory(
+			[
+				'post_status' => 'future',
+				'post_date'   => gmdate( 'Y-m-d H:i:s', strtotime( '+1 day' ) ),
+			]
+		);
+
+		$written = gmdate( 'Y-m-d H:i:s', strtotime( '-1 month' ) );
+		$wpdb->update(
+			$wpdb->posts,
+			[
+				'post_date'         => $published,
+				'post_date_gmt'     => $published,
+				'post_modified'     => $written,
+				'post_modified_gmt' => $written,
+			],
+			[ 'ID' => $page->ID ]
+		);
+		clean_post_cache( $page->ID );
+		wp_publish_post( $page->ID );
+		Digest::flush_cache();
+
+		return $page->ID;
+	}
+
 	public function test_time_ago_describes_latest_revision(): void {
 		$this->create_changed_page( strtotime( '-3 days' ) );
 
@@ -138,33 +172,10 @@ class Test_Change_Time extends TestCase {
 	 * time must come from the publish date.
 	 */
 	public function test_added_entry_uses_publish_date_for_a_scheduled_post(): void {
-		global $wpdb;
-
-		$page = self::post_factory(
-			[
-				'post_status' => 'future',
-				'post_date'   => gmdate( 'Y-m-d H:i:s', strtotime( '+1 day' ) ),
-			]
-		);
-
-		// Written a month ago, scheduled to go live an hour ago.
 		$published = gmdate( 'Y-m-d H:i:s', strtotime( '-1 hour' ) );
-		$written   = gmdate( 'Y-m-d H:i:s', strtotime( '-1 month' ) );
-		$wpdb->update(
-			$wpdb->posts,
-			[
-				'post_date'         => $published,
-				'post_date_gmt'     => $published,
-				'post_modified'     => $written,
-				'post_modified_gmt' => $written,
-			],
-			[ 'ID' => $page->ID ]
-		);
-		clean_post_cache( $page->ID );
-		wp_publish_post( $page->ID );
-		Digest::flush_cache();
+		$page_id   = $this->create_scheduled_page( $published );
 
-		$entry = $this->entry_for( ( new Digest() )->get_changes(), $page->ID );
+		$entry = $this->entry_for( ( new Digest() )->get_changes(), $page_id );
 
 		$this->assertNotNull( $entry );
 		$this->assertSame( 'added', $entry['type'] );
@@ -315,6 +326,68 @@ class Test_Change_Time extends TestCase {
 
 		$this->assertSame( [ 'string', 'null' ], $properties['post_url']['type'] );
 		$this->assertSame( [ 'string', 'null' ], $properties['edit_url']['type'] );
+	}
+
+	/**
+	 * The date group and the description must agree with the time shown.
+	 */
+	public function test_scheduled_post_is_grouped_and_described_by_its_publish_date(): void {
+		$published = gmdate( 'Y-m-d H:i:s', strtotime( '-1 hour' ) );
+		$page_id   = $this->create_scheduled_page( $published );
+
+		$by_date = ( new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_DATE ) )->get_changes();
+		$this->assertSame( [ substr( $published, 0, 10 ) ], array_keys( $by_date ) );
+
+		$grouped = ( new Digest() )->get_grouped_changes();
+		$first   = reset( $grouped );
+		$this->assertIsArray( $first );
+		$this->assertSame( $page_id, $first['changes'][0]['post_id'] );
+		$this->assertStringEndsWith( ' today', $first['description'] );
+	}
+
+	public function test_widget_title_is_plain_text_without_a_url(): void {
+		ob_start();
+		render_widget_content(
+			[
+				[
+					'post_id'  => 999999,
+					'type'     => 'modified',
+					'latest'   => null,
+					'rendered' => '',
+					'authors'  => [],
+				],
+			]
+		);
+		$output = (string) ob_get_clean();
+
+		$this->assertStringNotContainsString( 'href=""', $output );
+		$this->assertStringNotContainsString( 'revisions-digest-edit-link', $output );
+		$this->assertStringContainsString( '<h3>', $output );
+	}
+
+	public function test_widget_script_has_translations_registered(): void {
+		\RevisionsDigest\enqueue_dashboard_assets( 'index.php' );
+
+		$script = wp_scripts()->registered['revisions-digest-widget'];
+
+		$this->assertContains( 'wp-i18n', $script->deps );
+		$this->assertSame( 'revisions-digest', $script->textdomain );
+	}
+
+	public function test_rest_group_is_a_string_for_numeric_keys(): void {
+		global $wp_rest_server;
+		$wp_rest_server = new WP_REST_Server();
+		do_action( 'rest_api_init' );
+
+		$this->create_changed_page( strtotime( '-3 hours' ) );
+
+		$request = new WP_REST_Request( 'GET', '/revisions-digest/v1/digest' );
+		$request->set_param( 'group_by', Digest::GROUP_BY_USER );
+		$data = $wp_rest_server->dispatch( $request )->get_data();
+		$this->assertIsArray( $data );
+
+		$this->assertNotEmpty( $data['changes'] );
+		$this->assertIsString( $data['changes'][0]['group'] );
 	}
 
 	/**
