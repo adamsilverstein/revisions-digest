@@ -17,22 +17,24 @@ class Test_Result_Cap extends TestCase {
 		// The widget and REST output only show what the viewer can edit.
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
 		delete_option( 'revisions_digest_watch' );
+		delete_option( 'revisions_digest_post_types' );
 		Digest::flush_cache();
 	}
 
 	/**
 	 * Create a long-published page with an edit at the given time.
 	 *
-	 * @param int $edited_timestamp When the latest revision was saved.
+	 * @param int                  $edited_timestamp When the latest revision was saved.
+	 * @param array<string, mixed> $args             Optional. Extra post arguments.
 	 * @return int The page ID.
 	 */
-	private function create_edited_page( int $edited_timestamp ): int {
+	private function create_edited_page( int $edited_timestamp, array $args = [] ): int {
 		global $wpdb;
 
-		$page = self::post_factory( [
+		$page = self::post_factory( array_merge( [
 			'post_content' => 'Original content',
 			'post_date'    => date( 'Y-m-d H:i:s', strtotime( '-2 months' ) ),
-		] );
+		], $args ) );
 		wp_save_post_revision( $page->ID );
 		wp_update_post( [
 			'ID'           => $page->ID,
@@ -411,5 +413,116 @@ class Test_Result_Cap extends TestCase {
 
 		$this->assertSame( [], $digest->get_changes() );
 		$this->assertSame( 0, $digest->get_omitted_count() );
+	}
+
+	/**
+	 * Create edited posts, one hour apart, owned by an author or by someone else.
+	 *
+	 * Posts are used because an author cannot edit pages at all.
+	 *
+	 * @param int    $author_id The author who owns the posts marked 'own'.
+	 * @param string ...$owners 'own' or 'other' for each post, most recently edited first.
+	 * @return int[] Post IDs, most recently edited first.
+	 */
+	private function create_edited_posts_for_author( int $author_id, string ...$owners ): array {
+		update_option( 'revisions_digest_post_types', [ 'post' ] );
+		$other_id = self::factory()->user->create( [ 'role' => 'editor' ] );
+
+		$ids = [];
+		foreach ( $owners as $index => $owner ) {
+			$hours         = $index + 1;
+			$ids[ $index ] = $this->create_edited_page(
+				strtotime( "-{$hours} hours" ),
+				[
+					'post_type'   => 'post',
+					'post_author' => 'own' === $owner ? $author_id : $other_id,
+				]
+			);
+		}
+		Digest::flush_cache();
+
+		return $ids;
+	}
+
+	public function test_author_note_counts_only_entries_the_author_can_edit(): void {
+		$author_id = self::factory()->user->create( [ 'role' => 'author' ] );
+		$ids       = $this->create_edited_posts_for_author( $author_id, 'other', 'own', 'other', 'own', 'own', 'own', 'own' );
+		$this->limit_widget_to_three();
+		wp_set_current_user( $author_id );
+
+		$output = $this->render_widget();
+
+		// The author's three newest posts are shown.
+		$this->assertSame( 3, substr_count( $output, 'class="activity-block"' ) );
+		foreach ( [ 1, 3, 4 ] as $index ) {
+			$this->assertStringContainsString( 'href="' . esc_url( get_permalink( $ids[ $index ] ) ) . '"', $output );
+		}
+		// Posts the author cannot edit are neither shown nor counted.
+		foreach ( [ 0, 2 ] as $index ) {
+			$this->assertStringNotContainsString( 'href="' . esc_url( get_permalink( $ids[ $index ] ) ) . '"', $output );
+		}
+		// Two more of the author's own posts are past the widget limit.
+		$this->assertStringContainsString( 'Up to 2 more changes are not shown.', $output );
+	}
+
+	public function test_author_sees_no_note_when_only_other_peoples_entries_are_hidden(): void {
+		$author_id = self::factory()->user->create( [ 'role' => 'author' ] );
+		$this->create_edited_posts_for_author( $author_id, 'other', 'own', 'other', 'other', 'own', 'other' );
+		$this->limit_widget_to_three();
+		wp_set_current_user( $author_id );
+
+		$output = $this->render_widget();
+
+		$this->assertSame( 2, substr_count( $output, 'class="activity-block"' ) );
+		$this->assertStringNotContainsString( 'revisions-digest-omitted', $output );
+	}
+
+	public function test_author_note_keeps_site_wide_omissions_as_an_upper_bound(): void {
+		$author_id = self::factory()->user->create( [ 'role' => 'author' ] );
+		// Twelve changes site-wide. The digest keeps the newest five, four of them the author's.
+		$this->create_edited_posts_for_author(
+			$author_id,
+			'own',
+			'other',
+			'own',
+			'own',
+			'own',
+			'other',
+			'other',
+			'own',
+			'other',
+			'other',
+			'other',
+			'other'
+		);
+		$this->limit_to_five();
+		$this->limit_widget_to_three();
+		wp_set_current_user( $author_id );
+
+		$output = $this->render_widget();
+
+		$this->assertSame( 3, substr_count( $output, 'class="activity-block"' ) );
+		// One of the author's own entries past the widget limit, plus the seven
+		// the digest left out. Only one of those seven is the author's, so the
+		// note must read as an upper bound, not as a count of what exists.
+		$this->assertStringContainsString( 'Up to 8 more changes are not shown.', $output );
+		$this->assertSame( 1, preg_match_all( '/class="revisions-digest-omitted">([^<]*)</', $output, $matches ) );
+		$this->assertStringStartsWith( 'Up to ', $matches[1][0] );
+	}
+
+	public function test_rest_total_for_an_author_counts_only_their_entries(): void {
+		$author_id = self::factory()->user->create( [ 'role' => 'author' ] );
+		$this->create_edited_posts_for_author( $author_id, 'other', 'own', 'other', 'own', 'own', 'own', 'own' );
+		wp_set_current_user( $author_id );
+
+		$request = new WP_REST_Request( 'GET', '/revisions-digest/v1/digest' );
+		$request->set_param( 'per_page', 3 );
+		$response = rest_do_request( $request );
+		$data     = $response->get_data();
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertCount( 3, $data['changes'] );
+		$this->assertSame( 5, $data['total'] );
+		$this->assertSame( 0, $data['omitted'] );
 	}
 }
