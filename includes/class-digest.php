@@ -1575,7 +1575,8 @@ class Digest {
 	 * Render a modified entry's diffs again, optionally side by side.
 	 *
 	 * Cached entries hold unified diffs only. The full-page screen asks for a
-	 * split view, so the diffs are rebuilt from the entry's two revisions.
+	 * split view, so the diffs are rebuilt from the entry's two revisions. A
+	 * block diff has no split layout, so content shown as one is kept as is.
 	 *
 	 * @since 1.2.0
 	 *
@@ -1607,8 +1608,12 @@ class Digest {
 		$title_diff   = $this->get_field_diff( $latest, $earliest, 'post_title' );
 		$excerpt_diff = $this->get_field_diff( $latest, $earliest, 'post_excerpt' );
 
+		$rendered = 'blocks' === ( $change['diff_format'] ?? 'lines' ) && is_string( $change['rendered'] ?? null )
+			? $change['rendered']
+			: $this->render_diff( $this->get_diff( $latest, $earliest ), $renderer );
+
 		return [
-			'rendered'         => $this->render_diff( $this->get_diff( $latest, $earliest ), $renderer ),
+			'rendered'         => $rendered,
 			'title_rendered'   => $title_diff ? $this->render_diff( $title_diff, $renderer ) : '',
 			'excerpt_rendered' => $excerpt_diff ? $this->render_diff( $excerpt_diff, $renderer ) : '',
 		];

@@ -73,7 +73,7 @@ The **Recent Changes** widget lists each changed post with a link to view it and
 
 - **Period**, **Content type** and **Author** narrow the list. The author choices are everyone with a change in the period that you can see.
 - **Group by** groups the changes by date, author or terms. Grouping by author files each change under its first named author, while the **Author** filter matches any of a change's authors, so a change filtered to one person can sit under another author's heading when several people edited it.
-- **Side by side** shows the before and after text in two columns, like the revisions screen. Turn it off for a single column. It is on by default on screens wider than 782px; narrower screens start with a single column.
+- **Side by side** shows the before and after text in two columns, like the revisions screen. Turn it off for a single column. It is on by default on screens wider than 782px; narrower screens start with a single column. A [block diff](#block-diffs) of the content stays in one column, since it describes blocks rather than lines; the title and excerpt are still split.
 - Ten changes per page, with first, previous, next and last page buttons. Change the number with the `revisions_digest_screen_per_page` filter (1 to 100).
 - The filters are kept in the URL (`period`, `content_type`, `changed_by`, `group_by`, `split`, `paged`), so a view can be bookmarked or shared, and the browser's back button steps back through them.
 - The result count and page are announced to screen readers when the results load, and focus moves to the results heading when you change page.

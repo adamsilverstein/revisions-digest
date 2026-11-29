@@ -300,10 +300,20 @@
 			status = __('Content removed in this period.', 'revisions-digest');
 		}
 
+		// A block diff has one column even when the other diffs are side by side.
+		const contentSplit = props.splitView && 'blocks' !== change.diff_format;
 		const sections = [
-			[__('Title', 'revisions-digest'), change.title_rendered],
-			[__('Excerpt', 'revisions-digest'), change.excerpt_rendered],
-			[__('Content', 'revisions-digest'), change.rendered],
+			[
+				__('Title', 'revisions-digest'),
+				change.title_rendered,
+				props.splitView,
+			],
+			[
+				__('Excerpt', 'revisions-digest'),
+				change.excerpt_rendered,
+				props.splitView,
+			],
+			[__('Content', 'revisions-digest'), change.rendered, contentSplit],
 		].filter(function (section) {
 			return !!section[1];
 		});
@@ -381,7 +391,7 @@
 						key: section[0],
 						label: section[0],
 						html: section[1],
-						splitView: props.splitView,
+						splitView: section[2],
 						level: props.level + 1,
 					});
 				})

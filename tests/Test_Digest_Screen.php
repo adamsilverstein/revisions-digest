@@ -343,6 +343,36 @@ class Test_Digest_Screen extends TestCase {
 		$this->assertMatchesRegularExpression( '#<td>&nbsp;</td><td class=\'diff-addedline\'#', $split['changes'][0]['rendered'] );
 	}
 
+	public function test_split_view_keeps_block_diffs_in_one_column(): void {
+		wp_set_current_user( self::$users['administrator'] );
+		$post = self::post_factory(
+			[
+				'post_title'    => 'Blocks',
+				'post_content'  => "<!-- wp:paragraph -->\n<p>First words here.</p>\n<!-- /wp:paragraph -->",
+				'post_modified' => gmdate( 'Y-m-d H:i:s', strtotime( '-4 days' ) ),
+			]
+		);
+		wp_save_post_revision( $post->ID );
+		wp_set_current_user( self::$users['editor'] );
+		wp_update_post(
+			[
+				'ID'           => $post->ID,
+				'post_title'   => 'Blocks, edited',
+				'post_content' => "<!-- wp:paragraph -->\n<p>Second words here.</p>\n<!-- /wp:paragraph -->",
+			]
+		);
+
+		$unified = $this->request( self::$users['editor'] )->get_data()['changes'][0];
+		$split   = $this->request( self::$users['editor'], [ 'split_view' => 'true' ] )->get_data()['changes'][0];
+
+		$this->assertSame( 'blocks', $split['diff_format'] );
+		$this->assertSame( $unified['rendered'], $split['rendered'] );
+		$this->assertStringNotContainsString( 'wp:paragraph', $split['rendered'] );
+
+		// The title has no block diff, so it is still split.
+		$this->assertMatchesRegularExpression( '#<td class=\'diff-deletedline\'>.*</td><td class=\'diff-addedline\'>#s', $split['title_rendered'] );
+	}
+
 	public function test_split_view_rejects_non_boolean(): void {
 		$this->assertSame( 400, $this->request( self::$users['editor'], [ 'split_view' => 'sideways' ] )->get_status() );
 	}
