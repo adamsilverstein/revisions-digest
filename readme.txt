@@ -76,7 +76,7 @@ Emails are sent by an hourly WP-Cron event using `wp_mail()`. Make sure WP-Cron 
 
 = A webhook is not being delivered. What should I check? =
 
-The last failed delivery for each URL is shown under the Webhooks setting on Settings > Reading. URLs that point to a local or private address, or use a port other than 80, 443 or 8080, are refused. Redirects are not followed; a redirect is reported with the address it points to. To send to a service on your own network, allow its host with the `http_request_host_is_external` filter and its port with the `http_allowed_safe_ports` filter. Both are WordPress core filters. On WordPress versions that do not block link-local addresses themselves, the plugin's own check for them is best effort.
+A delivery counts as sent only when the endpoint answers with a 2xx status. If every URL fails, the digest stays due: it is tried again on the next hourly runs, and once a day after three failed runs, until one delivery succeeds. The last failed delivery for each URL is shown under the Webhooks setting on Settings > Reading. URLs that point to a local or private address, or use a port other than 80, 443 or 8080, are refused. Redirects are not followed; a redirect is reported with the address it points to. To send to a service on your own network, allow its host with the `http_request_host_is_external` filter and its port with the `http_allowed_safe_ports` filter. Both are WordPress core filters. On WordPress versions that do not block link-local addresses themselves, the plugin's own check for them is best effort.
 
 = Can I follow only some pages? =
 
@@ -85,6 +85,10 @@ Yes. Add post IDs or term IDs to the watch list under Settings > Reading and the
 = Does the plugin send data anywhere? =
 
 Only to the webhook URLs you add yourself, and to the email addresses that subscribe. Nothing is sent by default.
+
+= What happens to my data when I delete the plugin? =
+
+Deactivating the plugin stops the scheduled emails and webhooks and keeps your settings and subscriptions. Deleting it from the Plugins screen removes everything it stored: the settings, the subscriptions, the webhook URLs and their delivery records, cached digests and the post meta it uses to track revisions. On a multisite network this is done for every site.
 
 == Screenshots ==
 

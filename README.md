@@ -242,6 +242,8 @@ $changes = \RevisionsDigest\get_digest_with_descriptions( Digest::PERIOD_WEEK, D
 2. Activate **Revisions Digest** on the **Plugins** screen.
 3. Open the dashboard to see the **Recent Changes** widget, and visit **Settings → Reading** to adjust the settings.
 
+Deactivating the plugin stops the scheduled emails and webhooks and keeps your settings and subscriptions. Deleting it from the **Plugins** screen removes everything it stored: the settings, the subscriptions, the webhook URLs and their delivery records, cached digests and the post meta it uses to track revisions. On a multisite network this is done for every site.
+
 ## Development
 
 Install the dependencies:
