@@ -239,14 +239,19 @@ function render_widget_content( array $changes ): void {
 		foreach ( $changes as $change ) {
 			echo '<div class="activity-block">';
 
+			// Null when the current user cannot edit the post.
+			$edit_url     = get_edit_post_link( $change['post_id'] );
 			$revision_url = get_change_revision_url( $change );
 
 			printf(
-				'<h3><a href="%1$s">%2$s</a> <a href="%3$s" class="revisions-digest-edit-link">%4$s</a>%5$s</h3>',
+				'<h3><a href="%1$s">%2$s</a>%3$s%4$s</h3>',
 				esc_url( get_permalink( $change['post_id'] ) ),
 				esc_html( get_the_title( $change['post_id'] ) ),
-				esc_url( get_edit_post_link( $change['post_id'] ) ),
-				esc_html__( 'Edit', 'revisions-digest' ),
+				$edit_url ? sprintf(
+					' <a href="%1$s" class="revisions-digest-edit-link">%2$s</a>',
+					esc_url( $edit_url ),
+					esc_html__( 'Edit', 'revisions-digest' )
+				) : '',
 				'' !== $revision_url ? sprintf(
 					' <a href="%1$s" class="revisions-digest-edit-link revisions-digest-revision-link">%2$s</a>',
 					esc_url( $revision_url ),

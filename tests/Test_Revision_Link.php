@@ -48,6 +48,18 @@ class Test_Revision_Link extends TestCase {
 	}
 
 	/**
+	 * Render the widget content for the current user.
+	 *
+	 * @return string The widget markup.
+	 */
+	private function render_widget(): string {
+		ob_start();
+		render_widget_content( ( new Digest() )->get_changes() );
+
+		return (string) ob_get_clean();
+	}
+
+	/**
 	 * Find the digest entry for a post.
 	 *
 	 * @param array<mixed> $changes Digest changes.
@@ -114,5 +126,27 @@ class Test_Revision_Link extends TestCase {
 		$this->assertSame( admin_url( 'revision.php?revision=' . $latest ), $entry['revision_url'] );
 
 		$wp_rest_server = null;
+	}
+
+	public function test_widget_renders_edit_link(): void {
+		$this->create_changed_page();
+
+		$this->assertStringContainsString( 'class="revisions-digest-edit-link">Edit</a>', $this->render_widget() );
+	}
+
+	/**
+	 * Authors can see the digest but cannot edit pages, so they get no Edit
+	 * link, rather than one with an empty href.
+	 */
+	public function test_widget_omits_edit_link_without_edit_permission(): void {
+		$this->create_changed_page();
+
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'author' ] ) );
+
+		$output = $this->render_widget();
+
+		$this->assertStringContainsString( 'activity-block', $output );
+		$this->assertStringNotContainsString( 'revisions-digest-edit-link', $output );
+		$this->assertStringNotContainsString( 'href=""', $output );
 	}
 }
