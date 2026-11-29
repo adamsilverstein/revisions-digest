@@ -22,6 +22,7 @@ A WordPress plugin that builds digests of content changes from post revisions. I
 For the chosen period (day, week or month) a digest lists:
 
 - **Edited content** - published posts with revisions in the period, with a diff of the title, excerpt and content between the oldest and newest revision, and the authors of the revisions made in the period. The oldest revision is the "before" side of the diff, so its author is not credited, and an entry can have no named author.
+  Changes to terms (categories, tags and other public taxonomies), the featured image and tracked custom fields are listed under "Terms, featured image and fields", eg. "Categories: added News; removed Uncategorized". See [Terms, featured image and custom fields](#terms-featured-image-and-custom-fields).
 - **New content** - posts first published in the period.
 - **Removed content** - published posts moved to the trash in the period.
 
@@ -91,7 +92,7 @@ GET /wp-json/revisions-digest/v1/digest?period=week&group_by=post&page=1&per_pag
 | `page` | 1 or higher | `1` |
 | `per_page` | 1 to 100 | `10` |
 
-The response holds `period`, `group_by`, `count` and a `changes` array. Each change has `post_id`, `post_title`, `post_url`, `edit_url`, `authors`, `time_ago`, `modified_gmt`, the rendered diffs (`rendered`, `title_rendered`, `excerpt_rendered`) and the line counts (`lines_added`, `lines_removed`). The line counts cover the content, title and excerpt diffs together, skip blank lines, and are `0` for new and removed content. `time_ago` is a translated relative time for the latest change, eg. "3 hours ago", computed for each response; it is an empty string when the date is unknown. `modified_gmt` is the date of that change in GMT, without a timezone offset (eg. `2026-11-29T15:04:05`), or `null` when unknown. `post_url` and `edit_url` are `null` when there is no URL to give, eg. for a post that no longer exists. `post_title` is the rendered title, like `title.rendered` in the core REST API: it may contain HTML entities and markup, so escape it before inserting it as HTML. Totals are in the `X-WP-Total` and `X-WP-TotalPages` headers. Requests must be authenticated as a user who can edit the digest's post types.
+The response holds `period`, `group_by`, `count` and a `changes` array. Each change has `post_id`, `post_title`, `post_url`, `edit_url`, `authors`, `time_ago`, `modified_gmt`, the rendered diffs (`rendered`, `title_rendered`, `excerpt_rendered`) the line counts (`lines_added`, `lines_removed`) and `meta_changes`, a list of term, featured image and custom field changes, each with `kind` (`terms`, `featured_image` or `meta`), `key` (taxonomy slug, `_thumbnail_id` or meta key), `label` and a translated `description`, eg. "added News; removed Events". The line counts cover the content, title and excerpt diffs together, skip blank lines, and are `0` for new and removed content. `time_ago` is a translated relative time for the latest change, eg. "3 hours ago", computed for each response; it is an empty string when the date is unknown. `modified_gmt` is the date of that change in GMT, without a timezone offset (eg. `2026-11-29T15:04:05`), or `null` when unknown. `post_url` and `edit_url` are `null` when there is no URL to give, eg. for a post that no longer exists. `post_title` is the rendered title, like `title.rendered` in the core REST API: it may contain HTML entities and markup, so escape it before inserting it as HTML. Totals are in the `X-WP-Total` and `X-WP-TotalPages` headers. Requests must be authenticated as a user who can edit the digest's post types.
 
 ### WP-CLI
 
@@ -181,6 +182,30 @@ flowchart TD
 
 The revision from just before the period is the baseline, so the diff shows everything that changed during the period and nothing older. The baseline never reaches back past the revision that was current when the post became public, and autosaves are ignored. The plugin records that moment when a post is published or has its password removed. For a post with nothing recorded, such as one published before the plugin was activated, the publish date is used instead. A post needs at least two revisions in that window to appear as an edit.
 
+### Terms, featured image and custom fields
+
+WordPress revisions only hold the title, content and excerpt. So that other changes can be shown, every revision of a post type in the digest gets a snapshot of the post's terms, featured image and tracked custom fields, stored in the revision's `_revisions_digest_snapshot` meta. The digest compares the snapshots on the oldest and newest revisions. A save that only changes a term, the featured image or a tracked field still writes a revision, so the change has an entry.
+
+- **Taxonomies:** public taxonomies with an admin UI, eg. categories and tags. Change the list with `revisions_digest_tracked_taxonomies`.
+- **Featured image:** shown by attachment title, or file name when it has none.
+- **Custom fields:** none by default, except unprotected meta registered with `revisions_enabled` (WordPress 6.4+). Protected keys, starting with an underscore, are left out unless added with `revisions_digest_tracked_meta_keys`. Values are shown to everyone who can edit the post, so do not track keys that hold secrets.
+
+```php
+add_filter( 'revisions_digest_tracked_meta_keys', function ( array $keys, string $post_type ): array {
+	if ( 'product' === $post_type ) {
+		$keys[] = 'price';
+	}
+	return $keys;
+}, 10, 2 );
+```
+
+Limits:
+
+- Only revisions saved since 1.2.0 have a snapshot. When the oldest revision in a diff has none, no term, image or field changes are listed for that entry.
+- Snapshots are taken when the revision is saved. A term or field changed without saving the post is picked up at its next save.
+- On WordPress before 6.4, core saves the revision before the block editor's terms and featured image are stored, so a snapshot can trail one save behind.
+- A renamed term or attachment is not a change to the post; names are shown as they were when each revision was saved.
+
 Digests are cached in a transient for an hour. The cache is cleared whenever a post is saved or deleted, and `wp revisions-digest flush-cache` clears it by hand.
 
 ## PHP API
@@ -228,6 +253,8 @@ $changes = \RevisionsDigest\get_digest_with_descriptions( Digest::PERIOD_WEEK, D
 | `revisions_digest_cache_ttl` | Change how long a digest is cached, in seconds. Return `0` to turn caching off. |
 | `revisions_digest_webhook_payload` | Change the JSON body sent to webhooks. |
 | `revisions_digest_pre_resolve_webhook_host` | Short-circuit the plugin's own DNS lookup when checking a webhook host. Core's URL validation still does its own lookup; if that fails for a host this filter resolved to a public address, the URL is kept as unresolved. Mostly useful in tests. |
+| `revisions_digest_tracked_taxonomies` | Change the taxonomies whose term changes are shown, per post type. Default: public taxonomies with an admin UI. |
+| `revisions_digest_tracked_meta_keys` | Change the custom fields whose changes are shown, per post type. Default: unprotected meta registered with `revisions_enabled`. |
 | `revisions_digest_view_capability` | Change the capabilities that allow seeing the widget, RSS feed and REST endpoint. Default: the `edit_posts` capability of each post type in the digest. |
 
 ## Requirements

@@ -56,6 +56,8 @@ The `RevisionsDigest\Digest` class returns the same data every channel uses, gro
 
 Pages only, by default. Choose other post types under Settings > Reading > Revisions Digest Post Types. Revisions must be enabled for a post type for its edits to appear.
 
+Changes to categories, tags and other public taxonomies and to the featured image are listed too, for edits saved since version 1.2.0. Custom fields are only listed when registered with `revisions_enabled` or added with the `revisions_digest_tracked_meta_keys` filter; fields whose key starts with an underscore are never shown unless added that way.
+
 = A page I edited is not in the digest. Why? =
 
 Digests are cached for up to an hour and refreshed when content is saved, so check the selected period first. An edit also needs revisions to compare: if revisions are disabled, or limited to a single revision with `WP_POST_REVISIONS`, there is nothing to build a diff from.
@@ -92,6 +94,10 @@ Only to the webhook URLs you add yourself, and to the email addresses that subsc
 2. The Revisions Digest settings on the Reading settings screen.
 
 == Changelog ==
+
+= 1.2.0 =
+
+* Show changes to categories, tags and other public taxonomies, the featured image and tracked custom fields, in the widget, emails and the REST API (`meta_changes`). A save that only changes these now writes a revision. Filters: `revisions_digest_tracked_taxonomies` and `revisions_digest_tracked_meta_keys`.
 
 = 1.1.0 =
 
