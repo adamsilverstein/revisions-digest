@@ -1417,7 +1417,7 @@ function get_webhook_url_status( string $url, bool $resolve = true ): string {
 
 	if ( isset( $parts['port'] ) ) {
 		/** This filter is documented in wp-includes/http.php */
-		$allowed_ports = apply_filters( 'http_allowed_safe_ports', [ 80, 443, 8080 ], $host, $url );
+		$allowed_ports = apply_filters( 'http_allowed_safe_ports', [ 80, 443, 8080 ], $host, $url ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core filter, applied so webhook checks honor core's allowlists.
 		$port_allowed  = is_array( $allowed_ports ) && in_array( $parts['port'], $allowed_ports, true );
 
 		if ( ! $port_allowed && ! ( $same_host && isset( $home['port'] ) && $home['port'] === $parts['port'] ) ) {
@@ -1441,7 +1441,7 @@ function get_webhook_url_status( string $url, bool $resolve = true ): string {
 	}
 
 	/** This filter is documented in wp-includes/http.php */
-	if ( webhook_ip_is_link_local( $ip ) && ! apply_filters( 'http_request_host_is_external', false, $host, $url ) ) {
+	if ( webhook_ip_is_link_local( $ip ) && ! apply_filters( 'http_request_host_is_external', false, $host, $url ) ) { // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core filter, applied so webhook checks honor core's allowlists.
 		return 'unsafe';
 	}
 
@@ -1496,7 +1496,7 @@ function webhook_url_is_link_local( string $url ): bool {
 	}
 
 	/** This filter is documented in wp-includes/http.php */
-	return ! apply_filters( 'http_request_host_is_external', false, $host, $url );
+	return ! apply_filters( 'http_request_host_is_external', false, $host, $url ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core filter, applied so webhook checks honor core's allowlists.
 }
 
 /**
