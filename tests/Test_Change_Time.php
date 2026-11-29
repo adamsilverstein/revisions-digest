@@ -283,6 +283,16 @@ class Test_Change_Time extends TestCase {
 		$wpdb->delete( $wpdb->posts, [ 'ID' => $page_id ] );
 		clean_post_cache( $page_id );
 
+		// The access filter drops entries for missing posts, so let this one through.
+		add_filter(
+			'map_meta_cap',
+			static function ( array $caps, string $cap, int $user_id, array $args ) use ( $page_id ): array {
+				return 'edit_post' === $cap && ( $args[0] ?? 0 ) === $page_id ? [] : $caps;
+			},
+			10,
+			4
+		);
+
 		$data = $wp_rest_server->dispatch( new WP_REST_Request( 'GET', '/revisions-digest/v1/digest' ) )->get_data();
 		$this->assertIsArray( $data );
 
