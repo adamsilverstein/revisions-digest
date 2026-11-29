@@ -235,7 +235,8 @@ final class Abilities {
 		// "My content" is always the current user's, never another user's.
 		$digest  = new Digest( $period, $group_by, null, $mine ? [ 'mine' => get_current_user_id() ] : [] );
 		$changes = Change_Formatter::format_all(
-			Change_Formatter::flatten( Digest::filter_for_user( $digest->get_changes() ) )
+			Change_Formatter::flatten( Digest::filter_for_user( $digest->get_changes() ) ),
+			$group_by
 		);
 
 		return [

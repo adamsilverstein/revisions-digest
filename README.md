@@ -33,7 +33,7 @@ Content made of blocks is compared block by block: the diff names the block that
 
 ## Who can see what
 
-The dashboard widget, email subscriptions, RSS feed and REST endpoint are limited to users who can edit one of the post types in the digest: `edit_pages` for pages, `edit_posts` for posts, and the matching capability for a custom post type. Each user then only sees changes to posts they are allowed to edit. The capabilities can be changed with the `revisions_digest_view_capability` filter, which receives the list and can return a single capability to require instead:
+The dashboard widget, Content Changes screen, email subscriptions, RSS feed and REST endpoint are limited to users who can edit one of the post types in the digest: `edit_pages` for pages, `edit_posts` for posts, and the matching capability for a custom post type. Each user then only sees changes to posts they are allowed to edit. The capabilities can be changed with the `revisions_digest_view_capability` filter, which receives the list and can return a single capability to require instead:
 
 ```php
 add_filter( 'revisions_digest_view_capability', function () {
@@ -55,16 +55,33 @@ Custom code that shows a digest to a user should pass it through `Digest::filter
 | Channel | Where | Who can use it |
 | --- | --- | --- |
 | Dashboard widget | **Dashboard → Recent Changes** | Users who can edit the digest's post types, for the posts they can edit |
+| Content Changes screen | **Dashboard → Content Changes** | Users who can edit the digest's post types, for the posts they can edit |
 | Email | Subscribe from the dashboard widget | Users who can edit the digest's post types, for the posts they can edit |
 | RSS feed | `/feed/revisions-digest/` once enabled | Logged in users who can edit the digest's post types, for the posts they can edit |
 | REST API | `GET /wp-json/revisions-digest/v1/digest` | Logged in users who can edit the digest's post types, for the posts they can edit |
 | Abilities API | `revisions-digest/get-digest`, for AI agents and MCP clients (WordPress 6.9 or later) | Logged in users who can edit the digest's post types, for the posts they can edit |
 | WP-CLI | `wp revisions-digest list` | Anyone with shell access |
 | Webhooks | JSON `POST` to the URLs you configure | Slack or any service that accepts a webhook |
+| Network dashboard widget | **Network Admin → Dashboard → Recent Changes Across the Network** (multisite) | Super admins, for the posts they can edit on each site |
 
 ### Dashboard widget
 
-The **Recent Changes** widget lists each changed post with a link to view it and a link to edit it. Edited entries show how many lines were added and removed, eg. "3 lines added 1 line removed", so the size of a change is visible before you expand the entry to see the diff. A side with no lines is left out, and new or removed content shows no counts. The **Today**, **This Week** and **This Month** buttons switch the period without reloading the page.
+The **Recent Changes** widget lists each changed post with a link to view it and a link to edit it. Edited entries show how many lines were added and removed, eg. "3 lines added 1 line removed", so the size of a change is visible before you expand the entry to see the diff. A side with no lines is left out, and new or removed content shows no counts. The **Today**, **This Week** and **This Month** buttons switch the period without reloading the page. **View all changes** opens the Content Changes screen for the period the widget shows.
+
+### Content Changes screen
+
+**Dashboard → Content Changes** shows the whole digest on one page, with room for the diffs.
+
+<img src=".wordpress-org/screenshot-3.png" alt="The Content Changes screen filtered to posts changed by one author, with a side-by-side diff of a post's title and content." width="640">
+
+- **Period**, **Content type** and **Author** narrow the list. The author choices are everyone with a change in the period that you can see.
+- **Group by** groups the changes by date, author or terms. Grouping by author files each change under its first named author, while the **Author** filter matches any of a change's authors, so a change filtered to one person can sit under another author's heading when several people edited it.
+- **Side by side** shows the before and after text in two columns, like the revisions screen. Turn it off for a single column. It is on by default on screens wider than 782px; narrower screens start with a single column. A [block diff](#block-diffs) of the content stays in one column, since it describes blocks rather than lines; the title and excerpt are still split.
+- Ten changes per page, with first, previous, next and last page buttons. Change the number with the `revisions_digest_screen_per_page` filter (1 to 100).
+- The filters are kept in the URL (`period`, `content_type`, `changed_by`, `group_by`, `split`, `paged`), so a view can be bookmarked or shared, and the browser's back button steps back through them.
+- The result count and page are announced to screen readers when the results load, and focus moves to the results heading when you change page.
+
+The screen uses the same capability check as the widget, and reads its data from the [REST API](#rest-api). It needs JavaScript.
 
 The **My content** toggle next to them limits the widget to changes other people made to posts you wrote, so you can see at a glance whether anyone touched your content. See [My content](#my-content) for what counts.
 
@@ -98,6 +115,7 @@ Enable the feed under **Settings → Reading → Revisions Digest RSS Feed**. Th
 
 ```
 GET /wp-json/revisions-digest/v1/digest?period=week&group_by=post&page=1&per_page=10
+GET /wp-json/revisions-digest/v1/digest?post_type=post&author=3&split_view=true
 ```
 
 | Parameter | Values | Default |
@@ -106,9 +124,14 @@ GET /wp-json/revisions-digest/v1/digest?period=week&group_by=post&page=1&per_pag
 | `group_by` | `post`, `date`, `user`, `taxonomy` | `post` |
 | `page` | 1 or higher | `1` |
 | `per_page` | 1 to 100 | `10` |
+| `post_type` | One or more of the digest's post types, as a list or comma-separated | all |
+| `author` | One or more user IDs; a change matches when any of its authors is listed | all |
+| `split_view` | `true` renders the diffs with before and after columns | `false` |
 | `mine` | `true` to only include changes other people made to the current user's content (see [My content](#my-content)) | `false` |
 
-The response holds `period`, `group_by`, `mine`, `count`, `total`, `omitted` and a `changes` array. `count` is the number of changes in this page of results and `total` the number across all pages. `omitted` is an upper bound on the changes left out of the digest because a query reached the `revisions_digest_max_posts` limit (see [How a digest is built](#how-a-digest-is-built)); it is counted for the whole site, not just the posts the requester can edit. Each change has `post_id`, `type` (`modified`, `added` or `removed`), `post_title`, `post_url`, `edit_url`, `authors`, `time_ago`, `modified_gmt`, the rendered diffs (`rendered`, `title_rendered`, `excerpt_rendered`), `diff_format` and the line counts (`lines_added`, `lines_removed`). `diff_format` is `blocks` when `rendered` holds a [block diff](#block-diffs) and `lines` when it holds the line diff of the raw content. Each rendered diff is a set of `<tr>` rows for a `<table class="diff">`. The line counts cover the content, title and excerpt diffs together, skip blank lines, and are `0` for new and removed content. When `diff_format` is `blocks` the content's lines are the text lines the block diff shows, not lines of the raw markup. `time_ago` is a translated relative time for the latest change, eg. "3 hours ago", computed for each response; it is an empty string when the date is unknown. `modified_gmt` is the date of that change in GMT, without a timezone offset (eg. `2026-11-29T15:04:05`), or `null` when unknown. `post_url` and `edit_url` are `null` when there is no URL to give, eg. for a post that no longer exists. `post_title` is the rendered title, like `title.rendered` in the core REST API: it may contain HTML entities and markup, so escape it before inserting it as HTML. When [AI summaries](#ai-summaries) are on, each change also has `ai_summary`: plain text, or `null` until one has been generated. Totals are in the `X-WP-Total` and `X-WP-TotalPages` headers. Requests must be authenticated as a user who can edit the digest's post types.
+The `post_type` and `author` filters apply before pagination, so `X-WP-Total` counts the matching changes. An unknown post type or a user ID below 1 is rejected with a `400` error.
+
+The response holds `period`, `group_by`, `mine`, `split_view`, `count`, `total`, `omitted`, an `authors` array and a `changes` array. `count` is the number of changes in this page of results and `total` the number across all pages, after the `post_type` and `author` filters. `omitted` is an upper bound on the changes left out of the digest because a query reached the `revisions_digest_max_posts` limit (see [How a digest is built](#how-a-digest-is-built)); it is counted for the whole site, not just the posts the requester can edit. `authors` lists everyone with a change in the period that the current user can see, before the `post_type` and `author` filters apply, as `id` and `display_name`. Each change has `post_id`, `post_title`, `post_type`, `type` (`modified`, `added` or `removed`), `post_url`, `edit_url`, `authors`, `time_ago`, `modified_gmt`, the rendered diffs (`rendered`, `title_rendered`, `excerpt_rendered`), `diff_format` and the line counts (`lines_added`, `lines_removed`). `diff_format` is `blocks` when `rendered` holds a [block diff](#block-diffs) and `lines` when it holds the line diff of the raw content. Each rendered diff is a set of `<tr>` rows for a `<table class="diff">`. With `split_view`, the title, excerpt and line-diff content rows have before and after cells; a block diff stays in one column. The line counts cover the content, title and excerpt diffs together, skip blank lines, and are `0` for new and removed content. When `diff_format` is `blocks` the content's lines are the text lines the block diff shows, not lines of the raw markup. When the results are grouped, each change also has `group`, the group key, and `group_label`, a readable name for it: a formatted date, an author's name, or the term names. `time_ago` is a translated relative time for the latest change, eg. "3 hours ago", computed for each response; it is an empty string when the date is unknown. `modified_gmt` is the date of that change in GMT, without a timezone offset (eg. `2026-11-29T15:04:05`), or `null` when unknown. `post_url` and `edit_url` are `null` when there is no URL to give, eg. for a post that no longer exists. `post_title` is the rendered title, like `title.rendered` in the core REST API: it may contain HTML entities and markup, so escape it before inserting it as HTML. When [AI summaries](#ai-summaries) are on, each change also has `ai_summary`: plain text, or `null` until one has been generated. Totals are in the `X-WP-Total` and `X-WP-TotalPages` headers. Requests must be authenticated as a user who can edit the digest's post types.
 
 ### My content
 
@@ -130,7 +153,7 @@ On WordPress 6.9 or later the digest is registered with the [Abilities API](http
 | `group_by` | `post`, `date`, `user`, `taxonomy` | `post` |
 | `mine` | `true` to only include changes other people made to the current user's content (see [My content](#my-content)) | `false` |
 
-The output has the same `period`, `group_by`, `mine`, `count`, `total`, `omitted` and `changes` as the REST response, and each change has the same fields, built by the same code. There is no paging, so `total` always equals `count`. Each digest query is still limited by `revisions_digest_max_posts` (see [How a digest is built](#how-a-digest-is-built)), and `omitted` is the upper bound on the changes left out because of it, so a client can tell when the results were cut. The permission check is the same as the REST endpoint's, and changes are limited to posts the current user can edit.
+The output has the same `period`, `group_by`, `mine`, `count`, `total`, `omitted` and `changes` as the REST response, and each change has the same fields, built by the same code. The REST response's `split_view` and `authors`, which the Content Changes screen uses, are not part of it. There is no paging, so `total` always equals `count`. Each digest query is still limited by `revisions_digest_max_posts` (see [How a digest is built](#how-a-digest-is-built)), and `omitted` is the upper bound on the changes left out because of it, so a client can tell when the results were cut. The permission check is the same as the REST endpoint's, and changes are limited to posts the current user can edit.
 
 The ability is marked read-only and public. With the [MCP adapter](https://github.com/WordPress/mcp-adapter) active, it is listed on the adapter's default MCP server, so MCP clients connected to the site can call it. It is also shown in the REST API:
 
@@ -157,9 +180,30 @@ wp revisions-digest list --period=month --group-by=user --format=json
 
 # Clear all cached digests
 wp revisions-digest flush-cache
+
+# Multisite: list changes across the most recently updated sites
+wp revisions-digest network --max-sites=50 --format=json
 ```
 
 `--format` accepts `table`, `json`, `csv`, `yaml` and `count`.
+
+### Multisite
+
+Each site of a network keeps its own digest, widget, subscriptions and settings. When the plugin is network activated, the network admin dashboard also gets a **Recent Changes Across the Network** widget that lists each site's recent changes, grouped by site, with links to each post's edit screen and to the site's dashboard for the full digest.
+
+A site's digest is never built from the network admin. `switch_to_blog()` does not load a site's own plugins and theme, so post types and `revisions_digest_*` filters they add would be missing and the digest would not match the site's own. Instead:
+
+- Each site builds its digest itself, in a single WP-Cron event on that site (`revisions_digest_build_network_summary`), using its own period, post types, watch list and filters. It is the same cached digest the site's dashboard widget shows.
+- The network widget only reads those cached digests. A site with no current cached digest shows "Building this site's digest..." with a link to its dashboard, the event is scheduled on the site, and the site's cron runner is started (`revisions_digest_network_spawn_cron`, off when `DISABLE_WP_CRON` is set). The widget checks back every few seconds for about a minute.
+- Changes to post types that are only registered by the site's own plugins or theme are left out of the network view, because their edit permissions can't be checked from the network admin. They still appear on the site's own dashboard.
+
+Networks can have thousands of sites, so the widget is built to stay cheap:
+
+- It only looks at the 20 most recently updated active sites with an update in the last month (`revisions_digest_network_max_sites`). Archived, spam and deleted sites are skipped. Core moves a site's `last_updated` date whenever published content of a public post type is saved, published or unpublished.
+- Reading a site's summary is two option reads and one transient read while switched to it. Nothing is diffed in the network admin.
+- Entries are limited to posts the viewer can edit on each site, and up to 5 are listed per site (`revisions_digest_network_entries_per_site`).
+
+The widget needs `manage_network` (`revisions_digest_network_capability`). Network email subscriptions are not supported yet.
 
 ### Webhooks
 
@@ -400,7 +444,14 @@ $changes = \RevisionsDigest\get_digest_with_descriptions( Digest::PERIOD_WEEK, D
 | `revisions_digest_ai_summary` | Supply the [AI summary](#ai-summaries) of a change from any model. Return a string, or `null` to use the WordPress AI client. |
 | `revisions_digest_ai_summaries_per_run` | How many summaries one cron run may request. Default `5`. |
 | `revisions_digest_ai_summary_max_chars` | The most characters of title and changed text sent for one summary. Default `6000`. |
-| `revisions_digest_view_capability` | Change the capabilities that allow seeing the widget, RSS feed and REST endpoint. Default: the `edit_posts` capability of each post type in the digest. |
+| `revisions_digest_view_capability` | Change the capabilities that allow seeing the widget, Content Changes screen, RSS feed and REST endpoint. Default: the `edit_posts` capability of each post type in the digest. |
+| `revisions_digest_screen_per_page` | Change the number of changes per page on the Content Changes screen. Default `10`, between 1 and 100. |
+| `revisions_digest_network_enabled` | Turn the network digest on or off. Default: on when the plugin is network activated. |
+| `revisions_digest_network_capability` | Change the capability needed for the network widget. Default: `manage_network`. |
+| `revisions_digest_network_max_sites` | Change how many of the most recently updated sites the network digest covers. Default: 20. |
+| `revisions_digest_network_entries_per_site` | Change how many changes the network widget lists per site. Default: 5. |
+| `revisions_digest_network_site_query_args` | Change the `get_sites()` arguments that pick the sites in the network digest. |
+| `revisions_digest_network_spawn_cron` | Whether to start a site's cron runner after asking it to build its digest for the network view. Default: true unless `DISABLE_WP_CRON` is set. |
 
 ## Requirements
 
@@ -447,6 +498,12 @@ Then run the tests:
 
 ```bash
 ./vendor/bin/phpunit
+```
+
+The network digest tests are in the `ms-required` group and are skipped unless the suite runs as multisite:
+
+```bash
+WP_MULTISITE=1 ./vendor/bin/phpunit
 ```
 
 ### Building the plugin zip

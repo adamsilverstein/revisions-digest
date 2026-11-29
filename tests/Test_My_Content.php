@@ -306,6 +306,7 @@ class Test_My_Content extends TestCase {
 
 		$this->assertTrue( $result['mine'] );
 		$this->assertSame( [ $mine ], wp_list_pluck( $result['changes'], 'post_id' ) );
+		unset( $rest['split_view'], $rest['authors'] );
 		$this->assertSame( $rest, $result );
 	}
 
