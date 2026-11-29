@@ -85,6 +85,40 @@ class Test_First_Edit extends TestCase {
 		$this->assertSame( 'Orders ship within a week.', $revisions[0]->post_content );
 	}
 
+	public function test_baseline_revision_keeps_the_revisioned_meta_from_before_the_edit(): void {
+		if ( ! function_exists( 'wp_post_revision_meta_keys' ) ) {
+			$this->markTestSkipped( 'Revisioned meta needs WordPress 6.4.' );
+		}
+
+		register_post_meta(
+			'page',
+			'subtitle',
+			[
+				'single'            => true,
+				'type'              => 'string',
+				'revisions_enabled' => true,
+			]
+		);
+		$page = $this->old_page();
+		update_post_meta( $page->ID, 'subtitle', 'OLD' );
+
+		wp_update_post(
+			[
+				'ID'           => $page->ID,
+				'post_content' => 'Changed.',
+				'meta_input'   => [ 'subtitle' => 'NEW' ],
+			]
+		);
+		unregister_post_meta( 'page', 'subtitle' );
+
+		$revisions = array_values( wp_get_post_revisions( $page->ID, [ 'order' => 'ASC' ] ) );
+
+		$this->assertCount( 2, $revisions );
+		$this->assertSame( 'Orders ship within a week.', $revisions[0]->post_content );
+		$this->assertSame( 'OLD', get_metadata( 'post', $revisions[0]->ID, 'subtitle', true ), 'The baseline holds the meta that went with its content.' );
+		$this->assertSame( 'NEW', get_metadata( 'post', $revisions[1]->ID, 'subtitle', true ) );
+	}
+
 	public function test_title_and_excerpt_only_first_edit_is_in_the_digest(): void {
 		$page = $this->old_page( [ 'post_title' => 'Team Handbook' ] );
 

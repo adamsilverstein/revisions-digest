@@ -824,20 +824,22 @@ class Digest {
 	 * WordPress writes no revision when a post is created already published,
 	 * as WP-CLI, the REST API and importers do, so the first edit would leave
 	 * a single revision with nothing to diff against and be missing from the
-	 * digest. Runs before core saves the revision for the edit.
+	 * digest. Runs on pre_post_update, while the post, its terms and its meta
+	 * still hold the published state, so revisioned meta copied onto the
+	 * baseline matches its content.
 	 *
 	 * The arguments are checked rather than typed because other code fires
-	 * post_updated too, not always with what core passes.
+	 * pre_post_update too, not always with what core passes.
 	 *
 	 * @since 1.1.0
 	 *
-	 * @param mixed $post_id     The post ID. The ID of `$post_after` is used.
-	 * @param mixed $post_after  The post after the update.
-	 * @param mixed $post_before The post before the update.
+	 * @param mixed $post_id The post ID.
+	 * @param mixed $data    The slashed post data about to be saved.
 	 * @return void
 	 */
-	public static function save_baseline_revision( $post_id, $post_after, $post_before ): void {
-		if ( ! $post_after instanceof WP_Post || ! $post_before instanceof WP_Post || $post_after->ID !== $post_before->ID ) {
+	public static function save_baseline_revision( $post_id, $data ): void {
+		$post_before = is_numeric( $post_id ) ? get_post( (int) $post_id ) : null;
+		if ( ! $post_before instanceof WP_Post || ! is_array( $data ) ) {
 			return;
 		}
 
@@ -854,7 +856,11 @@ class Digest {
 		}
 
 		// Core saves no revision for this update either, so neither is needed.
-		if ( self::revision_matches_post( $post_before, $post_after ) ) {
+		$fields = [];
+		foreach ( [ 'post_title', 'post_content', 'post_excerpt' ] as $field ) {
+			$fields[ $field ] = isset( $data[ $field ] ) && is_string( $data[ $field ] ) ? wp_unslash( $data[ $field ] ) : $post_before->$field;
+		}
+		if ( self::revision_matches_post( $post_before, new WP_Post( (object) array_merge( $post_before->to_array(), $fields ) ) ) ) {
 			return;
 		}
 
