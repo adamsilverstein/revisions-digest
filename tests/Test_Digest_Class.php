@@ -649,12 +649,12 @@ class Test_Digest_Class extends TestCase {
 	}
 
 	/**
-	 * Without a revision from before the period, every revision is an edit made
-	 * in the period and its author is credited.
+	 * The earliest revision is the "before" side of the diff even when it falls
+	 * in the period, so its author's change is not shown and is not credited.
 	 *
 	 * @group digest
 	 */
-	public function test_earliest_revision_author_is_credited_when_in_period(): void {
+	public function test_in_period_baseline_revision_author_is_not_credited(): void {
 		global $wpdb;
 
 		$bob = self::factory()->user->create( [ 'display_name' => 'Bob Earlier' ] );
@@ -680,7 +680,7 @@ class Test_Digest_Class extends TestCase {
 		$changes = ( new Digest( Digest::PERIOD_WEEK ) )->get_changes();
 
 		$this->assertCount( 1, $changes );
-		$this->assertSame( [ $ada, $bob ], $changes[0]['authors'] );
+		$this->assertSame( [ $ada ], $changes[0]['authors'] );
 	}
 
 	/**
