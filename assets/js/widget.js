@@ -186,7 +186,7 @@
 								added,
 								'revisions-digest'
 							),
-							added.toLocaleString()
+							formatNumber(added)
 						)
 					) +
 					'</span> ';
@@ -201,7 +201,7 @@
 								removed,
 								'revisions-digest'
 							),
-							removed.toLocaleString()
+							formatNumber(removed)
 						)
 					) +
 					'</span>';
@@ -242,6 +242,22 @@
 		});
 
 		resultsContainer.innerHTML = html;
+	}
+
+	/**
+	 * Format a number for the admin locale, to match number_format_i18n().
+	 *
+	 * @param {number} number Number to format.
+	 * @return {string} Formatted number.
+	 */
+	function formatNumber(number) {
+		try {
+			return number.toLocaleString(
+				document.documentElement.lang || undefined
+			);
+		} catch (e) {
+			return String(number);
+		}
 	}
 
 	/**
