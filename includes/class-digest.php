@@ -857,8 +857,8 @@ class Digest {
 		// Credit the baseline to whoever wrote the post, not the current editor.
 		$author     = (int) $post_before->post_author;
 		$parent     = $post_before->ID;
-		$set_author = static function ( array $data ) use ( $author, $parent ): array {
-			if ( 'revision' === $data['post_type'] && $parent === (int) $data['post_parent'] ) {
+		$set_author = static function ( $data ) use ( $author, $parent ) {
+			if ( is_array( $data ) && 'revision' === ( $data['post_type'] ?? '' ) && isset( $data['post_parent'] ) && is_numeric( $data['post_parent'] ) && $parent === (int) $data['post_parent'] ) {
 				$data['post_author'] = $author;
 			}
 
