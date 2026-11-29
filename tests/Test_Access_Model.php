@@ -18,7 +18,7 @@ class Test_Access_Model extends TestCase {
 	 *
 	 * @var array<string, int>
 	 */
-	private static $users = [];
+	private static array $users = [];
 
 	public static function wpSetUpBeforeClass( \WP_UnitTest_Factory $factory ): void {
 		foreach ( [ 'administrator', 'editor', 'author', 'contributor', 'subscriber' ] as $role ) {
