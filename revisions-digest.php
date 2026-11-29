@@ -1785,6 +1785,21 @@ function claim_test_email_slot( string $subscription_id, int $user_id ): int {
 }
 
 /**
+ * Give back a test email slot taken with claim_test_email_slot().
+ *
+ * @since 1.0.0
+ *
+ * @param string $subscription_id The subscription ID.
+ * @param int    $user_id         The ID of the user sending the test.
+ * @return void
+ */
+function release_test_email_slot( string $subscription_id, int $user_id ): void {
+	foreach ( get_test_email_lock_keys( $subscription_id, $user_id ) as $key ) {
+		release_expiring_lock( $key );
+	}
+}
+
+/**
  * AJAX handler for sending a test email.
  */
 add_action(
@@ -1826,6 +1841,9 @@ add_action(
 		if ( $sent ) {
 			wp_send_json_success( [ 'message' => __( 'Test email sent successfully.', 'revisions-digest' ) ] );
 		}
+
+		// Nothing was sent, so do not make the user wait before trying again.
+		release_test_email_slot( $id, get_current_user_id() );
 
 		wp_send_json_error( [ 'message' => __( 'Failed to send test email.', 'revisions-digest' ) ] );
 	}

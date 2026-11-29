@@ -604,4 +604,21 @@ class Test_Subscription_Security extends TestCase {
 		$this->assertGreaterThan( 0, \RevisionsDigest\claim_test_email_slot( $first, $admin->ID ) );
 		$this->assertSame( 0, \RevisionsDigest\claim_test_email_slot( $other, $admin->ID ) );
 	}
+
+	public function test_failed_test_email_does_not_start_the_wait(): void {
+		$user = $this->act_as( 'contributor' );
+		$id   = $this->seed_subscription( $user->ID, $user->user_email );
+
+		// Make the first send fail.
+		add_filter( 'pre_wp_mail', '__return_false' );
+		$failed = $this->do_ajax( 'revisions_digest_send_test_email', [ 'id' => $id ] );
+		remove_filter( 'pre_wp_mail', '__return_false' );
+
+		$this->assertFalse( $failed['success'] );
+
+		$retry = $this->do_ajax( 'revisions_digest_send_test_email', [ 'id' => $id ] );
+
+		$this->assertTrue( $retry['success'] );
+		$this->assertSame( [ $user->user_email ], $this->get_mail_recipients() );
+	}
 }
