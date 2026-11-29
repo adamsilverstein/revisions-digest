@@ -917,7 +917,7 @@ function sync_user_subscription_addresses( int $user_id ): void {
 	}
 
 	if ( $changed ) {
-		update_option( 'revisions_digest_subscriptions', $subscriptions );
+		update_option( 'revisions_digest_subscriptions', $subscriptions, false );
 	}
 }
 add_action( 'profile_update', __NAMESPACE__ . '\sync_user_subscription_addresses' );
