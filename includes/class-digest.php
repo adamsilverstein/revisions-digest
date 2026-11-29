@@ -248,10 +248,14 @@ class Digest {
 		}
 
 		// Most recently changed content first, whatever the type of change.
+		// Changes made at the same moment fall back to the newest post ID, so
+		// the order does not depend on the sort being stable.
 		usort(
 			$changes,
 			static function ( array $a, array $b ): int {
-				return strcmp( self::get_change_modified( $b ), self::get_change_modified( $a ) );
+				$by_date = strcmp( self::get_change_modified( $b ), self::get_change_modified( $a ) );
+
+				return 0 !== $by_date ? $by_date : $b['post_id'] <=> $a['post_id'];
 			}
 		);
 
@@ -260,6 +264,8 @@ class Digest {
 
 	/**
 	 * Get the GMT modified date of a change, used for ordering.
+	 *
+	 * @since 1.1.0
 	 *
 	 * @param array<mixed> $change A change entry.
 	 * @return string MySQL datetime, or an empty string when unknown.
