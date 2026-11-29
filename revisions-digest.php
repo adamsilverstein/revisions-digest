@@ -213,8 +213,9 @@ function widget( $no_idea, array $meta_box ): void {
 /**
  * Get the GMT date of the latest change in a digest entry.
  *
- * Modified entries use the latest revision in the period. Added and removed
- * entries use the post itself, so they report when it was last saved or trashed.
+ * Modified entries use the latest revision in the period. Removed entries use
+ * the post's modified date, which is when it was trashed. Added entries use the
+ * publish date, because publishing a scheduled post leaves its modified date alone.
  *
  * @since 1.1.0
  *
@@ -224,11 +225,13 @@ function widget( $no_idea, array $meta_box ): void {
 function get_change_modified_gmt( array $change ): string {
 	$latest = $change['latest'] ?? null;
 
-	if ( ! $latest instanceof \WP_Post || '0000-00-00 00:00:00' === $latest->post_modified_gmt ) {
+	if ( ! $latest instanceof \WP_Post ) {
 		return '';
 	}
 
-	return $latest->post_modified_gmt;
+	$date = 'added' === ( $change['type'] ?? '' ) ? $latest->post_date_gmt : $latest->post_modified_gmt;
+
+	return '0000-00-00 00:00:00' === $date ? '' : $date;
 }
 
 /**

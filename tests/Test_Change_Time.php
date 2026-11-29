@@ -116,7 +116,7 @@ class Test_Change_Time extends TestCase {
 		$this->assertSame( '1 second ago', get_change_time_ago( [ 'latest' => $post ] ) );
 	}
 
-	public function test_added_entry_uses_post_modified_date(): void {
+	public function test_added_entry_uses_publish_date(): void {
 		$two_days_ago = gmdate( 'Y-m-d H:i:s', strtotime( '-2 days' ) );
 		$page         = self::post_factory(
 			[
@@ -131,6 +131,45 @@ class Test_Change_Time extends TestCase {
 		$this->assertSame( 'added', $entry['type'] );
 		$this->assertSame( $two_days_ago, get_change_modified_gmt( $entry ) );
 		$this->assertSame( '2 days ago', get_change_time_ago( $entry ) );
+	}
+
+	/**
+	 * Publishing a scheduled post does not touch its modified date, so the
+	 * time must come from the publish date.
+	 */
+	public function test_added_entry_uses_publish_date_for_a_scheduled_post(): void {
+		global $wpdb;
+
+		$page = self::post_factory(
+			[
+				'post_status' => 'future',
+				'post_date'   => gmdate( 'Y-m-d H:i:s', strtotime( '+1 day' ) ),
+			]
+		);
+
+		// Written a month ago, scheduled to go live an hour ago.
+		$published = gmdate( 'Y-m-d H:i:s', strtotime( '-1 hour' ) );
+		$written   = gmdate( 'Y-m-d H:i:s', strtotime( '-1 month' ) );
+		$wpdb->update(
+			$wpdb->posts,
+			[
+				'post_date'         => $published,
+				'post_date_gmt'     => $published,
+				'post_modified'     => $written,
+				'post_modified_gmt' => $written,
+			],
+			[ 'ID' => $page->ID ]
+		);
+		clean_post_cache( $page->ID );
+		wp_publish_post( $page->ID );
+		Digest::flush_cache();
+
+		$entry = $this->entry_for( ( new Digest() )->get_changes(), $page->ID );
+
+		$this->assertNotNull( $entry );
+		$this->assertSame( 'added', $entry['type'] );
+		$this->assertSame( $published, get_change_modified_gmt( $entry ) );
+		$this->assertSame( '1 hour ago', get_change_time_ago( $entry ) );
 	}
 
 	public function test_removed_entry_uses_trash_date(): void {
