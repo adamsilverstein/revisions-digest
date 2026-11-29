@@ -33,6 +33,8 @@ declare( strict_types=1 );
 
 namespace RevisionsDigest;
 
+defined( 'ABSPATH' ) || exit;
+
 use WP_Query;
 use WP_Post;
 use WP_Error;

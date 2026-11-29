@@ -163,4 +163,45 @@ class Test_Hardening extends TestCase {
 		$this->assertWPError( $responses[0] );
 		$this->assertSame( 'A valid URL was not provided.', $responses[0]->get_error_message() );
 	}
+
+	/**
+	 * @dataProvider data_shipped_php_files
+	 */
+	public function test_shipped_php_file_exits_when_loaded_directly( string $file ): void {
+		$path = dirname( __DIR__ ) . '/' . $file;
+
+		$this->assertFileExists( $path );
+
+		$output = [];
+		$status = 1;
+		exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $path ) . ' 2>&1', $output, $status );
+
+		$this->assertSame( 0, $status, implode( "\n", $output ) );
+		$this->assertSame( [], $output );
+	}
+
+	/**
+	 * @return array<string, array{0: string}>
+	 */
+	public function data_shipped_php_files(): array {
+		$root  = dirname( __DIR__ );
+		$files = array_merge(
+			(array) glob( $root . '/*.php' ),
+			(array) glob( $root . '/includes/*.php' )
+		);
+
+		$data = [];
+		foreach ( $files as $file ) {
+			$relative = ltrim( str_replace( $root, '', (string) $file ), '/' );
+
+			// Development-only, excluded from the release by .distignore.
+			if ( 'phpstan-bootstrap.php' === $relative ) {
+				continue;
+			}
+
+			$data[ $relative ] = [ $relative ];
+		}
+
+		return $data;
+	}
 }
