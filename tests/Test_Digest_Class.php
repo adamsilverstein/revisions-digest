@@ -662,6 +662,7 @@ class Test_Digest_Class extends TestCase {
 			'a week'           => [ '-8 days', '1 week ago' ],
 			'weeks round down' => [ '-13 days', '1 week ago' ],
 			'over 2 weeks'     => [ '-15 days', '2 weeks ago' ],
+			'nearly a month'   => [ '-29 days', '4 weeks ago' ],
 		];
 	}
 

@@ -1308,14 +1308,13 @@ class Digest {
 			return _x( 'Someone', 'unknown author of a change', 'revisions-digest' );
 		}
 
-		$list = wp_sprintf( '%l', $authors );
-
 		if ( $and_others ) {
-			/* translators: %s: Author name or list of names. Used as the subject of a sentence when other authors of the change are unknown, eg. "Ada and others made small changes today". */
-			return sprintf( __( '%s and others', 'revisions-digest' ), $list );
+			// Added as the last list item, so three names read "Ada, Grace, Lin, and others".
+			/* translators: Last item in a list of author names when other authors of the change are unknown, eg. "Ada and others made small changes today". */
+			$authors[] = _x( 'others', 'unknown authors', 'revisions-digest' );
 		}
 
-		return $list;
+		return wp_sprintf( '%l', $authors );
 	}
 
 	/**
