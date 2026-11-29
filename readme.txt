@@ -23,12 +23,14 @@ For the chosen period (day, week or month) a digest lists:
 = Ways to read a digest =
 
 * **Dashboard widget** - a Recent Changes widget with expandable diffs, the number of lines added and removed for each edit, and Today, This Week and This Month views, for users who can edit the content in the digest.
+* **Content Changes screen** - the whole digest under Dashboard > Content Changes, with side-by-side diffs, filters for period, content type and author, grouping by date, author or terms, and pagination.
 * **Email** - subscribe to a daily, weekly or monthly email from the widget, for all tracked content or only some content types, authors, posts or terms. Every email has an unsubscribe link.
 * **RSS feed** - an optional feed for logged in users who can edit the content in the digest.
 * **REST API** - `GET /wp-json/revisions-digest/v1/digest` for users who can edit the content in the digest.
 * **Abilities API** - a `revisions-digest/get-digest` ability on WordPress 6.9 or later, so AI agents and MCP clients can ask what changed, for users who can edit the content in the digest.
 * **WP-CLI** - `wp revisions-digest list` with table, JSON, CSV and YAML output.
 * **Webhooks** - a JSON summary POSTed to the URLs you choose once per period. It works with Slack incoming webhooks as is.
+* **Network dashboard** - on multisite, a widget on the network admin dashboard lists recent changes across the most recently updated sites.
 
 = Settings =
 
@@ -98,6 +100,10 @@ Yes. Add post IDs or term IDs to the watch list under Settings > Reading and the
 
 Yes. When adding or editing a subscription in the widget, open "Limit what this subscription includes" and pick content types, authors, or post and term IDs to watch. Parts left empty use the site-wide settings. A subscription can only narrow the content types set under Settings > Reading, and still only includes posts its owner can edit.
 
+= Does it work on multisite? =
+
+Yes. Each site has its own digest, settings and subscriptions. When the plugin is network activated, super admins also get a Recent Changes Across the Network widget on the network admin dashboard. It covers the 20 most recently updated sites and only reads the digest each site has cached for itself, so it stays fast on large networks. A site without a cached digest is asked to build one in the background and shows up once it is ready. Content types that only one site's plugins or theme register are shown on that site's dashboard, not in the network widget. `wp revisions-digest network` lists the same changes from the command line. Network email subscriptions are not available yet.
+
 = Does the plugin send data anywhere? =
 
 Only to the webhook URLs you add yourself, to the email addresses that subscribe, and, if an administrator turns on AI summaries, to the site's AI provider. Nothing is sent by default.
@@ -112,11 +118,15 @@ For each edited, published post without a password, the title and the changed li
 
 1. The Recent Changes dashboard widget, with diffs for edited pages and the email subscription form.
 2. The Revisions Digest settings on the Reading settings screen.
+3. The Content Changes screen, filtered to the posts one author changed, with a side-by-side diff.
 
 == Changelog ==
 
 = 1.2.0 =
 
+* Add a network-wide digest for multisite: a Recent Changes Across the Network widget on the network admin dashboard and a `wp revisions-digest network` command.
+* New Content Changes screen under Dashboard, with side-by-side diffs, filters for period, content type and author, grouping and pagination. The dashboard widget links to it.
+* REST API: new `post_type`, `author` and `split_view` parameters, and `post_type` and `group_label` fields on each change.
 * Add optional AI summaries of each edited post, from the WordPress AI client or the `revisions_digest_ai_summary` filter. Off by default.
 * Each email subscription can choose its own scope: content types, authors, and watched posts and terms. Subscriptions with no scope keep using the site-wide settings.
 * Show block-aware diffs: changed text without block markup, attribute changes in words, and added, removed and moved blocks. Classic content keeps the line diff. Turn it off with the `revisions_digest_block_diffs` filter.
