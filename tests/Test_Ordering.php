@@ -230,6 +230,23 @@ class Test_Ordering extends TestCase {
 		$this->assertSame( 'modified', $changes[0]['type'] );
 	}
 
+	public function test_query_limit_keeps_newest_post_ids_when_modified_dates_tie(): void {
+		// More pages changed in the same second than a single query page returns.
+		$per_page  = (int) get_option( 'posts_per_page' );
+		$timestamp = strtotime( '-1 hour' );
+		$ids       = [];
+		for ( $i = 0; $i < $per_page + 3; $i++ ) {
+			$ids[] = $this->create_edited_page( strtotime( '-1 month' ), $timestamp );
+		}
+
+		$changes = ( new Digest() )->get_changes();
+
+		$this->assertSame(
+			array_slice( array_reverse( $ids ), 0, $per_page ),
+			wp_list_pluck( $changes, 'post_id' )
+		);
+	}
+
 	public function test_grouped_by_date_lists_most_recent_group_first(): void {
 		$this->create_mixed_changes();
 
