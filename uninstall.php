@@ -44,20 +44,21 @@ function uninstall_site(): void {
 	wp_clear_scheduled_hook( 'revisions_digest_send_emails' );
 
 	// Cached digests are keyed by a hash, so they can only be found by prefix.
-	// With an external object cache they are not in the database and expire
-	// on their own within the cache lifetime.
-	if ( ! wp_using_ext_object_cache() ) {
+	// Their rows are deleted directly: with an external object cache the
+	// transient API no longer reaches rows written before the cache was
+	// enabled. Digests held in that cache expire within the cache lifetime.
+	foreach ( [ '_transient_revisions_digest_', '_transient_timeout_revisions_digest_' ] as $prefix ) {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$transients = $wpdb->get_col(
+		$rows = $wpdb->get_col(
 			$wpdb->prepare(
 				"SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s",
-				$wpdb->esc_like( '_transient_revisions_digest_' ) . '%'
+				$wpdb->esc_like( $prefix ) . '%'
 			)
 		);
 
-		foreach ( $transients as $transient ) {
-			if ( is_string( $transient ) ) {
-				delete_transient( substr( $transient, strlen( '_transient_' ) ) );
+		foreach ( $rows as $row ) {
+			if ( is_string( $row ) ) {
+				delete_option( $row );
 			}
 		}
 	}
