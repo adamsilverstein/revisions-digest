@@ -750,7 +750,7 @@ class Digest {
 
 		$author_list = $this->get_author_list( $authors );
 		$latest      = $change['latest'] ?? null;
-		$time_desc   = $this->get_time_description( $latest instanceof WP_Post ? $latest->post_modified : '' );
+		$time_desc   = $this->get_time_description( $latest instanceof WP_Post ? $this->get_modified_timestamp( $latest ) : null );
 		$type        = $change['type'] ?? 'modified';
 		$title       = $latest instanceof WP_Post ? $latest->post_title : '';
 
@@ -800,15 +800,34 @@ class Digest {
 	}
 
 	/**
+	 * Get the Unix timestamp a post or revision was last modified at.
+	 *
+	 * Reads the GMT date, so the result does not shift with the site timezone.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param WP_Post $post The post or revision.
+	 * @return int|null The timestamp, or null when the post has no usable date.
+	 */
+	private function get_modified_timestamp( WP_Post $post ): ?int {
+		$datetime = get_post_datetime( $post, 'modified', 'gmt' );
+
+		// The GMT date can be empty, the site-time one is still set then.
+		if ( ! $datetime ) {
+			$datetime = get_post_datetime( $post, 'modified' );
+		}
+
+		return $datetime ? $datetime->getTimestamp() : null;
+	}
+
+	/**
 	 * Get time description for a change
 	 *
-	 * @param string $modified_time Modified time.
+	 * @param int|null $modified Unix timestamp of the change, or null when unknown.
 	 * @return string Time description.
 	 */
-	private function get_time_description( string $modified_time ): string {
-		$modified = strtotime( $modified_time );
-
-		if ( false === $modified ) {
+	private function get_time_description( ?int $modified ): string {
+		if ( null === $modified ) {
 			return _x( 'recently', 'when a change was made', 'revisions-digest' );
 		}
 

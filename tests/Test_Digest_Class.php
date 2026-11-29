@@ -674,6 +674,37 @@ class Test_Digest_Class extends TestCase {
 	}
 
 	/**
+	 * The age of a change does not shift with the site timezone.
+	 *
+	 * @group digest
+	 */
+	public function test_description_age_ignores_site_timezone(): void {
+		global $wpdb;
+
+		update_option( 'timezone_string', 'America/Los_Angeles' );
+
+		wp_set_current_user( self::factory()->user->create( [ 'display_name' => 'Ada Editor' ] ) );
+		$modified = (int) strtotime( '-20 hours' );
+		$page     = $this->create_page_with_revisions( 'Old text', 'New text', strtotime( '-10 days' ), $modified );
+
+		// Store the site-time date the way WordPress does, hours behind GMT.
+		// Read as GMT it would be more than a day old.
+		$revisions = wp_get_post_revisions( $page->ID );
+		$newest    = reset( $revisions );
+		$this->assertInstanceOf( \WP_Post::class, $newest );
+		foreach ( [ $page->ID, $newest->ID ] as $post_id ) {
+			$wpdb->update( $wpdb->posts, [ 'post_modified' => wp_date( 'Y-m-d H:i:s', $modified ) ], [ 'ID' => $post_id ] );
+			clean_post_cache( $post_id );
+		}
+		Digest::flush_cache();
+
+		$grouped = ( new Digest( Digest::PERIOD_WEEK ) )->get_grouped_changes();
+
+		$this->assertCount( 1, $grouped );
+		$this->assertSame( 'Ada Editor made small changes today', reset( $grouped )['description'] );
+	}
+
+	/**
 	 * Added and removed entries are described with their title.
 	 *
 	 * @group digest
