@@ -2298,11 +2298,14 @@ add_action(
 	function (): void {
 		check_ajax_referer( 'revisions_digest_subscription', 'nonce' );
 
-		if ( ! current_user_can_view_digest() ) {
+		$id = isset( $_POST['id'] ) ? sanitize_text_field( wp_unslash( $_POST['id'] ) ) : '';
+
+		// Owners can always remove their own subscription, even once they can no longer view the digest.
+		$is_owner = get_subscription_owner_id( get_subscription( $id ) ) === get_current_user_id();
+
+		if ( ! $is_owner && ! current_user_can_view_digest() ) {
 			wp_send_json_error( [ 'message' => __( 'Permission denied.', 'revisions-digest' ) ] );
 		}
-
-		$id = isset( $_POST['id'] ) ? sanitize_text_field( wp_unslash( $_POST['id'] ) ) : '';
 
 		// Verify subscription ownership.
 		verify_subscription_ownership( $id );

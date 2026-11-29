@@ -1167,7 +1167,6 @@ class Test_Subscription_Security extends TestCase {
 				'frequency' => 'monthly',
 			],
 			'revisions_digest_send_test_email'     => [ 'id' => $id ],
-			'revisions_digest_delete_subscription' => [ 'id' => $id ],
 		];
 
 		foreach ( $requests as $action => $post ) {
@@ -1305,5 +1304,58 @@ class Test_Subscription_Security extends TestCase {
 			'weekly'  => [ 'weekly', 3 * WEEK_IN_SECONDS ],
 			'monthly' => [ 'monthly', 3 * MONTH_IN_SECONDS ],
 		];
+	}
+
+	public function test_owner_who_cannot_view_the_digest_can_still_delete_their_subscription(): void {
+		// The default digest covers pages, which a contributor cannot edit.
+		$user = $this->act_as( 'contributor' );
+		$id   = $this->seed_subscription( $user->ID, $user->user_email );
+
+		$response = $this->do_ajax( 'revisions_digest_delete_subscription', [ 'id' => $id ] );
+
+		$this->assertTrue( $response['success'] );
+		$this->assertNull( \RevisionsDigest\get_subscription( $id ) );
+	}
+
+	public function test_user_who_cannot_view_the_digest_cannot_delete_another_subscription(): void {
+		$owner = $this->act_as( 'editor' );
+		$id    = $this->seed_subscription( $owner->ID, $owner->user_email );
+
+		$this->act_as( 'contributor' );
+		$response = $this->do_ajax( 'revisions_digest_delete_subscription', [ 'id' => $id ] );
+
+		$this->assertFalse( $response['success'] );
+		$this->assertIsArray( \RevisionsDigest\get_subscription( $id ) );
+	}
+
+	public function test_delete_still_requires_a_valid_nonce(): void {
+		$user = $this->act_as( 'contributor' );
+		$id   = $this->seed_subscription( $user->ID, $user->user_email );
+
+		$_POST    = [
+			'id'    => $id,
+			'nonce' => 'not-a-nonce',
+		];
+		$_REQUEST = $_POST;
+
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter(
+			'wp_die_ajax_handler',
+			static function (): callable {
+				return static function (): void {
+					throw new \WPDieException( 'ajax die' );
+				};
+			}
+		);
+
+		ob_start();
+		try {
+			do_action( 'wp_ajax_revisions_digest_delete_subscription' );
+		} catch ( \WPDieException $e ) {
+			unset( $e );
+		}
+		ob_end_clean();
+
+		$this->assertIsArray( \RevisionsDigest\get_subscription( $id ) );
 	}
 }
