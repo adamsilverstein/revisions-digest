@@ -167,6 +167,8 @@ class REST_Controller extends WP_REST_Controller {
 				$item['group'] = $change['group'];
 			}
 
+			$item = AI_Summaries::add_to_rest_item( $item, $change );
+
 			$response_data[] = $item;
 		}
 
@@ -222,6 +224,9 @@ class REST_Controller extends WP_REST_Controller {
 		 * @var array<string, mixed> $schema
 		 */
 		$schema = $this->add_additional_fields_schema( $this->schema );
+
+		// Outside the cached schema, because it depends on a setting.
+		$schema['properties']['changes']['items']['properties'] = AI_Summaries::add_to_rest_schema( $schema['properties']['changes']['items']['properties'] );
 
 		return $schema;
 	}
