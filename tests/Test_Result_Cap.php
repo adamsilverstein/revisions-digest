@@ -3,6 +3,7 @@
 namespace RevisionsDigest\Tests;
 
 use RevisionsDigest\Digest;
+use WP_REST_Request;
 
 /**
  * The digest queries have an explicit limit, and say so when it is reached.
@@ -154,5 +155,64 @@ class Test_Result_Cap extends TestCase {
 
 		$this->assertSame( [ $expected[0] ], wp_list_pluck( $digest->get_changes(), 'post_id' ) );
 		$this->assertSame( 2, $digest->get_omitted_count() );
+	}
+
+	public function test_notice_text(): void {
+		$this->assertSame( '', \RevisionsDigest\get_omitted_changes_notice( 0 ) );
+		$this->assertSame( 'Up to 1 more change is not shown.', \RevisionsDigest\get_omitted_changes_notice( 1 ) );
+		$this->assertSame( 'Up to 1,234 more changes are not shown.', \RevisionsDigest\get_omitted_changes_notice( 1234 ) );
+	}
+
+	public function test_widget_says_when_changes_are_omitted(): void {
+		$this->create_edited_pages( 7 );
+		$this->limit_to_five();
+
+		ob_start();
+		\RevisionsDigest\widget( null, [] );
+		$output = (string) ob_get_clean();
+
+		$this->assertSame( 5, substr_count( $output, 'class="activity-block"' ) );
+		$this->assertStringContainsString( 'Up to 2 more changes are not shown.', $output );
+	}
+
+	public function test_widget_has_no_notice_when_nothing_is_omitted(): void {
+		$this->create_edited_pages( 3 );
+
+		ob_start();
+		\RevisionsDigest\widget( null, [] );
+		$output = (string) ob_get_clean();
+
+		$this->assertSame( 3, substr_count( $output, 'class="activity-block"' ) );
+		$this->assertStringNotContainsString( 'revisions-digest-omitted', $output );
+	}
+
+	public function test_email_says_when_changes_are_omitted(): void {
+		$this->assertStringContainsString(
+			'Up to 2 more changes are not shown.',
+			\RevisionsDigest\get_email_content( [], '', 2 )
+		);
+		$this->assertStringNotContainsString( 'not shown', \RevisionsDigest\get_email_content( [] ) );
+	}
+
+	public function test_omitted_count_for_timeframe_matches_the_email_digest(): void {
+		$this->create_edited_pages( 7 );
+		$this->limit_to_five();
+
+		$this->assertCount( 5, \RevisionsDigest\get_digest_changes_for_timeframe( '-1 week' ) );
+		$this->assertSame( 2, \RevisionsDigest\get_omitted_count_for_timeframe( '-1 week' ) );
+		$this->assertSame( 0, \RevisionsDigest\get_omitted_count_for_timeframe( 'not a time' ) );
+	}
+
+	public function test_rest_response_includes_omitted_count(): void {
+		$this->create_edited_pages( 7 );
+		$this->limit_to_five();
+
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
+		$response = rest_do_request( new WP_REST_Request( 'GET', '/revisions-digest/v1/digest' ) );
+		$data     = $response->get_data();
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertCount( 5, $data['changes'] );
+		$this->assertSame( 2, $data['omitted'] );
 	}
 }

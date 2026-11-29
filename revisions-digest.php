@@ -111,6 +111,8 @@ function enqueue_dashboard_assets( string $hook_suffix ): void {
 		true
 	);
 
+	wp_set_script_translations( 'revisions-digest-widget', 'revisions-digest' );
+
 	wp_localize_script(
 		'revisions-digest-widget',
 		'revisionsDigestData',
@@ -197,19 +199,53 @@ function widget( $no_idea, array $meta_box ): void {
 		<div class="revisions-digest-error" style="display: none;"></div>
 
 		<div class="revisions-digest-results">
-			<?php render_widget_content( get_digest_changes() ); ?>
+			<?php
+			$digest = new Digest( get_configured_period() );
+			render_widget_content( $digest->get_changes(), $digest->get_omitted_count() );
+			?>
 		</div>
 	</div>
 	<?php
 }
 
 /**
+ * Get the notice shown when a digest leaves changes out.
+ *
+ * The count is site-wide and an upper bound, so the wording stays true when
+ * the viewer sees only some of the digest.
+ *
+ * @since 1.1.0
+ *
+ * @param int $omitted Number of changes left out, from Digest::get_omitted_count().
+ * @return string The notice, or an empty string when nothing was left out.
+ */
+function get_omitted_changes_notice( int $omitted ): string {
+	if ( $omitted < 1 ) {
+		return '';
+	}
+
+	return sprintf(
+		/* translators: %s: number of changes */
+		_n(
+			'Up to %s more change is not shown.',
+			'Up to %s more changes are not shown.',
+			$omitted,
+			'revisions-digest'
+		),
+		number_format_i18n( $omitted )
+	);
+}
+
+/**
  * Render the widget content from changes array.
  *
+ * @since 1.1.0 Added the `$omitted` parameter.
+ *
  * @param array $changes Array of changes to render.
+ * @param int   $omitted Optional. Number of changes left out of the digest. Default 0.
  * @return void
  */
-function render_widget_content( array $changes ): void {
+function render_widget_content( array $changes, int $omitted = 0 ): void {
 	if ( empty( $changes ) ) {
 		echo '<p class="revisions-digest-empty">';
 		esc_html_e( 'There have been no content changes in this period.', 'revisions-digest' );
@@ -282,6 +318,10 @@ function render_widget_content( array $changes ): void {
 			echo '</details>';
 			echo '</div>';
 		}
+	}
+
+	if ( $omitted > 0 ) {
+		echo '<p class="revisions-digest-omitted">' . esc_html( get_omitted_changes_notice( $omitted ) ) . '</p>';
 	}
 
 	// Email subscription section.
@@ -969,6 +1009,27 @@ function get_digest_changes_for_timeframe( string $timeframe ): array {
 }
 
 /**
+ * Get the number of changes left out of the digest for a specific timeframe.
+ *
+ * Reads the same digest as get_digest_changes_for_timeframe(), so after that
+ * call the count comes from the cache.
+ *
+ * @since 1.1.0
+ *
+ * @param string $timeframe The timeframe string for strtotime.
+ * @return int Number of changes left out.
+ */
+function get_omitted_count_for_timeframe( string $timeframe ): int {
+	$timestamp = strtotime( $timeframe );
+	if ( false === $timestamp ) {
+		return 0;
+	}
+
+	$digest = new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_POST, $timestamp );
+	return $digest->get_omitted_count();
+}
+
+/**
  * Generate email subject line.
  *
  * @param int $changes_count The number of changes.
@@ -1001,11 +1062,14 @@ function get_email_subject( int $changes_count ): string {
 /**
  * Generate HTML email content.
  *
+ * @since 1.1.0 Added the `$omitted` parameter.
+ *
  * @param array  $changes         The array of changes.
  * @param string $unsubscribe_url Optional unsubscribe URL.
+ * @param int    $omitted         Optional. Number of changes left out of the digest. Default 0.
  * @return string The HTML email content.
  */
-function get_email_content( array $changes, string $unsubscribe_url = '' ): string {
+function get_email_content( array $changes, string $unsubscribe_url = '', int $omitted = 0 ): string {
 	$site_name = get_bloginfo( 'name' );
 	$site_url  = home_url();
 
@@ -1167,6 +1231,10 @@ function get_email_content( array $changes, string $unsubscribe_url = '' ): stri
 		<?php endforeach; ?>
 	<?php endif; ?>
 
+	<?php if ( $omitted > 0 ) : ?>
+		<p><?php echo esc_html( get_omitted_changes_notice( $omitted ) ); ?></p>
+	<?php endif; ?>
+
 	<div class="footer">
 		<p>
 			<?php
@@ -1204,7 +1272,7 @@ function send_digest_email( string $subscription_id ): bool {
 	$changes     = get_digest_changes_for_timeframe( $timeframe );
 	$subject     = get_email_subject( count( $changes ) );
 	$unsubscribe = get_unsubscribe_url( $subscription_id );
-	$content     = get_email_content( $changes, $unsubscribe );
+	$content     = get_email_content( $changes, $unsubscribe, get_omitted_count_for_timeframe( $timeframe ) );
 
 	$headers = [
 		'Content-Type: text/html; charset=UTF-8',
@@ -1378,7 +1446,7 @@ add_action(
 		$changes   = get_digest_changes_for_timeframe( $timeframe );
 		$subject   = get_email_subject( count( $changes ) );
 		$unsub_url = get_unsubscribe_url( $id );
-		$content   = get_email_content( $changes, $unsub_url );
+		$content   = get_email_content( $changes, $unsub_url, get_omitted_count_for_timeframe( $timeframe ) );
 		$headers   = [ 'Content-Type: text/html; charset=UTF-8' ];
 
 		$sent = wp_mail( $subscription['email'], $subject, $content, $headers );
