@@ -53,6 +53,10 @@ const VERSION = '1.0.0';
 // Include the Digest helper class.
 require_once __DIR__ . '/includes/class-digest.php';
 
+// Include term, featured image and custom field change tracking.
+require_once __DIR__ . '/includes/class-meta-changes.php';
+Meta_Changes::init();
+
 // Include the REST controller class.
 require_once __DIR__ . '/includes/class-rest-controller.php';
 
@@ -565,6 +569,8 @@ function render_widget_content( array $changes ): void {
 				echo $change['rendered']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 				echo '</table>';
 			}
+
+			echo Meta_Changes::render_html( (array) ( $change['meta_changes'] ?? [] ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in render_html().
 
 			echo '</details>';
 			echo '</div>';
@@ -2365,6 +2371,8 @@ function get_email_content( array $changes, string $unsubscribe_url = '' ): stri
 						<?php echo $change['rendered']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
 					</table>
 				<?php endif; ?>
+
+				<?php echo Meta_Changes::render_html( (array) ( $change['meta_changes'] ?? [] ), 'h3' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in render_html(). ?>
 			</div>
 		<?php endforeach; ?>
 	<?php endif; ?>

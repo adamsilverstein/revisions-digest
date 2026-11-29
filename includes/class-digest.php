@@ -152,6 +152,8 @@ class Digest {
 	 *         @type int[]     $authors       The IDs of authors of the changes.
 	 *         @type int       $lines_added   Lines added across the content, title and excerpt.
 	 *         @type int       $lines_removed Lines removed across the content, title and excerpt.
+	 *         @type array[]   $meta_changes  Term, featured image and custom field changes. See
+	 *                                        {@see Meta_Changes::get_changes()}. Since 1.2.0.
 	 *     }
 	 * }
 	 */
@@ -336,6 +338,7 @@ class Digest {
 				'authors'          => $authors,
 				'lines_added'      => $line_counts['added'],
 				'lines_removed'    => $line_counts['removed'],
+				'meta_changes'     => Meta_Changes::get_changes( $bounds['earliest'], $bounds['latest'] ),
 			];
 
 			$changes[] = $data;
@@ -1327,6 +1330,9 @@ class Digest {
 
 		if ( '' !== $field_text ) {
 			$text = $field_text;
+		} elseif ( 0 === $total_changes && ! empty( $change['meta_changes'] ) ) {
+			/* translators: 1: Author name or list of names, 2: Relative time, eg. "today" or "3 days ago". */
+			$text = __( '%1$s changed terms, the featured image or custom fields %2$s', 'revisions-digest' );
 		} elseif ( $total_changes < 5 ) {
 			/* translators: 1: Author name or list of names, 2: Relative time, eg. "today" or "3 days ago". */
 			$text = __( '%1$s made small changes %2$s', 'revisions-digest' );
