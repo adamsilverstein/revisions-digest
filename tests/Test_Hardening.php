@@ -805,4 +805,111 @@ class Test_Hardening extends TestCase {
 		);
 		$this->assertSame( 1, $lookups );
 	}
+
+	public function test_permanently_failing_webhook_stops_retrying_after_three_runs(): void {
+		$url = 'https://93.184.216.34/hook';
+		$this->configure_webhooks( [ $url ] );
+
+		$requests = [];
+		$this->stub_webhook_responses( [ $url => self::http_response( 500 ) ], $requests );
+
+		\RevisionsDigest\send_digest_webhooks();
+		\RevisionsDigest\send_digest_webhooks();
+		$this->assertFalse( get_option( 'revisions_digest_webhook_last_sent' ), 'Still due after two failed runs.' );
+		$this->assertSame( 2, \RevisionsDigest\get_webhook_failures()[ $url ]['attempts'] );
+
+		\RevisionsDigest\send_digest_webhooks();
+		$this->assertNotEmpty( get_option( 'revisions_digest_webhook_last_sent' ), 'The third failed run gives up until the next digest.' );
+
+		\RevisionsDigest\send_digest_webhooks();
+		$this->assertCount( 3, $requests );
+
+		$failures = \RevisionsDigest\get_webhook_failures();
+		$this->assertArrayHasKey( $url, $failures, 'The failure stays visible.' );
+		$this->assertSame( 0, $failures[ $url ]['attempts'], 'The next digest gets a fresh set of attempts.' );
+	}
+
+	public function test_webhook_success_resets_the_failed_run_count(): void {
+		$url = 'https://93.184.216.34/hook';
+		$this->configure_webhooks( [ $url ] );
+		update_option(
+			'revisions_digest_webhook_failures',
+			[
+				$url => [
+					'time'     => 1,
+					'message'  => 'earlier',
+					'attempts' => 2,
+				],
+			]
+		);
+
+		$requests = [];
+		$this->stub_webhook_responses( [ $url => self::http_response( 200 ) ], $requests );
+
+		\RevisionsDigest\send_digest_webhooks();
+
+		$this->assertSame( [], \RevisionsDigest\get_webhook_failures() );
+		$this->assertNotEmpty( get_option( 'revisions_digest_webhook_last_sent' ) );
+	}
+
+	/**
+	 * @dataProvider data_webhook_failure_notices
+	 */
+	public function test_webhook_failure_notice_says_when_the_next_attempt_is( int $attempts, string $expected ): void {
+		$url = 'https://93.184.216.34/hook';
+		update_option( 'revisions_digest_webhook_urls', [ $url ] );
+		update_option(
+			'revisions_digest_webhook_failures',
+			[
+				$url => [
+					'time'     => time(),
+					'message'  => 'The endpoint responded with HTTP status 500.',
+					'attempts' => $attempts,
+				],
+			]
+		);
+
+		ob_start();
+		\RevisionsDigest\render_webhook_urls_setting();
+		$output = (string) ob_get_clean();
+
+		$this->assertStringContainsString( $expected, $output );
+	}
+
+	/**
+	 * @return array<string, array{0: int, 1: string}>
+	 */
+	public function data_webhook_failure_notices(): array {
+		return [
+			'retrying'  => [ 1, 'It will be tried again within the hour (attempt 1 of 3).' ],
+			'gave up'   => [ 0, 'It will be tried again with the next digest.' ],
+		];
+	}
+
+	public function test_removing_a_webhook_url_clears_its_failure(): void {
+		$kept    = 'https://93.184.216.34/kept';
+		$removed = 'https://93.184.216.34/removed';
+		update_option( 'revisions_digest_webhook_urls', [ $kept, $removed ] );
+		update_option(
+			'revisions_digest_webhook_failures',
+			[
+				$kept    => [
+					'time'     => 5,
+					'message'  => 'kept',
+					'attempts' => 1,
+				],
+				$removed => [
+					'time'     => 5,
+					'message'  => 'removed',
+					'attempts' => 1,
+				],
+			]
+		);
+
+		update_option( 'revisions_digest_webhook_urls', [ $kept ] );
+		$this->assertSame( [ $kept ], array_keys( \RevisionsDigest\get_webhook_failures() ) );
+
+		update_option( 'revisions_digest_webhook_urls', [] );
+		$this->assertFalse( get_option( 'revisions_digest_webhook_failures' ) );
+	}
 }

@@ -1170,6 +1170,7 @@ function send_digest_webhooks(): void {
 
 	$delivered = false;
 	$failures  = [];
+	$previous  = get_webhook_failures();
 
 	foreach ( $urls as $url ) {
 		$result = deliver_webhook( $url, $body );
@@ -1180,8 +1181,9 @@ function send_digest_webhooks(): void {
 		}
 
 		$failures[ $url ] = [
-			'time'    => time(),
-			'message' => $result->get_error_message(),
+			'time'     => time(),
+			'message'  => $result->get_error_message(),
+			'attempts' => ( $previous[ $url ]['attempts'] ?? 0 ) + 1,
 		];
 
 		if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
@@ -1190,18 +1192,66 @@ function send_digest_webhooks(): void {
 		}
 	}
 
+	// When nothing got through the digest stays due, so the next hourly run
+	// retries. After a few such runs it is given up until the next digest,
+	// rather than rebuilding it every hour for an endpoint that stays down.
+	$advance = $delivered;
+	if ( ! $delivered ) {
+		$failed_runs = min( wp_list_pluck( $failures, 'attempts' ) );
+		$advance     = $failed_runs >= WEBHOOK_MAX_FAILED_RUNS;
+	}
+
+	if ( $advance ) {
+		foreach ( array_keys( $failures ) as $url ) {
+			$failures[ $url ]['attempts'] = 0;
+		}
+
+		update_option( 'revisions_digest_webhook_last_sent', time() );
+	}
+
+	save_webhook_failures( $failures );
+}
+
+/**
+ * Consecutive runs in which every webhook fails before a digest is given up.
+ *
+ * @since 1.0.0
+ */
+const WEBHOOK_MAX_FAILED_RUNS = 3;
+
+/**
+ * Store the last failed delivery per webhook URL.
+ *
+ * @since 1.0.0
+ *
+ * @param array<string, array{time: int, message: string, attempts: int}> $failures Failures keyed by webhook URL.
+ */
+function save_webhook_failures( array $failures ): void {
 	if ( $failures ) {
 		// Not autoloaded: the keys are webhook URLs, which can be bearer secrets.
 		update_option( 'revisions_digest_webhook_failures', $failures, false );
 	} else {
 		delete_option( 'revisions_digest_webhook_failures' );
 	}
-
-	// When nothing got through the digest stays due, so the next hourly run retries.
-	if ( $delivered ) {
-		update_option( 'revisions_digest_webhook_last_sent', time() );
-	}
 }
+
+/**
+ * Drop stored failures for webhook URLs that are no longer configured.
+ *
+ * @since 1.0.0
+ *
+ * @param mixed $old_value The previous webhook URLs.
+ * @param mixed $value     The new webhook URLs.
+ */
+function prune_webhook_failures( $old_value, $value ): void {
+	$failures = get_webhook_failures();
+	if ( ! $failures ) {
+		return;
+	}
+
+	save_webhook_failures( array_intersect_key( $failures, array_flip( parse_webhook_urls( $value ) ) ) );
+}
+add_action( 'update_option_revisions_digest_webhook_urls', __NAMESPACE__ . '\prune_webhook_failures', 10, 2 );
 
 /**
  * POST a digest payload to one webhook URL.
@@ -1269,7 +1319,10 @@ function deliver_webhook( string $url, string $body ) {
  *
  * @since 1.0.0
  *
- * @return array<string, array{time: int, message: string}> Failures keyed by webhook URL.
+ * Each entry holds the time and reason, and how many runs in a row the URL
+ * has failed while the current digest is still being retried.
+ *
+ * @return array<string, array{time: int, message: string, attempts: int}> Failures keyed by webhook URL.
  */
 function get_webhook_failures(): array {
 	$stored = get_option( 'revisions_digest_webhook_failures', [] );
@@ -1283,12 +1336,14 @@ function get_webhook_failures(): array {
 			continue;
 		}
 
-		$time    = $failure['time'] ?? 0;
-		$message = $failure['message'] ?? '';
+		$time     = $failure['time'] ?? 0;
+		$message  = $failure['message'] ?? '';
+		$attempts = $failure['attempts'] ?? 0;
 
 		$failures[ $url ] = [
-			'time'    => is_numeric( $time ) ? (int) $time : 0,
-			'message' => is_string( $message ) ? $message : '',
+			'time'     => is_numeric( $time ) ? (int) $time : 0,
+			'message'  => is_string( $message ) ? $message : '',
+			'attempts' => is_numeric( $attempts ) ? (int) $attempts : 0,
 		];
 	}
 
@@ -1946,8 +2001,18 @@ function render_webhook_urls_setting(): void {
 			continue;
 		}
 
+		$attempts = $failures[ $url ]['attempts'];
+		$next     = $attempts > 0 && $attempts < WEBHOOK_MAX_FAILED_RUNS
+			? sprintf(
+				/* translators: 1: Number of attempts made, 2: Maximum number of attempts. */
+				__( 'It will be tried again within the hour (attempt %1$d of %2$d).', 'revisions-digest' ),
+				$attempts,
+				WEBHOOK_MAX_FAILED_RUNS
+			)
+			: __( 'It will be tried again with the next digest.', 'revisions-digest' );
+
 		printf(
-			'<div class="notice notice-error inline"><p>%s</p></div>',
+			'<div class="notice notice-error inline"><p>%1$s %2$s</p></div>',
 			esc_html(
 				sprintf(
 					/* translators: 1: Webhook URL, 2: Date and time, 3: Error message. */
@@ -1956,7 +2021,8 @@ function render_webhook_urls_setting(): void {
 					wp_date( $format, $failures[ $url ]['time'] ),
 					$failures[ $url ]['message']
 				)
-			)
+			),
+			esc_html( $next )
 		);
 	}
 }

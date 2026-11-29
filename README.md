@@ -94,7 +94,7 @@ Add one or more http(s) URLs under **Settings → Reading → Revisions Digest W
 
 The top-level `text` field works directly with Slack incoming webhooks. Change the body with the `revisions_digest_webhook_payload` filter.
 
-A delivery counts as sent only when the endpoint answers with a 2xx status. Redirects are not followed: a redirect is reported as a failure that names the new address, so you can update the URL. The last failure for each URL is shown under the setting.
+A delivery counts as sent only when the endpoint answers with a 2xx status. Redirects are not followed: a redirect is reported as a failure that names the new address, so you can update the URL. If every URL fails, the digest is tried again on the next hourly runs, up to three in total, and then waits for the next period. The last failure for each URL is shown under the setting.
 
 Webhook requests go through WordPress's safe HTTP API, so URLs that point to loopback, private or link-local addresses are refused, as are ports other than 80, 443 and 8080. Older WordPress versions do not refuse link-local addresses (169.254.0.0/16, used by cloud metadata services), so the plugin checks for those itself. That check is best effort: it resolves the host just before the request, and cannot catch a host whose DNS answer changes in between. To reach a service on your own network, allow it with the core filters:
 
