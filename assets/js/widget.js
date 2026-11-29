@@ -191,7 +191,8 @@
 
 			// Authors and collapsible diff
 			const authorNames = change.authors.map(function (author) {
-				return author.display_name;
+				// Names arrive entity-encoded; decode so they are not escaped twice.
+				return decodeEntities(author.display_name);
 			});
 			const summaryText =
 				authorNames.length > 0
