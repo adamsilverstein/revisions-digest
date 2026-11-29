@@ -823,15 +823,23 @@ class Digest {
 	 * An ordinary save of a public post changes nothing and looks up no
 	 * revisions.
 	 *
+	 * The arguments are checked rather than typed because other code fires
+	 * wp_after_insert_post too, not always with what core passes.
+	 *
 	 * @since 1.0.0
 	 *
-	 * @param int          $post_id     The post ID.
-	 * @param WP_Post      $post        The post after the save.
-	 * @param bool         $update      Whether an existing post was updated.
-	 * @param WP_Post|null $post_before The post before the save, when known.
+	 * @param mixed $post_id     The post ID. The ID of `$post` is used.
+	 * @param mixed $post        The post after the save.
+	 * @param mixed $update      Whether an existing post was updated.
+	 * @param mixed $post_before The post before the save, when known.
 	 * @return void
 	 */
-	public static function track_public_state( int $post_id, WP_Post $post, bool $update = false, ?WP_Post $post_before = null ): void {
+	public static function track_public_state( $post_id, $post, $update = false, $post_before = null ): void {
+		if ( ! $post instanceof WP_Post ) {
+			return;
+		}
+
+		$post_id        = $post->ID;
 		$just_published = isset( self::$just_published[ $post_id ] );
 		unset( self::$just_published[ $post_id ] );
 

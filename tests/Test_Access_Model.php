@@ -516,6 +516,17 @@ class Test_Access_Model extends TestCase {
 		$this->assertSame( $newest, $this->public_revision( $post_id ) );
 	}
 
+	public function test_after_save_handler_ignores_malformed_arguments(): void {
+		$post_id = $this->create_post_with_history();
+		$floor   = $this->public_revision( $post_id );
+
+		Digest::track_public_state( $post_id, null );
+		Digest::track_public_state( $post_id, (object) [ 'ID' => $post_id ] );
+		Digest::track_public_state( null, get_post( $post_id ), 'yes', (object) [ 'post_status' => 'publish' ] );
+
+		$this->assertSame( $floor, $this->public_revision( $post_id ) );
+	}
+
 	public function test_status_change_handler_ignores_malformed_arguments(): void {
 		$post_id = $this->create_post_with_history();
 		$floor   = $this->public_revision( $post_id );
