@@ -34,6 +34,11 @@
 	const { decodeEntities } = wp.htmlEntities;
 
 	const config = window.revisionsDigestScreen || {};
+
+	// Two diff columns are too narrow to read on a phone, so small screens start with one.
+	const DEFAULT_SPLIT_VIEW = window.matchMedia
+		? window.matchMedia('(min-width: 783px)').matches
+		: true;
 	const ROUTE = 'revisions-digest/v1/digest';
 
 	/**
@@ -70,7 +75,9 @@
 				: '',
 			author: author > 0 ? author : 0,
 			groupBy: groupings.includes(args.group_by) ? args.group_by : 'post',
-			splitView: args.split !== '0',
+			splitView:
+				args.split === '1' ||
+				(args.split !== '0' && DEFAULT_SPLIT_VIEW),
 			page: page > 0 ? page : 1,
 		};
 	}
@@ -88,7 +95,10 @@
 			content_type: state.postType || undefined,
 			changed_by: state.author || undefined,
 			group_by: 'post' === state.groupBy ? undefined : state.groupBy,
-			split: state.splitView ? undefined : '0',
+			split:
+				state.splitView === DEFAULT_SPLIT_VIEW
+					? undefined
+					: (state.splitView && '1') || '0',
 			paged: state.page > 1 ? state.page : undefined,
 		});
 
@@ -101,6 +111,35 @@
 		} else {
 			window.history.pushState(state, '', url);
 		}
+	}
+
+	/**
+	 * Get a readable message from a failed request.
+	 *
+	 * With `parse: false`, apiFetch rejects with the raw Response for an HTTP
+	 * error, so the server's message has to be read from its body.
+	 *
+	 * @param {*} err The rejection value.
+	 * @return {Promise<string>} The message.
+	 */
+	function getErrorMessage(err) {
+		const fallback = __(
+			'An error occurred while fetching data.',
+			'revisions-digest'
+		);
+
+		if (err && typeof err.json === 'function') {
+			return err
+				.json()
+				.then(function (body) {
+					return (body && body.message) || fallback;
+				})
+				.catch(function () {
+					return fallback;
+				});
+		}
+
+		return Promise.resolve((err && err.message) || fallback);
 	}
 
 	/**
@@ -201,7 +240,19 @@
 		});
 
 		let summary;
-		if (names.length) {
+		if (names.length && 'added' === change.type) {
+			summary = sprintf(
+				/* translators: %s: list of author names */
+				__('New content by %s', 'revisions-digest'),
+				formatAuthorList(names)
+			);
+		} else if (names.length && 'removed' === change.type) {
+			summary = sprintf(
+				/* translators: %s: list of author names */
+				__('Removed content by %s', 'revisions-digest'),
+				formatAuthorList(names)
+			);
+		} else if (names.length) {
 			summary = sprintf(
 				/* translators: %s: list of author names */
 				__('Changed by %s', 'revisions-digest'),
@@ -411,6 +462,7 @@
 		const [error, setError] = useState('');
 		const headingRef = useRef(null);
 		const focusAfterLoad = useRef(false);
+		const quietLoad = useRef(false);
 		const requestId = useRef(0);
 
 		// Follow the browser's back and forward buttons.
@@ -477,7 +529,13 @@
 						setAuthors(next.data.authors || []);
 						setLoading(false);
 
-						if (next.total === 0) {
+						// Switching the diff layout does not change the results, so say nothing.
+						const quiet = quietLoad.current;
+						quietLoad.current = false;
+
+						if (quiet) {
+							// Nothing to announce.
+						} else if (next.total === 0) {
 							speak(__('No changes found.', 'revisions-digest'));
 						} else {
 							speak(
@@ -502,18 +560,22 @@
 						}
 					})
 					.catch(function (err) {
-						if (id !== requestId.current) {
-							return;
-						}
-						const message =
-							(err && err.message) ||
-							__(
-								'An error occurred while fetching data.',
-								'revisions-digest'
-							);
-						setLoading(false);
-						setError(message);
-						speak(message, 'assertive');
+						return getErrorMessage(err).then(function (message) {
+							if (id !== requestId.current) {
+								return;
+							}
+							// The old count and pages no longer match what was asked for.
+							setResult(null);
+							setLoading(false);
+							setError(message);
+							speak(message, 'assertive');
+							quietLoad.current = false;
+
+							if (focusAfterLoad.current && headingRef.current) {
+								headingRef.current.focus();
+							}
+							focusAfterLoad.current = false;
+						});
 					});
 			},
 			// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -621,6 +683,7 @@
 				label: __('Side by side', 'revisions-digest'),
 				checked: state.splitView,
 				onChange(splitView) {
+					quietLoad.current = true;
 					updateState({ splitView, page: state.page }, true);
 				},
 				__nextHasNoMarginBottom: true,

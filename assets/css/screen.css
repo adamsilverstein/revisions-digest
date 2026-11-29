@@ -57,9 +57,17 @@
 	opacity: 0.6;
 }
 
-.revisions-digest-screen-entry-head {
+/* Doubled class so it wins over the component's own header styles. */
+.revisions-digest-screen-entry-head.revisions-digest-screen-entry-head {
 	flex-wrap: wrap;
 	gap: 8px;
+}
+
+/* Let the title and meta take the row, and the buttons wrap under them on narrow screens. */
+.revisions-digest-screen-entry-header {
+	flex: 1 1 16em;
+	min-width: 0;
+	overflow-wrap: break-word;
 }
 
 .revisions-digest-screen-entry-title {
@@ -85,6 +93,7 @@
 
 .revisions-digest-screen-actions {
 	display: flex;
+	flex-wrap: wrap;
 	gap: 8px;
 }
 
