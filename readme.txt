@@ -66,11 +66,11 @@ The dashboard widget is shown to every user who can open the dashboard. Email su
 
 = Who can receive the digest by email? =
 
-Users who can edit posts can subscribe their own account email address, up to 5 subscriptions each, and the digest follows that address if they change it. Administrators can subscribe any address, and can see and manage every subscription. A subscription is paused while its owner cannot edit posts, and removed when the owner is deleted or removed from the site. The unsubscribe link in each email opens a page asking you to confirm.
+Users who can edit posts can subscribe their own account email address, up to 5 subscriptions each, and the digest follows that address if they change it. Administrators can subscribe any address, and can see and manage every subscription. They can change the frequency of another user's subscription, but not where it is sent. A subscription is paused while its owner cannot edit posts, and removed when the owner is deleted or removed from the site. The unsubscribe link in each email opens a page asking you to confirm.
 
 = Emails are not arriving. What should I check? =
 
-Emails are sent by an hourly WP-Cron event using `wp_mail()`. Make sure WP-Cron is running and that the site can send email. Use Send Test next to a subscription in the widget to check delivery. Send Test is limited to one email per minute.
+Emails are sent by an hourly WP-Cron event using `wp_mail()`. Make sure WP-Cron is running and that the site can send email. Use Send Test next to a subscription in the widget to check delivery. By default Send Test is limited to one email per minute, for each user and for each subscription.
 
 = Can I follow only some pages? =
 
