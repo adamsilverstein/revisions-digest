@@ -342,6 +342,64 @@ class Test_Subscription_Scope extends TestCase {
 		$this->assertSame( 'invalid_scope_author', $result->get_error_code() );
 	}
 
+	public function test_sanitize_rejects_authors_who_cannot_view_the_digest_like_missing_ones(): void {
+		$subscriber = self::factory()->user->create(
+			[
+				'role'         => 'subscriber',
+				'display_name' => 'Hidden Subscriber',
+			]
+		);
+
+		$disallowed = sanitize_subscription_scope( [ 'authors' => [ $subscriber ] ], self::$users['editor'] );
+		$missing    = sanitize_subscription_scope( [ 'authors' => [ 999999 ] ], self::$users['editor'] );
+
+		$this->assertWPError( $disallowed );
+		$this->assertWPError( $missing );
+		$this->assertSame( $missing->get_error_code(), $disallowed->get_error_code() );
+		$this->assertSame( $missing->get_error_message(), $disallowed->get_error_message(), 'An existing but disallowed user looks the same as a missing one.' );
+	}
+
+	public function test_ajax_does_not_reveal_disallowed_author_names(): void {
+		$subscriber = self::factory()->user->create(
+			[
+				'role'         => 'subscriber',
+				'display_name' => 'Hidden Subscriber',
+			]
+		);
+		wp_set_current_user( self::$users['author'] );
+
+		$response = $this->do_ajax(
+			'revisions_digest_add_subscription',
+			[
+				'email'        => get_userdata( self::$users['author'] )->user_email,
+				'scope_fields' => '1',
+				'authors'      => [ (string) $subscriber ],
+			]
+		);
+
+		$this->assertFalse( $response['success'] );
+		$this->assertStringNotContainsString( 'Hidden Subscriber', (string) wp_json_encode( $response ) );
+		$this->assertSame( [], \RevisionsDigest\get_email_subscriptions() );
+	}
+
+	public function test_summary_and_widget_do_not_name_authors_who_can_no_longer_be_picked(): void {
+		$demoted = self::factory()->user->create(
+			[
+				'role'         => 'editor',
+				'display_name' => 'Demoted Editor',
+			]
+		);
+		$id      = $this->subscribe( self::$users['administrator'], [ 'authors' => [ $demoted ] ] );
+		( new \WP_User( $demoted ) )->set_role( 'subscriber' );
+
+		$this->assertStringNotContainsString( 'Demoted Editor', get_subscription_scope_summary( get_subscription( $id ) ) );
+
+		ob_start();
+		\RevisionsDigest\render_subscription_section();
+		$html = (string) ob_get_clean();
+		$this->assertStringNotContainsString( 'Demoted Editor', $html );
+	}
+
 	public function test_sanitize_rejects_ids_that_are_not_numbers(): void {
 		foreach ( [ 'authors', 'post_ids', 'term_ids' ] as $key ) {
 			$this->assertWPError( sanitize_subscription_scope( [ $key => '12, abc' ], self::$users['editor'] ), $key );

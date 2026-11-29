@@ -152,6 +152,24 @@ function get_scope_author_choices(): array {
 }
 
 /**
+ * Determine whether a user may be picked as a scope author.
+ *
+ * Matches the users offered by {@see get_scope_author_choices()}: those who can
+ * view the digest. Anyone else is refused, so a scope cannot be used to look
+ * up the display name of an arbitrary user ID.
+ *
+ * @since 1.2.0
+ *
+ * @param int $user_id The user ID.
+ * @return bool Whether the user may be picked.
+ */
+function is_scope_author_allowed( int $user_id ): bool {
+	$user = $user_id > 0 ? get_userdata( $user_id ) : false;
+
+	return $user instanceof WP_User && user_can_view_digest( $user );
+}
+
+/**
  * Split a submitted list into its items.
  *
  * @since 1.2.0
@@ -254,12 +272,14 @@ function sanitize_subscription_scope( $value, int $owner_id ) {
 		}
 	}
 
+	// One message for a missing user and one that cannot be picked, so IDs cannot be probed.
+	$author_error = new WP_Error( 'invalid_scope_author', __( 'One or more of the selected authors cannot be chosen.', 'revisions-digest' ) );
 	if ( null === $authors ) {
-		return new WP_Error( 'invalid_scope_author', __( 'One or more of the selected authors do not exist.', 'revisions-digest' ) );
+		return $author_error;
 	}
 	foreach ( $authors as $author_id ) {
-		if ( ! get_userdata( $author_id ) instanceof WP_User ) {
-			return new WP_Error( 'invalid_scope_author', __( 'One or more of the selected authors do not exist.', 'revisions-digest' ) );
+		if ( ! is_scope_author_allowed( $author_id ) ) {
+			return $author_error;
 		}
 	}
 
@@ -379,7 +399,8 @@ function get_subscription_scope_summary( $subscription ): string {
 	}
 
 	if ( [] !== $scope['authors'] ) {
-		$names = Digest::get_author_names( $scope['authors'] );
+		// Only name users who can still be picked, whatever was stored.
+		$names = Digest::get_author_names( array_values( array_filter( $scope['authors'], __NAMESPACE__ . '\is_scope_author_allowed' ) ) );
 		/* translators: %s: comma-separated list of author names. */
 		$parts[] = sprintf( __( 'by %s', 'revisions-digest' ), implode( ', ', $names ? $names : [ __( 'unknown authors', 'revisions-digest' ) ] ) );
 	}
