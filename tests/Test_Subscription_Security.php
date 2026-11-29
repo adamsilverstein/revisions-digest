@@ -237,16 +237,16 @@ class Test_Subscription_Security extends TestCase {
 		$this->assertTrue( $response['success'] );
 	}
 
-	public function test_cron_drops_subscription_whose_owner_no_longer_exists(): void {
+	public function test_cron_skips_subscription_whose_owner_no_longer_exists(): void {
 		$id = $this->seed_subscription( 999999, 'victim@external.test' );
 
 		do_action( 'revisions_digest_send_emails' );
 
 		$this->assertSame( [], $this->get_mail_recipients() );
-		$this->assertNull( \RevisionsDigest\get_subscription( $id ) );
+		$this->assertIsArray( \RevisionsDigest\get_subscription( $id ) );
 	}
 
-	public function test_cron_drops_subscription_whose_owner_lost_the_capability(): void {
+	public function test_cron_pauses_subscription_while_owner_lacks_the_capability(): void {
 		$user = $this->act_as( 'contributor' );
 		$id   = $this->seed_subscription( $user->ID, $user->user_email );
 
@@ -256,7 +256,31 @@ class Test_Subscription_Security extends TestCase {
 		do_action( 'revisions_digest_send_emails' );
 
 		$this->assertSame( [], $this->get_mail_recipients() );
-		$this->assertNull( \RevisionsDigest\get_subscription( $id ) );
+		$this->assertIsArray( \RevisionsDigest\get_subscription( $id ), 'A temporary loss of the capability must not delete the subscription.' );
+
+		// Sending resumes once the capability is back.
+		$user->set_role( 'contributor' );
+
+		do_action( 'revisions_digest_send_emails' );
+
+		$this->assertSame( [ $user->user_email ], $this->get_mail_recipients() );
+	}
+
+	public function test_cron_sends_to_a_subscription_created_without_a_user(): void {
+		wp_set_current_user( 0 );
+
+		$id = \RevisionsDigest\add_email_subscription(
+			[
+				'email'     => 'cli-created@example.test',
+				'frequency' => 'daily',
+			]
+		);
+		$this->assertIsString( $id );
+
+		do_action( 'revisions_digest_send_emails' );
+
+		$this->assertSame( [ 'cli-created@example.test' ], $this->get_mail_recipients() );
+		$this->assertIsArray( \RevisionsDigest\get_subscription( $id ) );
 	}
 
 	public function test_cron_still_sends_to_a_valid_owner(): void {

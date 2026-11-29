@@ -662,7 +662,8 @@ function delete_email_subscription( string $id ) {
  *
  * Only users who manage the site may subscribe an address other than their
  * own, so that the digest cannot be pointed at arbitrary recipients. Calls
- * made without a logged-in user (WP-CLI, cron) are not restricted.
+ * made without a logged-in user (WP-CLI, a migration) are not restricted, and
+ * the subscriptions they create have no owner.
  *
  * @since 1.0.0
  *
@@ -740,17 +741,24 @@ function get_subscription_owner_id( $subscription ): int {
 }
 
 /**
- * Check whether the owner of a subscription may still receive digests.
+ * Check whether the owner of a subscription may currently receive digests.
  *
- * The owner must still exist and still be able to edit posts on this site.
+ * The owner must exist and be able to edit posts on this site. A subscription
+ * with no owner can only be created from code (WP-CLI, a migration), so it is
+ * trusted and always allowed.
  *
  * @since 1.0.0
  *
  * @param mixed $subscription The subscription data.
- * @return bool Whether the owner is still valid.
+ * @return bool Whether digests may be sent for the subscription.
  */
 function is_subscription_owner_valid( $subscription ): bool {
-	$user = get_userdata( get_subscription_owner_id( $subscription ) );
+	$owner_id = get_subscription_owner_id( $subscription );
+	if ( $owner_id <= 0 ) {
+		return true;
+	}
+
+	$user = get_userdata( $owner_id );
 
 	return $user instanceof WP_User && user_can( $user, 'edit_posts' );
 }
@@ -764,7 +772,12 @@ function is_subscription_owner_valid( $subscription ): bool {
  * @return string The owner label.
  */
 function get_subscription_owner_label( $subscription ): string {
-	$user = get_userdata( get_subscription_owner_id( $subscription ) );
+	$owner_id = get_subscription_owner_id( $subscription );
+	if ( $owner_id <= 0 ) {
+		return __( 'No owner', 'revisions-digest' );
+	}
+
+	$user = get_userdata( $owner_id );
 
 	if ( ! $user instanceof WP_User ) {
 		return __( 'Owner: unknown user', 'revisions-digest' );
@@ -959,9 +972,12 @@ add_action(
 		$subscriptions = get_email_subscriptions();
 
 		foreach ( $subscriptions as $id => $subscription ) {
-			// Drop subscriptions whose owner was removed or can no longer edit posts.
+			/*
+			 * Skip, but keep, subscriptions whose owner cannot edit posts right now,
+			 * so a temporary role change does not lose them. They are deleted when
+			 * the owner is deleted or removed from the site.
+			 */
 			if ( ! is_subscription_owner_valid( $subscription ) ) {
-				delete_email_subscription( (string) $id );
 				continue;
 			}
 
