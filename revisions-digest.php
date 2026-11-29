@@ -235,17 +235,25 @@ function render_widget_content( array $changes ): void {
 				esc_html__( 'Edit', 'revisions-digest' )
 			);
 
-			$diffstat = get_change_diffstat( $change );
-			if ( $diffstat['added'] > 0 || $diffstat['removed'] > 0 ) {
-				printf(
-					'<p class="revisions-digest-diffstat"><span class="revisions-digest-added">%1$s</span> <span class="revisions-digest-removed">%2$s</span></p>',
+			$diffstat       = get_change_diffstat( $change );
+			$diffstat_parts = [];
+
+			if ( $diffstat['added'] > 0 ) {
+				$diffstat_parts[] = sprintf(
+					'<span class="revisions-digest-added">%s</span>',
 					esc_html(
 						sprintf(
 							/* translators: %s: number of lines added */
 							_n( '%s addition', '%s additions', $diffstat['added'], 'revisions-digest' ),
 							number_format_i18n( $diffstat['added'] )
 						)
-					),
+					)
+				);
+			}
+
+			if ( $diffstat['removed'] > 0 ) {
+				$diffstat_parts[] = sprintf(
+					'<span class="revisions-digest-removed">%s</span>',
 					esc_html(
 						sprintf(
 							/* translators: %s: number of lines removed */
@@ -254,6 +262,10 @@ function render_widget_content( array $changes ): void {
 						)
 					)
 				);
+			}
+
+			if ( ! empty( $diffstat_parts ) ) {
+				echo '<p class="revisions-digest-diffstat">' . implode( ' ', $diffstat_parts ) . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 			}
 
 			$authors = array_filter(

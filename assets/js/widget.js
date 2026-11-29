@@ -171,41 +171,53 @@
 			}
 			html += '</h3>';
 
-			if (change.lines_added || change.lines_removed) {
-				const added = change.lines_added || 0;
-				const removed = change.lines_removed || 0;
-				html += '<p class="revisions-digest-diffstat">';
-				html +=
+			const added = change.lines_added || 0;
+			const removed = change.lines_removed || 0;
+			const diffstatParts = [];
+
+			if (added > 0) {
+				diffstatParts.push(
 					'<span class="revisions-digest-added">' +
-					escapeHtml(
-						sprintf(
-							/* translators: %s: number of lines added */
-							_n(
-								'%s addition',
-								'%s additions',
-								added,
-								'revisions-digest'
-							),
-							formatNumber(added)
-						)
-					) +
-					'</span> ';
-				html +=
+						escapeHtml(
+							sprintf(
+								/* translators: %s: number of lines added */
+								_n(
+									'%s addition',
+									'%s additions',
+									added,
+									'revisions-digest'
+								),
+								formatNumber(added)
+							)
+						) +
+						'</span>'
+				);
+			}
+
+			if (removed > 0) {
+				diffstatParts.push(
 					'<span class="revisions-digest-removed">' +
-					escapeHtml(
-						sprintf(
-							/* translators: %s: number of lines removed */
-							_n(
-								'%s deletion',
-								'%s deletions',
-								removed,
-								'revisions-digest'
-							),
-							formatNumber(removed)
-						)
-					) +
-					'</span>';
-				html += '</p>';
+						escapeHtml(
+							sprintf(
+								/* translators: %s: number of lines removed */
+								_n(
+									'%s deletion',
+									'%s deletions',
+									removed,
+									'revisions-digest'
+								),
+								formatNumber(removed)
+							)
+						) +
+						'</span>'
+				);
+			}
+
+			if (diffstatParts.length > 0) {
+				html +=
+					'<p class="revisions-digest-diffstat">' +
+					diffstatParts.join(' ') +
+					'</p>';
 			}
 
 			// Authors and collapsible diff

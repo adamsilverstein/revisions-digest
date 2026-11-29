@@ -243,6 +243,40 @@ class Test_Diffstat extends TestCase {
 	}
 
 	/**
+	 * A side with no lines is left out, so "0 deletions" is never shown.
+	 */
+	public function test_widget_omits_a_side_with_no_lines(): void {
+		$this->create_modified_page(
+			[ 'post_content' => 'First line' ],
+			[ 'post_content' => "First line\nSecond line" ]
+		);
+
+		ob_start();
+		render_widget_content( ( new Digest() )->get_changes() );
+		$output = (string) ob_get_clean();
+
+		$this->assertStringContainsString( '<span class="revisions-digest-added">1 addition</span>', $output );
+		$this->assertStringNotContainsString( 'revisions-digest-removed', $output );
+	}
+
+	/**
+	 * A change that only removes lines shows no additions.
+	 */
+	public function test_widget_omits_additions_when_lines_are_only_removed(): void {
+		$this->create_modified_page(
+			[ 'post_content' => "First line\nSecond line" ],
+			[ 'post_content' => 'First line' ]
+		);
+
+		ob_start();
+		render_widget_content( ( new Digest() )->get_changes() );
+		$output = (string) ob_get_clean();
+
+		$this->assertStringContainsString( '<span class="revisions-digest-removed">1 deletion</span>', $output );
+		$this->assertStringNotContainsString( 'revisions-digest-added', $output );
+	}
+
+	/**
 	 * A widget rendered from entries cached before the upgrade shows no counts and raises no notice.
 	 */
 	public function test_widget_renders_entry_without_stored_counts(): void {
