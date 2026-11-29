@@ -284,6 +284,27 @@ class Test_AI_Summaries extends TestCase {
 		$this->assertSame( 'Fixed Tom & "Jerry"', $data['changes'][0]['ai_summary'] );
 	}
 
+	public function test_change_with_no_text_difference_is_not_sent(): void {
+		$page = self::post_factory(
+			[
+				'post_content'  => '<p>Same words</p>',
+				'post_date'     => gmdate( 'Y-m-d H:i:s', strtotime( '-2 months' ) ),
+				'post_modified' => gmdate( 'Y-m-d H:i:s', strtotime( '-4 days' ) ),
+			]
+		);
+		wp_save_post_revision( $page->ID );
+		wp_update_post(
+			[
+				'ID'           => $page->ID,
+				'post_content' => '<p class="lead">Same words</p>',
+			]
+		);
+
+		$this->enable_and_generate();
+
+		$this->assertSame( [], $this->calls );
+	}
+
 	public function test_wrapping_quotes_are_removed(): void {
 		$this->reply = '"Rewrote the intro."';
 		$this->create_changed_page();

@@ -258,6 +258,12 @@ final class AI_Summaries {
 
 		$context = self::build_context( $post, $earliest, $latest );
 
+		// Nothing to describe, eg. only an excerpt or markup changed.
+		if ( '' === $context['diff'] ) {
+			self::store( $post_id, $earliest_id . '-' . $latest_id, '' );
+			return null;
+		}
+
 		++self::$requested;
 		$summary = self::sanitize_summary( self::request_summary( $context ) );
 
