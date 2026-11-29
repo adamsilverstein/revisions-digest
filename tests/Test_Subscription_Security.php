@@ -621,4 +621,24 @@ class Test_Subscription_Security extends TestCase {
 		$this->assertTrue( $retry['success'] );
 		$this->assertSame( [ $user->user_email ], $this->get_mail_recipients() );
 	}
+
+	public function test_throttle_message_reports_the_configured_wait(): void {
+		add_filter(
+			'revisions_digest_test_email_throttle',
+			static function (): int {
+				return 10 * MINUTE_IN_SECONDS;
+			}
+		);
+
+		$user = $this->act_as( 'contributor' );
+		$id   = $this->seed_subscription( $user->ID, $user->user_email );
+
+		$this->do_ajax( 'revisions_digest_send_test_email', [ 'id' => $id ] );
+		$throttled = $this->do_ajax( 'revisions_digest_send_test_email', [ 'id' => $id ] );
+
+		$this->assertFalse( $throttled['success'] );
+		$this->assertIsString( $throttled['data']['message'] );
+		$this->assertStringNotContainsString( 'a minute', $throttled['data']['message'] );
+		$this->assertMatchesRegularExpression( '/\b(59\d|600) seconds\b/', $throttled['data']['message'] );
+	}
 }

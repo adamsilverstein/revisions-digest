@@ -1821,9 +1821,21 @@ add_action(
 			wp_send_json_error( [ 'message' => __( 'Subscription not found.', 'revisions-digest' ) ] );
 		}
 
-		if ( claim_test_email_slot( $id, get_current_user_id() ) > 0 ) {
+		$wait = claim_test_email_slot( $id, get_current_user_id() );
+		if ( $wait > 0 ) {
 			wp_send_json_error(
-				[ 'message' => __( 'A test email was sent recently. Please wait a minute before sending another.', 'revisions-digest' ) ],
+				[
+					'message' => sprintf(
+						/* translators: %d: number of seconds */
+						_n(
+							'A test email was sent recently. Please wait %d second before sending another.',
+							'A test email was sent recently. Please wait %d seconds before sending another.',
+							$wait,
+							'revisions-digest'
+						),
+						$wait
+					),
+				],
 				429
 			);
 		}
