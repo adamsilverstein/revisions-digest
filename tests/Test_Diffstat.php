@@ -155,6 +155,24 @@ class Test_Diffstat extends TestCase {
 	}
 
 	/**
+	 * Whitespace-only lines are not counted.
+	 */
+	public function test_whitespace_only_lines_are_not_counted(): void {
+		$this->create_modified_page(
+			[ 'post_content' => 'First line' ],
+			[ 'post_content' => "First line\n \nSecond line\n\t\nThird line" ]
+		);
+
+		$this->assertSame(
+			[
+				'added'   => 2,
+				'removed' => 0,
+			],
+			$this->get_only_diffstat()
+		);
+	}
+
+	/**
 	 * Post text that mentions the diff table's class names does not change the counts.
 	 */
 	public function test_diff_class_names_in_content_are_not_counted(): void {

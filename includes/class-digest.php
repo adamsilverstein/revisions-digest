@@ -559,7 +559,7 @@ class Digest {
 	/**
 	 * Count the lines added and removed across a set of diffs.
 	 *
-	 * A changed line counts as one addition plus one deletion. Empty lines are
+	 * A changed line counts as one addition plus one deletion. Blank lines are
 	 * skipped, so filling in an empty field is not also counted as a deletion.
 	 *
 	 * @since 1.1.0
@@ -590,12 +590,12 @@ class Digest {
 	}
 
 	/**
-	 * Count the non-empty lines on one side of a diff edit.
+	 * Count the non-blank lines on one side of a diff edit.
 	 *
 	 * @since 1.1.0
 	 *
 	 * @param mixed $lines The lines, or false when the edit has none on this side.
-	 * @return int Number of non-empty lines.
+	 * @return int Number of non-blank lines.
 	 */
 	private function count_lines( $lines ): int {
 		if ( ! is_array( $lines ) ) {
@@ -606,7 +606,7 @@ class Digest {
 			array_filter(
 				$lines,
 				static function ( $line ): bool {
-					return '' !== $line;
+					return is_string( $line ) && '' !== trim( $line );
 				}
 			)
 		);
