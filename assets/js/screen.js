@@ -386,6 +386,20 @@
 				status
 					? el('p', { className: 'revisions-digest-status' }, status)
 					: null,
+				// Model output, labelled as AI-generated. React escapes the text.
+				change.ai_summary
+					? el(
+							'p',
+							{ className: 'revisions-digest-ai-summary' },
+							el(
+								'strong',
+								null,
+								__('AI-generated summary:', 'revisions-digest')
+							),
+							' ',
+							change.ai_summary
+						)
+					: null,
 				sections.map(function (section) {
 					return el(DiffSection, {
 						key: section[0],

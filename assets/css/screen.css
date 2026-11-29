@@ -174,3 +174,12 @@
 	color: #50575e;
 	font-style: italic;
 }
+
+/* AI-generated summary of a change */
+.revisions-digest-screen-entry .revisions-digest-ai-summary {
+	margin: 0 0 16px;
+	padding: 6px 10px;
+	background: #f0f6fc;
+	border-left: 4px solid #72aee6;
+	color: #1d2327;
+}
