@@ -1236,12 +1236,10 @@ class Test_Subscription_Security extends TestCase {
 		$xpath = new \DOMXPath( $document );
 
 		$in_widget = $xpath->query( '//div[contains(concat(" ", normalize-space(@class), " "), " revisions-digest-widget ")]//div[contains(concat(" ", normalize-space(@class), " "), " revisions-digest-subscriptions ")]' );
-		$this->assertInstanceOf( \DOMNodeList::class, $in_widget );
-		$this->assertSame( 1, $in_widget->length, 'The subscription section should be rendered once inside the widget.' );
+		$this->assertSame( 1, $in_widget instanceof \DOMNodeList ? $in_widget->length : -1, 'The subscription section should be rendered once inside the widget.' );
 
 		$in_results = $xpath->query( '//div[contains(concat(" ", normalize-space(@class), " "), " revisions-digest-results ")]//*[contains(concat(" ", normalize-space(@class), " "), " revisions-digest-subscriptions ") or @id="revisions-digest-add-subscription" or @id="revisions-digest-subscription-list"]' );
-		$this->assertInstanceOf( \DOMNodeList::class, $in_results );
-		$this->assertSame( 0, $in_results->length, 'The subscription section should not be inside the results container.' );
+		$this->assertSame( 0, $in_results instanceof \DOMNodeList ? $in_results->length : -1, 'The subscription section should not be inside the results container.' );
 	}
 
 	public function test_subscription_form_is_hidden_from_users_who_cannot_view_the_digest(): void {
