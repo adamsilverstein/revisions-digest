@@ -817,47 +817,87 @@ function get_unsubscribe_url( string $subscription_id ): string {
 }
 
 /**
- * Handle unsubscribe requests via query parameter.
+ * Build the confirmation form shown when an unsubscribe link is opened.
+ *
+ * @since 1.0.0
+ *
+ * @param string $subscription_id The subscription ID.
+ * @return string The escaped form HTML.
  */
-add_action(
-	'template_redirect',
-	function (): void {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Unsubscribe links use HMAC token verification, not nonces.
-		if ( empty( $_GET['revisions_digest_unsubscribe'] ) || empty( $_GET['token'] ) ) {
-			return;
-		}
+function get_unsubscribe_confirmation_form( string $subscription_id ): string {
+	return sprintf(
+		'<p>%1$s</p><form method="post" action="%2$s"><p><button type="submit" class="button button-large">%3$s</button></p></form>',
+		esc_html__( 'Do you want to stop receiving the Revisions Digest at this address?', 'revisions-digest' ),
+		esc_url( get_unsubscribe_url( $subscription_id ) ),
+		esc_html__( 'Unsubscribe', 'revisions-digest' )
+	);
+}
 
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		$subscription_id = sanitize_text_field( wp_unslash( $_GET['revisions_digest_unsubscribe'] ) );
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		$token          = sanitize_text_field( wp_unslash( $_GET['token'] ) );
-		$expected_token = get_unsubscribe_token( $subscription_id );
+/**
+ * Handle unsubscribe requests via query parameter.
+ *
+ * Opening the link only shows a confirmation form. The subscription is removed
+ * when that form is submitted, so mail scanners that prefetch links do not
+ * unsubscribe people. One-click unsubscribe from mail clients (RFC 8058) also
+ * arrives as a POST request to the same URL.
+ *
+ * @since 1.0.0
+ *
+ * @return void
+ */
+function handle_unsubscribe_request(): void {
+	// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Unsubscribe links use HMAC token verification, not nonces.
+	$subscription_id = isset( $_GET['revisions_digest_unsubscribe'] ) && is_string( $_GET['revisions_digest_unsubscribe'] )
+		? sanitize_text_field( wp_unslash( $_GET['revisions_digest_unsubscribe'] ) )
+		: '';
+	$token           = isset( $_GET['token'] ) && is_string( $_GET['token'] )
+		? sanitize_text_field( wp_unslash( $_GET['token'] ) )
+		: '';
+	// phpcs:enable WordPress.Security.NonceVerification.Recommended
 
-		if ( ! hash_equals( $expected_token, $token ) ) {
-			wp_die(
-				esc_html__( 'Invalid unsubscribe link.', 'revisions-digest' ),
-				esc_html__( 'Error', 'revisions-digest' ),
-				[ 'response' => 403 ]
-			);
-		}
+	if ( '' === $subscription_id || '' === $token ) {
+		return;
+	}
 
-		$result = delete_email_subscription( $subscription_id );
-
-		if ( is_wp_error( $result ) ) {
-			wp_die(
-				esc_html( $result->get_error_message() ),
-				esc_html__( 'Error', 'revisions-digest' ),
-				[ 'response' => 404 ]
-			);
-		}
-
+	if ( ! hash_equals( get_unsubscribe_token( $subscription_id ), $token ) ) {
 		wp_die(
-			esc_html__( 'You have been unsubscribed from the Revisions Digest.', 'revisions-digest' ),
-			esc_html__( 'Unsubscribed', 'revisions-digest' ),
+			esc_html__( 'Invalid unsubscribe link.', 'revisions-digest' ),
+			esc_html__( 'Error', 'revisions-digest' ),
+			[ 'response' => 403 ]
+		);
+	}
+
+	$method = isset( $_SERVER['REQUEST_METHOD'] ) && is_string( $_SERVER['REQUEST_METHOD'] )
+		? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) )
+		: 'GET';
+
+	if ( 'POST' !== $method && null !== get_subscription( $subscription_id ) ) {
+		nocache_headers();
+		wp_die(
+			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in get_unsubscribe_confirmation_form().
+			get_unsubscribe_confirmation_form( $subscription_id ),
+			esc_html__( 'Unsubscribe', 'revisions-digest' ),
 			[ 'response' => 200 ]
 		);
 	}
-);
+
+	$result = delete_email_subscription( $subscription_id );
+
+	if ( is_wp_error( $result ) ) {
+		wp_die(
+			esc_html( $result->get_error_message() ),
+			esc_html__( 'Error', 'revisions-digest' ),
+			[ 'response' => 404 ]
+		);
+	}
+
+	wp_die(
+		esc_html__( 'You have been unsubscribed from the Revisions Digest.', 'revisions-digest' ),
+		esc_html__( 'Unsubscribed', 'revisions-digest' ),
+		[ 'response' => 200 ]
+	);
+}
+add_action( 'template_redirect', __NAMESPACE__ . '\handle_unsubscribe_request' );
 
 /**
  * Register custom cron schedules.

@@ -18,6 +18,7 @@ class Test_Subscription_Security extends TestCase {
 
 	public function tear_down(): void {
 		reset_phpmailer_instance();
+		$_SERVER['REQUEST_METHOD'] = 'GET';
 		parent::tear_down();
 	}
 
@@ -390,5 +391,95 @@ class Test_Subscription_Security extends TestCase {
 		\RevisionsDigest\get_digest_changes_for_timeframe( '-1 week ' . $step );
 
 		$this->assertCount( 1, $keys );
+	}
+
+	/**
+	 * Simulate a request to an unsubscribe link and return the resulting wp_die() message.
+	 *
+	 * @param string $method The HTTP request method.
+	 * @param string $id     The subscription ID.
+	 * @param string $token  The unsubscribe token.
+	 * @return string The message passed to wp_die().
+	 */
+	private function request_unsubscribe( string $method, string $id, string $token ): string {
+		$_SERVER['REQUEST_METHOD'] = $method;
+		$_GET                      = [
+			'revisions_digest_unsubscribe' => $id,
+			'token'                        => $token,
+		];
+
+		try {
+			\RevisionsDigest\handle_unsubscribe_request();
+		} catch ( \WPDieException $e ) {
+			return $e->getMessage();
+		}
+
+		$this->fail( 'The unsubscribe handler did not end the request.' );
+	}
+
+	public function test_unsubscribe_handler_is_hooked(): void {
+		$this->assertNotFalse( has_action( 'template_redirect', 'RevisionsDigest\handle_unsubscribe_request' ) );
+		$this->assertNotFalse( has_action( 'deleted_user', 'RevisionsDigest\delete_user_subscriptions' ) );
+	}
+
+	public function test_unsubscribe_request_without_parameters_is_ignored(): void {
+		$_GET = [];
+
+		\RevisionsDigest\handle_unsubscribe_request();
+
+		$this->assertSame( [], \RevisionsDigest\get_email_subscriptions() );
+	}
+
+	public function test_unsubscribe_link_does_not_unsubscribe_on_get(): void {
+		$id = $this->seed_subscription( 1, 'reader@example.test' );
+
+		$message = $this->request_unsubscribe( 'GET', $id, \RevisionsDigest\get_unsubscribe_token( $id ) );
+
+		$this->assertIsArray( \RevisionsDigest\get_subscription( $id ) );
+		$this->assertStringContainsString( '<form method="post"', $message );
+	}
+
+	public function test_unsubscribe_link_does_not_unsubscribe_on_head(): void {
+		$id = $this->seed_subscription( 1, 'reader@example.test' );
+
+		$this->request_unsubscribe( 'HEAD', $id, \RevisionsDigest\get_unsubscribe_token( $id ) );
+
+		$this->assertIsArray( \RevisionsDigest\get_subscription( $id ) );
+	}
+
+	public function test_unsubscribe_confirmation_post_unsubscribes(): void {
+		$id = $this->seed_subscription( 1, 'reader@example.test' );
+
+		// Mail clients send this body for one-click unsubscribe (RFC 8058).
+		$_POST = [ 'List-Unsubscribe' => 'One-Click' ];
+
+		$message = $this->request_unsubscribe( 'POST', $id, \RevisionsDigest\get_unsubscribe_token( $id ) );
+
+		$this->assertNull( \RevisionsDigest\get_subscription( $id ) );
+		$this->assertStringNotContainsString( '<form', $message );
+	}
+
+	/**
+	 * @dataProvider data_request_methods
+	 *
+	 * @param string $method The HTTP request method.
+	 */
+	public function test_unsubscribe_rejects_an_invalid_token( string $method ): void {
+		$id = $this->seed_subscription( 1, 'reader@example.test' );
+
+		$message = $this->request_unsubscribe( $method, $id, 'not-the-token' );
+
+		$this->assertIsArray( \RevisionsDigest\get_subscription( $id ) );
+		$this->assertStringNotContainsString( '<form', $message );
+	}
+
+	/**
+	 * @return array<string, array{0: string}>
+	 */
+	public function data_request_methods(): array {
+		return [
+			'GET'  => [ 'GET' ],
+			'POST' => [ 'POST' ],
+		];
 	}
 }
