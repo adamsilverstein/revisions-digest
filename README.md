@@ -56,6 +56,7 @@ Custom code that shows a digest to a user should pass it through `Digest::filter
 | REST API | `GET /wp-json/revisions-digest/v1/digest` | Logged in users who can edit the digest's post types, for the posts they can edit |
 | WP-CLI | `wp revisions-digest list` | Anyone with shell access |
 | Webhooks | JSON `POST` to the URLs you configure | Slack or any service that accepts a webhook |
+| Network dashboard widget | **Network Admin → Dashboard → Recent Changes Across the Network** (multisite) | Super admins, for the posts they can edit on each site |
 
 ### Dashboard widget
 
@@ -102,9 +103,25 @@ wp revisions-digest list --period=month --group-by=user --format=json
 
 # Clear all cached digests
 wp revisions-digest flush-cache
+
+# Multisite: list changes across the most recently updated sites
+wp revisions-digest network --period=day --max-sites=50 --format=json
 ```
 
 `--format` accepts `table`, `json`, `csv`, `yaml` and `count`.
+
+### Multisite
+
+Each site of a network keeps its own digest, widget, subscriptions and settings. When the plugin is network activated, the network admin dashboard also gets a **Recent Changes Across the Network** widget that lists the past week's changes grouped by site, with links to each post's edit screen and to the site's dashboard for the full digest.
+
+Networks can have thousands of sites, so the network widget is built to stay cheap:
+
+- It only looks at the 20 most recently updated active sites with an update in the period (`revisions_digest_network_max_sites`). Archived, spam and deleted sites are skipped. Core moves a site's `last_updated` date when content is published or trashed; the plugin also moves it when published content of a digest post type is edited, at most once every five minutes per site.
+- Each site is summarised from its own cached digest, built with that site's post type and watch list settings. Sites already cached render with the page.
+- Sites that are not cached load after the page, one site per request, so opening the network dashboard never builds every site's digest at once.
+- Entries are limited to posts the viewer can edit on each site, and up to 5 are listed per site (`revisions_digest_network_entries_per_site`).
+
+The widget needs `manage_network` (`revisions_digest_network_capability`). Network email subscriptions are not supported yet.
 
 ### Webhooks
 
@@ -229,6 +246,12 @@ $changes = \RevisionsDigest\get_digest_with_descriptions( Digest::PERIOD_WEEK, D
 | `revisions_digest_webhook_payload` | Change the JSON body sent to webhooks. |
 | `revisions_digest_pre_resolve_webhook_host` | Short-circuit the plugin's own DNS lookup when checking a webhook host. Core's URL validation still does its own lookup; if that fails for a host this filter resolved to a public address, the URL is kept as unresolved. Mostly useful in tests. |
 | `revisions_digest_view_capability` | Change the capabilities that allow seeing the widget, RSS feed and REST endpoint. Default: the `edit_posts` capability of each post type in the digest. |
+| `revisions_digest_network_enabled` | Turn the network digest on or off. Default: on when the plugin is network activated. |
+| `revisions_digest_network_capability` | Change the capability needed for the network widget. Default: `manage_network`. |
+| `revisions_digest_network_period` | Change the period the network widget covers: `day`, `week` (default) or `month`. |
+| `revisions_digest_network_max_sites` | Change how many of the most recently updated sites the network digest covers. Default: 20. |
+| `revisions_digest_network_entries_per_site` | Change how many changes the network widget lists per site. Default: 5. |
+| `revisions_digest_network_site_query_args` | Change the `get_sites()` arguments that pick the sites in the network digest. |
 
 ## Requirements
 
@@ -275,6 +298,12 @@ Then run the tests:
 
 ```bash
 ./vendor/bin/phpunit
+```
+
+The network digest tests are in the `ms-required` group and are skipped unless the suite runs as multisite:
+
+```bash
+WP_MULTISITE=1 ./vendor/bin/phpunit
 ```
 
 ### Building the plugin zip

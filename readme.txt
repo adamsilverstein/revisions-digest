@@ -28,6 +28,7 @@ For the chosen period (day, week or month) a digest lists:
 * **REST API** - `GET /wp-json/revisions-digest/v1/digest` for users who can edit the content in the digest.
 * **WP-CLI** - `wp revisions-digest list` with table, JSON, CSV and YAML output.
 * **Webhooks** - a JSON summary POSTed to the URLs you choose once per period. It works with Slack incoming webhooks as is.
+* **Network dashboard** - on multisite, a widget on the network admin dashboard lists recent changes across the most recently updated sites.
 
 = Settings =
 
@@ -82,6 +83,10 @@ The last failed delivery for each URL is shown under the Webhooks setting on Set
 
 Yes. Add post IDs or term IDs to the watch list under Settings > Reading and the digest only includes those posts and any post in those terms.
 
+= Does it work on multisite? =
+
+Yes. Each site has its own digest, settings and subscriptions. When the plugin is network activated, super admins also get a Recent Changes Across the Network widget on the network admin dashboard. It covers the 20 most recently updated sites, uses each site's own settings and cached digest, and loads sites that are not cached yet one at a time, so it stays fast on large networks. `wp revisions-digest network` lists the same changes from the command line. Network email subscriptions are not available yet.
+
 = Does the plugin send data anywhere? =
 
 Only to the webhook URLs you add yourself, and to the email addresses that subscribe. Nothing is sent by default.
@@ -92,6 +97,10 @@ Only to the webhook URLs you add yourself, and to the email addresses that subsc
 2. The Revisions Digest settings on the Reading settings screen.
 
 == Changelog ==
+
+= 1.2.0 =
+
+* Add a network-wide digest for multisite: a Recent Changes Across the Network widget on the network admin dashboard and a `wp revisions-digest network` command.
 
 = 1.1.0 =
 
