@@ -589,11 +589,14 @@ class Test_Digest_Class extends TestCase {
 	 * @group digest
 	 */
 	public function test_group_description_for_several_authors(): void {
+		// One timestamp for both pages, so they share a date group even across midnight.
+		$modified = (int) strtotime( '-2 days' );
+
 		wp_set_current_user( self::factory()->user->create( [ 'display_name' => 'Ada Editor' ] ) );
-		$this->create_page_with_revisions( 'Old one', 'New one', strtotime( '-10 days' ), strtotime( '-2 days' ) );
+		$this->create_page_with_revisions( 'Old one', 'New one', strtotime( '-10 days' ), $modified );
 
 		wp_set_current_user( self::factory()->user->create( [ 'display_name' => 'Grace Writer' ] ) );
-		$this->create_page_with_revisions( 'Old two', 'New two', strtotime( '-10 days' ), strtotime( '-2 days' ) );
+		$this->create_page_with_revisions( 'Old two', 'New two', strtotime( '-10 days' ), $modified );
 
 		$grouped = ( new Digest( Digest::PERIOD_MONTH, Digest::GROUP_BY_DATE ) )->get_grouped_changes();
 
@@ -1058,12 +1061,15 @@ class Test_Digest_Class extends TestCase {
 	 * @group digest
 	 */
 	public function test_group_description_is_neutral_with_unresolved_author(): void {
+		// One timestamp for both pages, so they share a date group even across midnight.
+		$modified = (int) strtotime( '-2 days' );
+
 		wp_set_current_user( self::factory()->user->create( [ 'display_name' => 'Ada Editor' ] ) );
-		$this->create_page_with_revisions( 'Old one', 'New one', strtotime( '-10 days' ), strtotime( '-2 days' ) );
+		$this->create_page_with_revisions( 'Old one', 'New one', strtotime( '-10 days' ), $modified );
 
 		// Saved with no user, as cron or WP-CLI would.
 		wp_set_current_user( 0 );
-		$this->create_page_with_revisions( 'Old two', 'New two', strtotime( '-10 days' ), strtotime( '-2 days' ) );
+		$this->create_page_with_revisions( 'Old two', 'New two', strtotime( '-10 days' ), $modified );
 
 		$grouped = ( new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_DATE ) )->get_grouped_changes();
 
@@ -1094,5 +1100,90 @@ class Test_Digest_Class extends TestCase {
 
 		$this->assertSame( (string) $ada, $key( [ 0, 999999, $ada ] ) );
 		$this->assertSame( '0', $key( [ 0, 999999 ] ) );
+	}
+
+	/**
+	 * Create a page changed by a revision with no user and then by the current user.
+	 *
+	 * @return \WP_Post The page.
+	 */
+	private function create_page_with_unresolved_co_author(): \WP_Post {
+		$user = get_current_user_id();
+
+		// Saved with no user, as cron or WP-CLI would.
+		wp_set_current_user( 0 );
+		$page = $this->create_page_with_revisions( 'Old text', 'New text', strtotime( '-10 days' ), strtotime( '-2 days' ) );
+
+		wp_set_current_user( $user );
+		wp_update_post(
+			[
+				'ID'           => $page->ID,
+				'post_content' => 'Newer text',
+			]
+		);
+		wp_save_post_revision( $page->ID );
+		Digest::flush_cache();
+
+		return $page;
+	}
+
+	/**
+	 * A change is not credited to its known authors alone when another author
+	 * of it cannot be resolved.
+	 *
+	 * @group digest
+	 */
+	public function test_description_with_unresolved_co_author(): void {
+		$ada = self::factory()->user->create( [ 'display_name' => 'Ada Editor' ] );
+		wp_set_current_user( $ada );
+		$this->create_page_with_unresolved_co_author();
+
+		$digest  = new Digest( Digest::PERIOD_WEEK );
+		$changes = $digest->get_changes();
+
+		$this->assertCount( 1, $changes );
+		$this->assertSame( [ $ada, 0 ], $changes[0]['authors'] );
+
+		$grouped = $digest->get_grouped_changes();
+		$this->assertSame( 'Ada Editor and others made small changes today', reset( $grouped )['description'] );
+	}
+
+	/**
+	 * Two authors who share a display name still count as two.
+	 *
+	 * @group digest
+	 */
+	public function test_group_description_counts_authors_with_the_same_name(): void {
+		$modified = (int) strtotime( '-2 days' );
+
+		wp_set_current_user( self::factory()->user->create( [ 'display_name' => 'Alex Smith' ] ) );
+		$this->create_page_with_revisions( 'Old one', 'New one', strtotime( '-10 days' ), $modified );
+
+		wp_set_current_user( self::factory()->user->create( [ 'display_name' => 'Alex Smith' ] ) );
+		$this->create_page_with_revisions( 'Old two', 'New two', strtotime( '-10 days' ), $modified );
+
+		$grouped = ( new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_DATE ) )->get_grouped_changes();
+
+		$this->assertCount( 1, $grouped );
+		$this->assertSame( '2 authors made 2 changes in the last week', reset( $grouped )['description'] );
+	}
+
+	/**
+	 * A group keyed on a user keeps naming that user when one of its changes
+	 * also has an unresolved co-author.
+	 *
+	 * @group digest
+	 */
+	public function test_user_group_names_its_user_despite_unresolved_co_author(): void {
+		$ada = self::factory()->user->create( [ 'display_name' => 'Ada Editor' ] );
+		wp_set_current_user( $ada );
+
+		$this->create_page_with_revisions( 'Old one', 'New one', strtotime( '-10 days' ), strtotime( '-3 days' ) );
+		$this->create_page_with_unresolved_co_author();
+
+		$grouped = ( new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_USER ) )->get_grouped_changes();
+
+		$this->assertSame( [ $ada ], array_keys( $grouped ) );
+		$this->assertSame( 'Ada Editor made 2 changes in the last week', $grouped[ $ada ]['description'] );
 	}
 }

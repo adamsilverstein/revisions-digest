@@ -1095,70 +1095,53 @@ class Digest {
 			$names      = self::get_author_names( $author_ids );
 			$authors   += $names;
 
-			if ( count( $names ) < count( array_unique( $author_ids ) ) || empty( $names ) ) {
+			if ( $this->has_unresolved_author( $author_ids ) ) {
 				$unresolved = true;
 			}
 		}
 
-		$unique_authors = array_unique( $authors );
-		$author_count   = count( $unique_authors );
+		// Keyed by user ID, so two users with the same display name count as two.
+		$author_count = count( $authors );
 
 		// Naming or counting the known authors would credit them with changes
-		// whose author is unknown.
-		if ( $unresolved || 0 === $author_count ) {
+		// whose author is unknown. A group keyed on a user is that user's own,
+		// whoever else had a hand in one of its changes.
+		if ( 0 === $author_count || ( $unresolved && self::GROUP_BY_USER !== $this->group_by ) ) {
 			return sprintf( $this->get_unknown_authors_group_text( $count ), $count );
 		}
 
 		if ( 1 === $author_count ) {
-			return sprintf( $this->get_single_author_group_text( $count ), reset( $unique_authors ), $count );
+			$subject = reset( $authors );
+		} else {
+			/* translators: %d: Number of authors, always two or more. Used as the subject of a sentence, eg. "2 authors made 5 changes in the last week". */
+			$subject = sprintf( _n( '%d author', '%d authors', $author_count, 'revisions-digest' ), $author_count );
 		}
 
-		return sprintf( $this->get_multiple_authors_group_text( $count ), $author_count, $count );
+		return sprintf( $this->get_group_text( $count ), $subject, $count );
 	}
 
 	/**
-	 * Get the sentence for several changes by one author, for the digest period.
+	 * Get the sentence for several changes by known authors, for the digest period.
+	 *
+	 * The subject is passed in whole, so each string has one number to agree with.
 	 *
 	 * @since 1.1.0
 	 *
 	 * @param int $count Number of changes, used to pick the plural form.
-	 * @return string Translated sentence with author name and change count placeholders.
+	 * @return string Translated sentence with subject and change count placeholders.
 	 */
-	private function get_single_author_group_text( int $count ): string {
+	private function get_group_text( int $count ): string {
 		switch ( $this->period ) {
 			case self::PERIOD_DAY:
-				/* translators: 1: Author name, 2: Number of changes. */
+				/* translators: 1: Author name, or a count of authors such as "2 authors", 2: Number of changes. */
 				return _n( '%1$s made %2$d change in the last day', '%1$s made %2$d changes in the last day', $count, 'revisions-digest' );
 			case self::PERIOD_MONTH:
-				/* translators: 1: Author name, 2: Number of changes. */
+				/* translators: 1: Author name, or a count of authors such as "2 authors", 2: Number of changes. */
 				return _n( '%1$s made %2$d change in the last month', '%1$s made %2$d changes in the last month', $count, 'revisions-digest' );
 			case self::PERIOD_WEEK:
 			default:
-				/* translators: 1: Author name, 2: Number of changes. */
+				/* translators: 1: Author name, or a count of authors such as "2 authors", 2: Number of changes. */
 				return _n( '%1$s made %2$d change in the last week', '%1$s made %2$d changes in the last week', $count, 'revisions-digest' );
-		}
-	}
-
-	/**
-	 * Get the sentence for several changes by several authors, for the digest period.
-	 *
-	 * @since 1.1.0
-	 *
-	 * @param int $count Number of changes, used to pick the plural form.
-	 * @return string Translated sentence with author count and change count placeholders.
-	 */
-	private function get_multiple_authors_group_text( int $count ): string {
-		switch ( $this->period ) {
-			case self::PERIOD_DAY:
-				/* translators: 1: Number of authors, always two or more, 2: Number of changes. */
-				return _n( '%1$d authors made %2$d change in the last day', '%1$d authors made %2$d changes in the last day', $count, 'revisions-digest' );
-			case self::PERIOD_MONTH:
-				/* translators: 1: Number of authors, always two or more, 2: Number of changes. */
-				return _n( '%1$d authors made %2$d change in the last month', '%1$d authors made %2$d changes in the last month', $count, 'revisions-digest' );
-			case self::PERIOD_WEEK:
-			default:
-				/* translators: 1: Number of authors, always two or more, 2: Number of changes. */
-				return _n( '%1$d authors made %2$d change in the last week', '%1$d authors made %2$d changes in the last week', $count, 'revisions-digest' );
 		}
 	}
 
@@ -1192,7 +1175,8 @@ class Digest {
 	 * @return string Description.
 	 */
 	private function generate_single_description( array $change ): string {
-		$author_list = $this->get_author_list( array_values( self::get_author_names( (array) $change['authors'] ) ) );
+		$author_ids  = (array) $change['authors'];
+		$author_list = $this->get_author_list( array_values( self::get_author_names( $author_ids ) ), $this->has_unresolved_author( $author_ids ) );
 		$latest      = $change['latest'] ?? null;
 		$time_desc   = $this->get_time_description( $latest instanceof WP_Post ? $this->get_modified_timestamp( $latest ) : null );
 		$type        = $change['type'] ?? 'modified';
@@ -1264,19 +1248,40 @@ class Digest {
 	}
 
 	/**
+	 * Whether any of a change's author IDs does not belong to a user.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param array<int|string, mixed> $author_ids User IDs, as stored in a change's `authors`.
+	 * @return bool True when an ID does not resolve, or when there are none.
+	 */
+	private function has_unresolved_author( array $author_ids ): bool {
+		return empty( $author_ids ) || count( self::get_author_names( $author_ids ) ) < count( array_unique( $author_ids ) );
+	}
+
+	/**
 	 * Join author names into a list for the current locale.
 	 *
 	 * @since 1.1.0
 	 *
-	 * @param string[] $authors Author display names.
-	 * @return string The list, eg. "Ada and Grace", or a stand-in when no author is known.
+	 * @param string[] $authors    Author display names.
+	 * @param bool     $and_others Whether the change also has an author that could not be resolved.
+	 * @return string The list, eg. "Ada and Grace" or "Ada and others", or a stand-in when no
+	 *                author is known.
 	 */
-	private function get_author_list( array $authors ): string {
+	private function get_author_list( array $authors, bool $and_others = false ): string {
 		if ( empty( $authors ) ) {
 			return _x( 'Someone', 'unknown author of a change', 'revisions-digest' );
 		}
 
-		return wp_sprintf( '%l', $authors );
+		$list = wp_sprintf( '%l', $authors );
+
+		if ( $and_others ) {
+			/* translators: %s: Author name or list of names. Used as the subject of a sentence when other authors of the change are unknown, eg. "Ada and others made small changes today". */
+			return sprintf( __( '%s and others', 'revisions-digest' ), $list );
+		}
+
+		return $list;
 	}
 
 	/**
