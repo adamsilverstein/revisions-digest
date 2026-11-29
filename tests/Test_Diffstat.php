@@ -331,4 +331,20 @@ class Test_Diffstat extends TestCase {
 		$this->assertSame( 2, $data['changes'][0]['lines_added'] );
 		$this->assertSame( 1, $data['changes'][0]['lines_removed'] );
 	}
+
+	public function test_rest_schema_describes_line_counts(): void {
+		global $wp_rest_server;
+		$wp_rest_server = new WP_REST_Server();
+		do_action( 'rest_api_init' );
+
+		$data = $wp_rest_server->dispatch( new WP_REST_Request( 'OPTIONS', '/revisions-digest/v1/digest' ) )->get_data();
+		$this->assertIsArray( $data );
+
+		$properties = $data['schema']['properties']['changes']['items']['properties'];
+
+		foreach ( [ 'lines_added', 'lines_removed' ] as $field ) {
+			$this->assertSame( 'integer', $properties[ $field ]['type'] );
+			$this->assertSame( 0, $properties[ $field ]['minimum'] );
+		}
+	}
 }
