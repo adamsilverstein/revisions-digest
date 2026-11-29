@@ -121,6 +121,32 @@ class Test_Meta_Changes extends TestCase {
 		$this->assertSame( 'Categories', $change['label'] );
 	}
 
+	public function test_first_edit_of_a_post_created_published_shows_its_term_change(): void {
+		$events = self::factory()->category->create( [ 'name' => 'Events' ] );
+		$news   = self::factory()->category->create( [ 'name' => 'News' ] );
+		$post   = self::post_factory(
+			[
+				'post_type'     => 'post',
+				'post_content'  => 'Hello.',
+				'post_category' => [ $events ],
+				'post_date'     => gmdate( 'Y-m-d H:i:s', strtotime( '-1 month' ) ),
+			]
+		);
+		$this->assertSame( [], wp_get_post_revisions( $post->ID ), 'Precondition: no revision on create.' );
+
+		wp_update_post(
+			[
+				'ID'            => $post->ID,
+				'post_content'  => 'Hello again.',
+				'post_category' => [ $news ],
+			]
+		);
+
+		$change = $this->find( $this->entry_for( $post->ID )['meta_changes'], 'terms', 'category' );
+		$this->assertSame( [ 'News' ], $change['added'], 'The baseline snapshot holds the terms from before the edit.' );
+		$this->assertSame( [ 'Events' ], $change['removed'] );
+	}
+
 	public function test_tags_are_tracked(): void {
 		$post = $this->old_post();
 
