@@ -962,9 +962,14 @@ class Test_Hardening extends TestCase {
 	 *
 	 * @param array<string, int>|null $retry The stored retry record, if any.
 	 */
-	public function test_webhook_failure_notice_says_when_the_next_attempt_is( ?array $retry, string $expected ): void {
+	public function test_webhook_failure_notice_says_when_the_next_attempt_is( ?array $retry, bool $sent, string $expected ): void {
 		$url = 'https://93.184.216.34/hook';
 		update_option( 'revisions_digest_webhook_urls', [ $url ] );
+		if ( $sent ) {
+			update_option( 'revisions_digest_webhook_last_sent', time() );
+		} else {
+			delete_option( 'revisions_digest_webhook_last_sent' );
+		}
 		update_option(
 			'revisions_digest_webhook_failures',
 			[
@@ -988,29 +993,32 @@ class Test_Hardening extends TestCase {
 	}
 
 	/**
-	 * @return array<string, array{0: array<string, int>|null, 1: string}>
+	 * @return array<string, array{0: array<string, int>|null, 1: bool, 2: string}>
 	 */
 	public function data_webhook_failure_notices(): array {
 		$now = time();
 
 		return [
-			'retrying hourly'           => [
+			'retrying hourly'                 => [
 				[
 					'failed_runs'  => 1,
 					'next_attempt' => $now,
 					'since'        => $now,
 				],
+				false,
 				'It will be tried again within the hour.',
 			],
-			'retrying daily'            => [
+			'retrying daily'                  => [
 				[
 					'failed_runs'  => 3,
 					'next_attempt' => $now + DAY_IN_SECONDS,
 					'since'        => $now,
 				],
+				false,
 				'It will be tried again within a day.',
 			],
-			'other webhooks got through' => [ null, 'It will be tried again with the next digest.' ],
+			'other webhooks got through'      => [ null, true, 'It will be tried again with the next digest.' ],
+			'retry cleared by a URL change'   => [ null, false, 'It will be tried again within the hour.' ],
 		];
 	}
 

@@ -2066,13 +2066,14 @@ function render_webhook_urls_setting(): void {
 	</label>
 	<p class="description"><?php esc_html_e( 'One http(s) URL per line. Each digest period a JSON summary (Slack-compatible) is POSTed to these URLs. Leave empty to disable.', 'revisions-digest' ); ?></p>
 	<?php
-	$failures    = get_webhook_failures();
-	$failed_runs = get_webhook_retry()['failed_runs'];
+	$failures  = get_webhook_failures();
+	$last_sent = get_option( 'revisions_digest_webhook_last_sent', 0 );
 
-	// No retry record means another URL got through, so this one waits.
-	if ( 0 === $failed_runs ) {
+	// Once the digest has gone to another URL, a failed one waits for the
+	// next digest. While it is still due, the retry record sets the pace.
+	if ( ! webhook_due( is_numeric( $last_sent ) ? (int) $last_sent : 0, get_configured_period() ) ) {
 		$next = __( 'It will be tried again with the next digest.', 'revisions-digest' );
-	} elseif ( $failed_runs < WEBHOOK_HOURLY_RETRIES ) {
+	} elseif ( get_webhook_retry()['failed_runs'] < WEBHOOK_HOURLY_RETRIES ) {
 		$next = __( 'It will be tried again within the hour.', 'revisions-digest' );
 	} else {
 		$next = __( 'It will be tried again within a day.', 'revisions-digest' );
