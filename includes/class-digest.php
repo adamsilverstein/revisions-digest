@@ -154,6 +154,8 @@ class Digest {
 	 *         @type int[]     $authors       The IDs of authors of the changes.
 	 *         @type int       $lines_added   Lines added across the content, title and excerpt.
 	 *         @type int       $lines_removed Lines removed across the content, title and excerpt.
+	 *                                        With a block diff, the content's lines are
+	 *                                        the text lines the block diff shows.
 	 *     }
 	 * }
 	 */
@@ -310,27 +312,33 @@ class Digest {
 			$bounds  = $this->get_bound_revisions( $revisions );
 			$diff    = $this->get_diff( $bounds['latest'], $bounds['earliest'] );
 
-			$renderer    = new WP_Text_Diff_Renderer_Table(
+			$renderer      = new WP_Text_Diff_Renderer_Table(
 				[
 					'show_split_view'        => false,
 					'leading_context_lines'  => 1,
 					'trailing_context_lines' => 1,
 				]
 			);
-			$rendered    = null;
-			$diff_format = 'lines';
+			$rendered      = null;
+			$diff_format   = 'lines';
+			$content_diffs = [ $diff ];
 
 			if ( Block_Diff::is_enabled( $modified_post_id ) ) {
-				$rendered = Block_Diff::render( $bounds['earliest']->post_content, $bounds['latest']->post_content );
+				$block_diff = Block_Diff::build( $bounds['earliest']->post_content, $bounds['latest']->post_content );
+
+				// No block changed but the raw content did, eg. whitespace inside
+				// a block's markup: the line diff shows what that was.
+				if ( null !== $block_diff && '' !== $block_diff['rendered'] ) {
+					$rendered      = $block_diff['rendered'];
+					$diff_format   = 'blocks';
+					$content_diffs = $block_diff['text_diffs'];
+				}
 			}
 
-			// The line diff covers content without blocks, posts with too many
-			// blocks to pair, and changes the block diff cannot see, such as
-			// whitespace or the order of keys in a block's attributes.
-			if ( null === $rendered || '' === $rendered ) {
+			// The line diff also covers content without blocks and posts with
+			// too many blocks to pair.
+			if ( null === $rendered ) {
 				$rendered = $this->render_diff( $diff, $renderer );
-			} else {
-				$diff_format = 'blocks';
 			}
 
 			$title_diff       = $this->get_field_diff( $bounds['latest'], $bounds['earliest'], 'post_title' );
@@ -338,7 +346,9 @@ class Digest {
 			$title_rendered   = $title_diff ? $this->render_diff( $title_diff, $renderer ) : '';
 			$excerpt_rendered = $excerpt_diff ? $this->render_diff( $excerpt_diff, $renderer ) : '';
 
-			$line_counts = $this->get_line_counts( $diff, $title_diff, $excerpt_diff );
+			// Count the lines shown, so the counts agree with the diff: the
+			// text lines of a block diff, or the raw lines of a line diff.
+			$line_counts = $this->get_line_counts( $title_diff, $excerpt_diff, ...$content_diffs );
 
 			$data = [
 				'post_id'          => $modified_post_id,
