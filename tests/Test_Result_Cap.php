@@ -96,6 +96,24 @@ class Test_Result_Cap extends TestCase {
 		$this->assertSame( 0, $digest->get_omitted_count() );
 	}
 
+	public function test_edit_is_not_hidden_behind_newly_published_pages(): void {
+		// Ten pages published an hour ago, none with revisions.
+		for ( $i = 0; $i < 10; $i++ ) {
+			self::post_factory( [
+				'post_date' => date( 'Y-m-d H:i:s', strtotime( '-1 hour' ) ),
+			] );
+		}
+		$edited = $this->create_edited_page( strtotime( '-2 hours' ) );
+
+		$digest  = new Digest();
+		$changes = $digest->get_changes();
+
+		$this->assertCount( 11, $changes );
+		$this->assertSame( $edited, $changes[10]['post_id'] );
+		$this->assertSame( 'modified', $changes[10]['type'] );
+		$this->assertSame( 0, $digest->get_omitted_count() );
+	}
+
 	public function test_filtered_limit_keeps_newest_and_counts_the_rest(): void {
 		$expected = $this->create_edited_pages( 12 );
 		$this->limit_to_five();
