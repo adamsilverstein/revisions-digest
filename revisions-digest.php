@@ -1029,7 +1029,9 @@ function webhook_ip_is_link_local( string $ip ): bool {
  * Whether a webhook URL points at a link-local address.
  *
  * Checked before each delivery because core's URL validation only refuses
- * the range in recent releases.
+ * the range in recent releases. On those older versions this is best
+ * effort: the HTTP transport resolves the host again for the request, so a
+ * host whose DNS answer changes between the two lookups is not caught.
  *
  * @since 1.0.0
  *

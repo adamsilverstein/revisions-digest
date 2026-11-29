@@ -70,7 +70,7 @@ Emails are sent by an hourly WP-Cron event using `wp_mail()`. Make sure WP-Cron 
 
 = A webhook is not being delivered. What should I check? =
 
-The last failed delivery for each URL is shown under the Webhooks setting on Settings > Reading. URLs that point to a local or private address, or use a port other than 80, 443 or 8080, are refused. To send to a service on your own network, allow its host with the `http_request_host_is_external` filter and its port with the `http_allowed_safe_ports` filter. Both are WordPress core filters.
+The last failed delivery for each URL is shown under the Webhooks setting on Settings > Reading. URLs that point to a local or private address, or use a port other than 80, 443 or 8080, are refused. Redirects are not followed; a redirect is reported with the address it points to. To send to a service on your own network, allow its host with the `http_request_host_is_external` filter and its port with the `http_allowed_safe_ports` filter. Both are WordPress core filters. On WordPress versions that do not block link-local addresses themselves, the plugin's own check for them is best effort.
 
 = Can I follow only some pages? =
 
