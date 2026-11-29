@@ -129,7 +129,7 @@ final class Change_Formatter {
 			$item['group'] = $change['group'];
 		}
 
-		return $item;
+		return AI_Summaries::add_to_rest_item( $item, $change );
 	}
 
 	/**
@@ -158,7 +158,7 @@ final class Change_Formatter {
 	 * @return array<string, mixed> Schema of one item returned by format().
 	 */
 	public static function get_item_schema(): array {
-		return [
+		$schema = [
 			'type'       => 'object',
 			'properties' => [
 				'post_id'          => [
@@ -254,5 +254,10 @@ final class Change_Formatter {
 				],
 			],
 		];
+
+		// Only while summaries are on, so the schema is unchanged otherwise.
+		$schema['properties'] = AI_Summaries::add_to_rest_schema( $schema['properties'] );
+
+		return $schema;
 	}
 }
