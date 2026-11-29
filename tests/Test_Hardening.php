@@ -916,4 +916,51 @@ class Test_Hardening extends TestCase {
 		update_option( 'revisions_digest_webhook_urls', [] );
 		$this->assertFalse( get_option( 'revisions_digest_webhook_failures' ) );
 	}
+
+	/**
+	 * WP_Query treats an empty post type list as "post".
+	 *
+	 * @dataProvider data_empty_post_type_values
+	 *
+	 * @param mixed $stored The stored or filtered value.
+	 */
+	public function test_empty_post_types_fall_back_to_pages_when_read( $stored ): void {
+		$filter = static function () use ( $stored ) {
+			return $stored;
+		};
+		add_filter( 'revisions_digest_post_types', $filter );
+		Digest::flush_cache();
+
+		$page = self::post_factory(
+			[
+				'post_date' => gmdate( 'Y-m-d H:i:s', strtotime( '-1 day' ) ),
+			]
+		);
+		$post = self::post_factory(
+			[
+				'post_type' => 'post',
+				'post_date' => gmdate( 'Y-m-d H:i:s', strtotime( '-1 day' ) ),
+			]
+		);
+
+		$digest_ids = wp_list_pluck( ( new Digest() )->get_changes(), 'post_id' );
+		$legacy_ids = \RevisionsDigest\get_updated_posts( (int) strtotime( '-1 week' ) );
+
+		remove_filter( 'revisions_digest_post_types', $filter );
+
+		$this->assertContains( $page->ID, $digest_ids );
+		$this->assertNotContains( $post->ID, $digest_ids );
+		$this->assertContains( $page->ID, $legacy_ids );
+		$this->assertNotContains( $post->ID, $legacy_ids );
+	}
+
+	/**
+	 * @return array<string, array{0: mixed}>
+	 */
+	public function data_empty_post_type_values(): array {
+		return [
+			'empty array' => [ [] ],
+			'not an array' => [ '' ],
+		];
+	}
 }

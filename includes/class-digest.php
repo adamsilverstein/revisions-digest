@@ -402,10 +402,13 @@ class Digest {
 		 *
 		 * @param string[] $post_types Array of post type slugs. Default: array( 'page' ).
 		 */
-		return apply_filters(
+		$post_types = apply_filters(
 			'revisions_digest_post_types',
 			get_option( 'revisions_digest_post_types', [ 'page' ] )
 		);
+
+		// WP_Query treats an empty list as "post", so fall back to the default.
+		return is_array( $post_types ) && $post_types ? $post_types : [ 'page' ];
 	}
 
 	/**

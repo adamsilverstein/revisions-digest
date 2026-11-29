@@ -490,6 +490,11 @@ function get_updated_posts( int $timeframe ): array {
 	$default_types = get_option( 'revisions_digest_post_types', [ 'page' ] );
 	$post_types    = apply_filters( 'revisions_digest_post_types', $default_types );
 
+	// WP_Query treats an empty list as "post", so fall back to the default.
+	if ( ! is_array( $post_types ) || ! $post_types ) {
+		$post_types = [ 'page' ];
+	}
+
 	// Fetch IDs of all posts that have been modified within the time period.
 	$modified = new WP_Query(
 		[
