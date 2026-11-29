@@ -231,13 +231,56 @@ class Test_Result_Cap extends TestCase {
 		$this->assertStringNotContainsString( 'not shown', \RevisionsDigest\get_email_content( [] ) );
 	}
 
-	public function test_omitted_count_for_timeframe_matches_the_email_digest(): void {
+	/**
+	 * @dataProvider data_use_cache
+	 *
+	 * @param bool $use_cache Whether the digest cache is used.
+	 */
+	public function test_changes_since_report_the_omitted_count( bool $use_cache ): void {
 		$this->create_edited_pages( 7 );
 		$this->limit_to_five();
 
-		$this->assertCount( 5, \RevisionsDigest\get_digest_changes_for_timeframe( '-1 week' ) );
-		$this->assertSame( 2, \RevisionsDigest\get_omitted_count_for_timeframe( '-1 week' ) );
-		$this->assertSame( 0, \RevisionsDigest\get_omitted_count_for_timeframe( 'not a time' ) );
+		$omitted = 0;
+		$changes = \RevisionsDigest\get_digest_changes_since( strtotime( '-1 week' ), $use_cache, $omitted );
+
+		$this->assertCount( 5, $changes );
+		$this->assertSame( 2, $omitted );
+	}
+
+	/**
+	 * @return array<string, array{0: bool}>
+	 */
+	public function data_use_cache(): array {
+		return [
+			'cached'   => [ true ],
+			'uncached' => [ false ],
+		];
+	}
+
+	public function test_subscription_changes_report_the_omitted_count(): void {
+		$this->create_edited_pages( 7 );
+		$this->limit_to_five();
+
+		$omitted      = 0;
+		$subscription = [ 'user_id' => get_current_user_id() ];
+		$changes      = \RevisionsDigest\get_subscription_changes( $subscription, strtotime( '-1 week' ), false, $omitted );
+
+		$this->assertCount( 5, $changes );
+		$this->assertSame( 2, $omitted );
+	}
+
+	public function test_scheduled_email_says_when_changes_are_omitted(): void {
+		$this->create_edited_pages( 7 );
+		$this->limit_to_five();
+
+		$id = \RevisionsDigest\add_email_subscription( [ 'email' => wp_get_current_user()->user_email ] );
+		$this->assertIsString( $id );
+
+		reset_phpmailer_instance();
+		$this->assertTrue( \RevisionsDigest\send_digest_email( $id ) );
+
+		$mailer = tests_retrieve_phpmailer_instance();
+		$this->assertStringContainsString( 'Up to 2 more changes are not shown.', $mailer->get_sent()->body );
 	}
 
 	public function test_rest_response_includes_omitted_count(): void {
@@ -316,8 +359,10 @@ class Test_Result_Cap extends TestCase {
 		$this->create_edited_pages( 7 );
 		$this->limit_widget_to_three();
 
-		$this->assertCount( 7, \RevisionsDigest\get_digest_changes_for_timeframe( '-1 week' ) );
-		$this->assertSame( 0, \RevisionsDigest\get_omitted_count_for_timeframe( '-1 week' ) );
+		$omitted = 0;
+
+		$this->assertCount( 7, \RevisionsDigest\get_digest_changes_since( strtotime( '-1 week' ), true, $omitted ) );
+		$this->assertSame( 0, $omitted );
 	}
 
 	public function test_rest_response_includes_total_for_the_widget_note(): void {
