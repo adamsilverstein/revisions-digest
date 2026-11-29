@@ -717,15 +717,15 @@ class Test_Hardening extends TestCase {
 	}
 
 	/**
-	 * The dashboard script escapes the title itself, so an entity-encoded
-	 * title showed up as "Adam&#8217;s Guide".
+	 * The title stays HTML-safe for consumers that insert it as markup. The
+	 * dashboard script decodes it before escaping.
 	 */
-	public function test_rest_post_title_is_plain_text(): void {
+	public function test_rest_post_title_is_the_html_safe_title(): void {
 		Digest::flush_cache();
 
 		$page = self::post_factory(
 			[
-				'post_title' => "Adam's Guide & <em>More</em>",
+				'post_title' => "Adam's 5 &lt; 6 Guide",
 				'post_date'  => gmdate( 'Y-m-d H:i:s', strtotime( '-1 day' ) ),
 			]
 		);
@@ -734,7 +734,8 @@ class Test_Hardening extends TestCase {
 		$titles   = wp_list_pluck( $response->get_data()['changes'], 'post_title', 'post_id' );
 
 		$this->assertArrayHasKey( $page->ID, $titles );
-		$this->assertSame( "Adam\u{2019}s Guide & More", $titles[ $page->ID ] );
+		$this->assertSame( get_the_title( $page->ID ), $titles[ $page->ID ] );
+		$this->assertStringContainsString( '&lt;', $titles[ $page->ID ] );
 	}
 
 	/**

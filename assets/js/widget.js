@@ -160,7 +160,7 @@
 				'<a href="' +
 				escapeHtml(change.post_url) +
 				'">' +
-				escapeHtml(change.post_title) +
+				escapeHtml(decodeEntities(change.post_title)) +
 				'</a>';
 			if (change.edit_url) {
 				html +=
@@ -225,6 +225,23 @@
 		return (
 			names.slice(0, -1).join(', ') + ', and ' + names[names.length - 1]
 		);
+	}
+
+	/**
+	 * Turn an HTML-encoded string into plain text.
+	 *
+	 * The REST API returns titles entity-encoded. The parsed document is
+	 * inert, so nothing in the string runs or loads.
+	 *
+	 * @param {string} html HTML-encoded text.
+	 * @return {string} Plain text.
+	 */
+	function decodeEntities(html) {
+		if (!html) {
+			return '';
+		}
+		const doc = new window.DOMParser().parseFromString(html, 'text/html');
+		return doc.body.textContent || '';
 	}
 
 	/**
