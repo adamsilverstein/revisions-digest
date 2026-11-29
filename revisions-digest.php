@@ -35,9 +35,12 @@ declare( strict_types=1 );
 
 namespace RevisionsDigest;
 
+defined( 'ABSPATH' ) || exit;
+
 use WP_Query;
 use WP_Post;
 use WP_Error;
+use WP_User;
 use Text_Diff;
 use Text_Diff_Renderer;
 use WP_Text_Diff_Renderer_Table;
@@ -60,19 +63,105 @@ if ( defined( 'WP_CLI' ) && WP_CLI ) {
 	\WP_CLI::add_command( 'revisions-digest', __NAMESPACE__ . '\CLI_Command' );
 }
 
-add_action(
-	'wp_dashboard_setup',
-	function () {
-		add_meta_box(
-			'revisions_digest_dashboard',
-			__( 'Recent Changes', 'revisions-digest' ),
-			__NAMESPACE__ . '\widget',
-			'index.php',
-			'column3',
-			'high'
-		);
+add_action( 'wp_dashboard_setup', __NAMESPACE__ . '\register_dashboard_widget' );
+
+/**
+ * Register the dashboard widget for users who can view the digest.
+ *
+ * @since 1.0.0
+ *
+ * @return void
+ */
+function register_dashboard_widget(): void {
+	if ( ! current_user_can_view_digest() ) {
+		return;
 	}
-);
+
+	add_meta_box(
+		'revisions_digest_dashboard',
+		__( 'Recent Changes', 'revisions-digest' ),
+		__NAMESPACE__ . '\widget',
+		'index.php',
+		'column3',
+		'high'
+	);
+}
+
+/**
+ * Get the capabilities that allow viewing the digest.
+ *
+ * Having any one of them is enough. By default these are the `edit_posts`
+ * capability of each post type in the digest, so a role that can edit the
+ * digest's content can see it. Each entry is additionally limited to users
+ * who can edit that post.
+ *
+ * Gates the dashboard widget, the RSS feed and the REST endpoint.
+ *
+ * @since 1.0.0
+ *
+ * @return string[] Capability names.
+ */
+function get_view_capabilities(): array {
+	$capabilities = [];
+
+	foreach ( Digest::get_post_types() as $post_type ) {
+		$post_type_object = get_post_type_object( $post_type );
+		$capability       = $post_type_object->cap->edit_posts ?? null;
+		if ( is_string( $capability ) && '' !== $capability ) {
+			$capabilities[] = $capability;
+		}
+	}
+
+	$capabilities = empty( $capabilities ) ? [ 'edit_posts' ] : array_values( array_unique( $capabilities ) );
+
+	/**
+	 * Filters the capabilities that allow viewing the revisions digest.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param string[]|string $capabilities Capability names, any one of which grants
+	 *                                      access. Return a single name to require it.
+	 */
+	$filtered = apply_filters( 'revisions_digest_view_capability', $capabilities );
+
+	$allowed = [];
+	foreach ( (array) $filtered as $capability ) {
+		if ( is_string( $capability ) && '' !== $capability ) {
+			$allowed[] = $capability;
+		}
+	}
+
+	return empty( $allowed ) ? $capabilities : $allowed;
+}
+
+/**
+ * Determine whether the current user can view the digest.
+ *
+ * @since 1.0.0
+ *
+ * @return bool Whether the current user has one of the view capabilities.
+ */
+function current_user_can_view_digest(): bool {
+	return user_can_view_digest( wp_get_current_user() );
+}
+
+/**
+ * Determine whether a user can view the digest.
+ *
+ * @since 1.0.0
+ *
+ * @param WP_User $user The user to check.
+ * @return bool Whether the user has one of the view capabilities.
+ */
+function user_can_view_digest( WP_User $user ): bool {
+	foreach ( get_view_capabilities() as $capability ) {
+		if ( user_can( $user, $capability ) ) {
+			return true;
+		}
+	}
+
+	return false;
+}
 
 // Register REST API routes.
 add_action(
@@ -87,6 +176,10 @@ add_action(
 add_action( 'save_post', [ Digest::class, 'flush_cache' ] );
 add_action( 'deleted_post', [ Digest::class, 'flush_cache' ] );
 
+// Record when posts become public, so digests never diff what came before.
+add_action( 'transition_post_status', [ Digest::class, 'track_status_change' ], 10, 3 );
+add_action( 'wp_after_insert_post', [ Digest::class, 'track_public_state' ], 10, 4 );
+
 // Enqueue dashboard assets.
 add_action( 'admin_enqueue_scripts', __NAMESPACE__ . '\enqueue_dashboard_assets' );
 
@@ -97,7 +190,7 @@ add_action( 'admin_enqueue_scripts', __NAMESPACE__ . '\enqueue_dashboard_assets'
  * @return void
  */
 function enqueue_dashboard_assets( string $hook_suffix ): void {
-	if ( 'index.php' !== $hook_suffix ) {
+	if ( 'index.php' !== $hook_suffix || ! current_user_can_view_digest() ) {
 		return;
 	}
 
@@ -132,46 +225,46 @@ function enqueue_dashboard_assets( string $hook_suffix ): void {
 		]
 	);
 
-	if ( current_user_can( 'edit_posts' ) ) {
-		wp_enqueue_style(
-			'revisions-digest-subscriptions',
-			$plugin_url . 'assets/css/subscriptions.css',
-			[],
-			VERSION
-		);
+	// Everyone who reaches this point can view the digest, and so can subscribe.
+	wp_enqueue_style(
+		'revisions-digest-subscriptions',
+		$plugin_url . 'assets/css/subscriptions.css',
+		[],
+		VERSION
+	);
 
-		wp_enqueue_script(
-			'revisions-digest-subscriptions',
-			$plugin_url . 'assets/js/subscriptions.js',
-			[],
-			VERSION,
-			true
-		);
+	wp_enqueue_script(
+		'revisions-digest-subscriptions',
+		$plugin_url . 'assets/js/subscriptions.js',
+		[],
+		VERSION,
+		true
+	);
 
-		wp_localize_script(
-			'revisions-digest-subscriptions',
-			'revisionsDigestSubscriptions',
-			[
-				'nonce'           => wp_create_nonce( 'revisions_digest_subscription' ),
-				'ajaxurl'         => admin_url( 'admin-ajax.php' ),
-				'frequencyLabels' => [
-					'daily'   => __( 'Daily', 'revisions-digest' ),
-					'weekly'  => __( 'Weekly', 'revisions-digest' ),
-					'monthly' => __( 'Monthly', 'revisions-digest' ),
-				],
-				'i18n'            => [
-					'currentSubscriptions' => __( 'Current Subscriptions', 'revisions-digest' ),
-					'edit'                 => __( 'Edit', 'revisions-digest' ),
-					'deleteLabel'          => __( 'Delete', 'revisions-digest' ),
-					'errorOccurred'        => __( 'An error occurred.', 'revisions-digest' ),
-					'confirmDelete'        => __( 'Are you sure you want to delete this subscription?', 'revisions-digest' ),
-					'sendTest'             => __( 'Send Test', 'revisions-digest' ),
-					'sending'              => __( 'Sending...', 'revisions-digest' ),
-					'sent'                 => __( 'Sent!', 'revisions-digest' ),
-				],
-			]
-		);
-	}
+	wp_localize_script(
+		'revisions-digest-subscriptions',
+		'revisionsDigestSubscriptions',
+		[
+			'nonce'           => wp_create_nonce( 'revisions_digest_subscription' ),
+			'ajaxurl'         => admin_url( 'admin-ajax.php' ),
+			'lockedEmail'     => current_user_can( 'manage_options' ) ? '' : wp_get_current_user()->user_email,
+			'frequencyLabels' => [
+				'daily'   => __( 'Daily', 'revisions-digest' ),
+				'weekly'  => __( 'Weekly', 'revisions-digest' ),
+				'monthly' => __( 'Monthly', 'revisions-digest' ),
+			],
+			'i18n'            => [
+				'currentSubscriptions' => __( 'Current Subscriptions', 'revisions-digest' ),
+				'edit'                 => __( 'Edit', 'revisions-digest' ),
+				'deleteLabel'          => __( 'Delete', 'revisions-digest' ),
+				'errorOccurred'        => __( 'An error occurred.', 'revisions-digest' ),
+				'confirmDelete'        => __( 'Are you sure you want to delete this subscription?', 'revisions-digest' ),
+				'sendTest'             => __( 'Send Test', 'revisions-digest' ),
+				'sending'              => __( 'Sending...', 'revisions-digest' ),
+				'sent'                 => __( 'Sent!', 'revisions-digest' ),
+			],
+		]
+	);
 }
 
 /**
@@ -205,7 +298,7 @@ function widget( $no_idea, array $meta_box ): void {
 		<div class="revisions-digest-error" style="display: none;"></div>
 
 		<div class="revisions-digest-results">
-			<?php render_widget_content( get_digest_changes() ); ?>
+			<?php render_widget_content( Digest::filter_for_user( get_digest_changes() ) ); ?>
 		</div>
 	</div>
 	<?php
@@ -249,11 +342,16 @@ function render_widget_content( array $changes ): void {
 				)
 			);
 
-			/* translators: %l: comma-separated list of author names */
-			$changes_by = wp_sprintf(
-				__( 'Changed by %l', 'revisions-digest' ),
-				$authors
-			);
+			if ( empty( $authors ) ) {
+				// No author could be resolved, so there is nobody to name.
+				$changes_by = __( 'View changes', 'revisions-digest' );
+			} else {
+				/* translators: %l: comma-separated list of author names */
+				$changes_by = wp_sprintf(
+					__( 'Changed by %l', 'revisions-digest' ),
+					$authors
+				);
+			}
 			echo '<details class="revisions-digest-details">';
 			printf(
 				'<summary>%1$s</summary>',
@@ -294,7 +392,7 @@ function render_widget_content( array $changes ): void {
 	}
 
 	// Email subscription section.
-	if ( current_user_can( 'edit_posts' ) ) {
+	if ( current_user_can_view_digest() ) {
 		render_subscription_section();
 	}
 }
@@ -304,13 +402,18 @@ function render_widget_content( array $changes ): void {
  */
 function render_subscription_section(): void {
 	$current_user  = wp_get_current_user();
-	$subscriptions = array_filter(
-		get_email_subscriptions(),
-		static function ( array $subscription ) use ( $current_user ): bool {
-			return (int) ( $subscription['user_id'] ?? 0 ) === $current_user->ID;
-		}
-	);
-	$nonce         = wp_create_nonce( 'revisions_digest_subscription' );
+	$subscriptions = get_email_subscriptions();
+
+	// Only users who manage the site see subscriptions owned by other users.
+	if ( ! current_user_can( 'manage_options' ) ) {
+		$subscriptions = array_filter(
+			$subscriptions,
+			static function ( $subscription ) use ( $current_user ): bool {
+				return get_subscription_owner_id( $subscription ) === $current_user->ID;
+			}
+		);
+	}
+	$nonce = wp_create_nonce( 'revisions_digest_subscription' );
 	?>
 	<div class="activity-block revisions-digest-subscriptions">
 		<h3><?php esc_html_e( 'Email Subscriptions', 'revisions-digest' ); ?></h3>
@@ -329,11 +432,13 @@ function render_subscription_section(): void {
  * @param string $nonce         The security nonce.
  */
 function render_subscription_form( string $default_email, string $nonce ): void {
+	// Users who do not manage the site can only subscribe their own address.
+	$email_locked = ! current_user_can( 'manage_options' );
 	?>
 	<form id="revisions-digest-add-subscription" class="revisions-digest-form">
 		<p>
 			<label for="revisions-digest-email"><?php esc_html_e( 'Email Address:', 'revisions-digest' ); ?></label>
-			<input type="email" id="revisions-digest-email" name="email" value="<?php echo esc_attr( $default_email ); ?>" required />
+			<input type="email" id="revisions-digest-email" name="email" value="<?php echo esc_attr( $default_email ); ?>" required <?php echo $email_locked ? 'readonly' : ''; ?> />
 		</p>
 		<p>
 			<label for="revisions-digest-frequency"><?php esc_html_e( 'Frequency:', 'revisions-digest' ); ?></label>
@@ -360,6 +465,8 @@ function render_subscription_form( string $default_email, string $nonce ): void 
  */
 function render_subscription_list( array $subscriptions, string $nonce ): void {
 	$has_subscriptions = ! empty( $subscriptions );
+	$current_user_id   = get_current_user_id();
+	$email_locked      = ! current_user_can( 'manage_options' );
 
 	$frequency_labels = [
 		'daily'   => __( 'Daily', 'revisions-digest' ),
@@ -372,10 +479,13 @@ function render_subscription_list( array $subscriptions, string $nonce ): void {
 		<ul id="revisions-digest-subscription-list">
 			<?php foreach ( $subscriptions as $id => $subscription ) : ?>
 				<li data-id="<?php echo esc_attr( $id ); ?>">
-					<span class="subscription-email"><?php echo esc_html( $subscription['email'] ); ?></span>
+					<span class="subscription-email"><?php echo esc_html( get_subscription_recipient( $subscription ) ); ?></span>
 					<span class="subscription-frequency">(<?php echo esc_html( $frequency_labels[ $subscription['frequency'] ] ?? $subscription['frequency'] ); ?>)</span>
+					<?php if ( get_subscription_owner_id( $subscription ) !== $current_user_id ) : ?>
+						<span class="subscription-owner"><?php echo esc_html( get_subscription_owner_label( $subscription ) ); ?></span>
+					<?php endif; ?>
 					<span class="subscription-actions">
-						<a href="#" class="edit-subscription" data-id="<?php echo esc_attr( $id ); ?>" data-email="<?php echo esc_attr( $subscription['email'] ); ?>" data-frequency="<?php echo esc_attr( $subscription['frequency'] ); ?>"><?php esc_html_e( 'Edit', 'revisions-digest' ); ?></a>
+						<a href="#" class="edit-subscription" data-id="<?php echo esc_attr( $id ); ?>" data-email="<?php echo esc_attr( get_subscription_recipient( $subscription ) ); ?>" data-frequency="<?php echo esc_attr( $subscription['frequency'] ); ?>"><?php esc_html_e( 'Edit', 'revisions-digest' ); ?></a>
 						|
 						<a href="#" class="delete-subscription" data-id="<?php echo esc_attr( $id ); ?>"><?php esc_html_e( 'Delete', 'revisions-digest' ); ?></a>
 						|
@@ -394,7 +504,7 @@ function render_subscription_list( array $subscriptions, string $nonce ): void {
 			<input type="hidden" id="edit-subscription-id" name="id" value="" />
 			<p>
 				<label for="edit-subscription-email"><?php esc_html_e( 'Email Address:', 'revisions-digest' ); ?></label>
-				<input type="email" id="edit-subscription-email" name="email" required />
+				<input type="email" id="edit-subscription-email" name="email" required <?php echo $email_locked ? 'readonly' : ''; ?> />
 			</p>
 			<p>
 				<label for="edit-subscription-frequency"><?php esc_html_e( 'Frequency:', 'revisions-digest' ); ?></label>
@@ -494,21 +604,57 @@ function get_updated_posts( int $timeframe ): array {
 	$default_types = get_option( 'revisions_digest_post_types', [ 'page' ] );
 	$post_types    = apply_filters( 'revisions_digest_post_types', $default_types );
 
+	// A filter may return a single slug. WP_Query treats an empty list as
+	// "post", so fall back to the default when nothing usable is left.
+	$post_types = array_values( array_filter( (array) $post_types ) );
+	if ( ! $post_types ) {
+		$post_types = [ 'page' ];
+	}
+
 	// Fetch IDs of all posts that have been modified within the time period.
 	$modified = new WP_Query(
 		[
-			'fields'      => 'ids',
-			'post_type'   => $post_types,
-			'post_status' => 'publish',
-			'date_query'  => [
+			'fields'       => 'ids',
+			'post_type'    => $post_types,
+			'post_status'  => 'publish',
+			'has_password' => false,
+			'date_query'   => [
 				'after'  => $earliest,
-				'column' => 'post_modified',
+				'column' => 'post_modified_gmt',
 			],
 		]
 	);
 
 	return $modified->posts;
 }
+
+/**
+ * Stop autoloading the options that hold subscriber emails and webhook URLs.
+ *
+ * Covers options created before they were written with autoload off, and the
+ * webhook URLs option, which the Settings API creates autoloaded.
+ *
+ * @since 1.0.0
+ */
+function disable_sensitive_option_autoload(): void {
+	// Added in WordPress 6.4.
+	if ( ! function_exists( 'wp_set_options_autoload' ) ) {
+		return;
+	}
+
+	$autoloaded = wp_load_alloptions();
+	$options    = [];
+	foreach ( [ 'revisions_digest_subscriptions', 'revisions_digest_webhook_urls' ] as $option ) {
+		if ( isset( $autoloaded[ $option ] ) ) {
+			$options[] = $option;
+		}
+	}
+
+	if ( $options ) {
+		wp_set_options_autoload( $options, false );
+	}
+}
+add_action( 'admin_init', __NAMESPACE__ . '\disable_sensitive_option_autoload' );
 
 /**
  * Get all email subscriptions.
@@ -538,9 +684,12 @@ function get_subscription( string $id ): ?array {
  * @param array $data {
  *     Subscription data.
  *
- *     @type string $email     The email address.
- *     @type string $frequency The frequency (daily, weekly, monthly).
+ *     @type string $email      The email address.
+ *     @type string $frequency  The frequency (daily, weekly, monthly).
  *     @type array  $post_types The post types to include.
+ *     @type int    $user_id    The ID of the user who owns the subscription. Defaults to the
+ *                              current user. Code that runs without a logged-in user, such as
+ *                              WP-CLI, must pass it.
  * }
  * @return string|WP_Error The subscription ID on success, WP_Error on failure.
  * @phpstan-param array{email?: string, frequency?: string, post_types?: array<string>} $data
@@ -556,8 +705,18 @@ function add_email_subscription( array $data ) {
 		$frequency = 'weekly';
 	}
 
+	$user_id = $data['user_id'] ?? get_current_user_id();
+	$user_id = is_numeric( $user_id ) ? (int) $user_id : 0;
+	$allowed = check_subscription_recipient( $email, $user_id );
+	if ( is_wp_error( $allowed ) ) {
+		return $allowed;
+	}
+
 	$post_types = $data['post_types'] ?? [ 'page' ];
-	$user_id    = get_current_user_id();
+
+	if ( count( get_user_subscription_ids( $user_id ) ) >= get_max_subscriptions_per_user( $user_id ) ) {
+		return new WP_Error( 'subscription_limit', __( 'You have reached the maximum number of subscriptions.', 'revisions-digest' ) );
+	}
 
 	$subscriptions = get_email_subscriptions();
 	$id            = 'sub_' . wp_generate_password( 12, false );
@@ -571,7 +730,9 @@ function add_email_subscription( array $data ) {
 		'user_id'    => $user_id,
 	];
 
-	update_option( 'revisions_digest_subscriptions', $subscriptions );
+	if ( ! update_option( 'revisions_digest_subscriptions', $subscriptions, false ) ) {
+		return new WP_Error( 'save_failed', __( 'The subscription could not be saved.', 'revisions-digest' ) );
+	}
 
 	return $id;
 }
@@ -596,7 +757,16 @@ function update_email_subscription( string $id, array $data ) {
 		if ( ! is_email( $email ) ) {
 			return new WP_Error( 'invalid_email', __( 'Invalid email address.', 'revisions-digest' ) );
 		}
-		$subscriptions[ $id ]['email'] = $email;
+
+		// Only a change of address needs checking, so other fields can still be edited.
+		if ( ( $subscriptions[ $id ]['email'] ?? '' ) !== $email ) {
+			$allowed = check_subscription_recipient( $email, get_subscription_owner_id( $subscriptions[ $id ] ) );
+			if ( is_wp_error( $allowed ) ) {
+				return $allowed;
+			}
+
+			$subscriptions[ $id ]['email'] = $email;
+		}
 	}
 
 	if ( isset( $data['frequency'] ) ) {
@@ -614,7 +784,7 @@ function update_email_subscription( string $id, array $data ) {
 		$subscriptions[ $id ]['last_sent'] = intval( $data['last_sent'] );
 	}
 
-	update_option( 'revisions_digest_subscriptions', $subscriptions );
+	update_option( 'revisions_digest_subscriptions', $subscriptions, false );
 
 	return true;
 }
@@ -633,10 +803,229 @@ function delete_email_subscription( string $id ) {
 	}
 
 	unset( $subscriptions[ $id ] );
-	update_option( 'revisions_digest_subscriptions', $subscriptions );
+	update_option( 'revisions_digest_subscriptions', $subscriptions, false );
+
+	// Leave no test email lock behind for a subscription that is gone.
+	release_expiring_lock( 'revisions_digest_test_sub_' . md5( $id ) );
 
 	return true;
 }
+
+/**
+ * Check whether a subscription owned by a user may send to an email address.
+ *
+ * Every subscription must be owned by an existing user. Only users who manage
+ * the site may own a subscription for an address other than their own, so
+ * that the digest cannot be pointed at arbitrary recipients.
+ *
+ * @since 1.0.0
+ *
+ * @param string $email    The recipient email address.
+ * @param int    $owner_id The ID of the user who owns the subscription.
+ * @return true|WP_Error True if allowed, WP_Error otherwise.
+ */
+function check_subscription_recipient( string $email, int $owner_id ) {
+	$owner = $owner_id > 0 ? get_userdata( $owner_id ) : false;
+
+	if ( ! $owner instanceof WP_User ) {
+		return new WP_Error( 'invalid_owner', __( 'A subscription must be owned by an existing user.', 'revisions-digest' ) );
+	}
+
+	if ( user_can( $owner, 'manage_options' ) ) {
+		return true;
+	}
+
+	if ( 0 === strcasecmp( $email, $owner->user_email ) ) {
+		return true;
+	}
+
+	if ( get_current_user_id() === $owner_id ) {
+		return new WP_Error( 'email_not_allowed', __( 'You can only subscribe your own email address.', 'revisions-digest' ) );
+	}
+
+	return new WP_Error( 'email_not_allowed', __( 'This subscription can only be sent to the email address of the user who owns it.', 'revisions-digest' ) );
+}
+
+/**
+ * Get the address a subscription's digests are sent to.
+ *
+ * A subscription whose owner does not manage the site always goes to the
+ * owner's current account address, so it follows them when they change it
+ * and cannot be left pointing somewhere else.
+ *
+ * @since 1.0.0
+ *
+ * @param mixed $subscription The subscription data.
+ * @return string The recipient email address.
+ */
+function get_subscription_recipient( $subscription ): string {
+	$stored = is_array( $subscription ) ? ( $subscription['email'] ?? '' ) : '';
+	$stored = is_string( $stored ) ? $stored : '';
+	$owner  = get_userdata( get_subscription_owner_id( $subscription ) );
+
+	if ( $owner instanceof WP_User && ! user_can( $owner, 'manage_options' ) ) {
+		return $owner->user_email;
+	}
+
+	return $stored;
+}
+
+/**
+ * Get the maximum number of subscriptions a user may own.
+ *
+ * @since 1.0.0
+ *
+ * @param int $user_id The user ID.
+ * @return int The maximum number of subscriptions.
+ */
+function get_max_subscriptions_per_user( int $user_id ): int {
+	/**
+	 * Filters the maximum number of email subscriptions a user may own.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param int $max     Maximum number of subscriptions. Default 5.
+	 * @param int $user_id The user ID.
+	 */
+	$max = apply_filters( 'revisions_digest_max_subscriptions_per_user', 5, $user_id );
+
+	return is_numeric( $max ) ? max( 0, (int) $max ) : 5;
+}
+
+/**
+ * Get the IDs of the subscriptions owned by a user.
+ *
+ * @since 1.0.0
+ *
+ * @param int $user_id The user ID.
+ * @return string[] Subscription IDs.
+ */
+function get_user_subscription_ids( int $user_id ): array {
+	$ids = [];
+
+	foreach ( get_email_subscriptions() as $id => $subscription ) {
+		if ( get_subscription_owner_id( $subscription ) === $user_id ) {
+			$ids[] = (string) $id;
+		}
+	}
+
+	return $ids;
+}
+
+/**
+ * Get the ID of the user who owns a subscription.
+ *
+ * @since 1.0.0
+ *
+ * @param mixed $subscription The subscription data.
+ * @return int The owner's user ID, or 0 if the subscription has no owner.
+ */
+function get_subscription_owner_id( $subscription ): int {
+	$user_id = is_array( $subscription ) ? ( $subscription['user_id'] ?? 0 ) : 0;
+
+	return is_numeric( $user_id ) ? (int) $user_id : 0;
+}
+
+/**
+ * Check whether the owner of a subscription may currently receive digests.
+ *
+ * The owner must exist and be able to view the digest on this site. A
+ * subscription with no owner, or with an owner ID that is not a user, is
+ * never sent.
+ *
+ * @since 1.0.0
+ *
+ * @param mixed $subscription The subscription data.
+ * @return bool Whether digests may be sent for the subscription.
+ */
+function is_subscription_owner_valid( $subscription ): bool {
+	$owner_id = get_subscription_owner_id( $subscription );
+	$user     = $owner_id > 0 ? get_userdata( $owner_id ) : false;
+
+	return $user instanceof WP_User && user_can_view_digest( $user );
+}
+
+/**
+ * Get the label naming the owner of a subscription.
+ *
+ * @since 1.0.0
+ *
+ * @param mixed $subscription The subscription data.
+ * @return string The owner label.
+ */
+function get_subscription_owner_label( $subscription ): string {
+	$owner_id = get_subscription_owner_id( $subscription );
+	if ( $owner_id <= 0 ) {
+		return __( 'No owner', 'revisions-digest' );
+	}
+
+	$user = get_userdata( $owner_id );
+
+	if ( ! $user instanceof WP_User ) {
+		return __( 'Owner: unknown user', 'revisions-digest' );
+	}
+
+	/* translators: %s: user display name */
+	return sprintf( __( 'Owner: %s', 'revisions-digest' ), $user->display_name );
+}
+
+/**
+ * Delete every subscription owned by a user.
+ *
+ * Runs when a user is deleted or removed from the site, so that digests stop
+ * when the account that requested them goes away.
+ *
+ * @since 1.0.0
+ *
+ * @param int $user_id The user ID.
+ * @return void
+ */
+function delete_user_subscriptions( int $user_id ): void {
+	$ids = get_user_subscription_ids( $user_id );
+
+	foreach ( $ids as $id ) {
+		delete_email_subscription( $id );
+	}
+
+	release_expiring_lock( 'revisions_digest_test_user_' . $user_id );
+}
+add_action( 'deleted_user', __NAMESPACE__ . '\delete_user_subscriptions' );
+
+/**
+ * Store a user's current address on the subscriptions that follow it.
+ *
+ * Runs when a profile is saved, so the stored address of a subscription whose
+ * owner does not manage the site never falls behind the address its digests
+ * go to. Without this, the old address would come back if the owner later
+ * became an administrator.
+ *
+ * @since 1.0.0
+ *
+ * @param int $user_id The user ID.
+ * @return void
+ */
+function sync_user_subscription_addresses( int $user_id ): void {
+	$user = get_userdata( $user_id );
+	if ( ! $user instanceof WP_User || user_can( $user, 'manage_options' ) ) {
+		return;
+	}
+
+	$subscriptions = get_email_subscriptions();
+	$changed       = false;
+
+	foreach ( get_user_subscription_ids( $user_id ) as $id ) {
+		if ( is_array( $subscriptions[ $id ] ) && ( $subscriptions[ $id ]['email'] ?? '' ) !== $user->user_email ) {
+			$subscriptions[ $id ]['email'] = $user->user_email;
+			$changed                       = true;
+		}
+	}
+
+	if ( $changed ) {
+		update_option( 'revisions_digest_subscriptions', $subscriptions, false );
+	}
+}
+add_action( 'profile_update', __NAMESPACE__ . '\sync_user_subscription_addresses' );
+add_action( 'remove_user_from_blog', __NAMESPACE__ . '\delete_user_subscriptions' );
 
 /**
  * Generate a signed unsubscribe token for a subscription.
@@ -665,47 +1054,87 @@ function get_unsubscribe_url( string $subscription_id ): string {
 }
 
 /**
- * Handle unsubscribe requests via query parameter.
+ * Build the confirmation form shown when an unsubscribe link is opened.
+ *
+ * @since 1.0.0
+ *
+ * @param string $subscription_id The subscription ID.
+ * @return string The escaped form HTML.
  */
-add_action(
-	'template_redirect',
-	function (): void {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Unsubscribe links use HMAC token verification, not nonces.
-		if ( empty( $_GET['revisions_digest_unsubscribe'] ) || empty( $_GET['token'] ) ) {
-			return;
-		}
+function get_unsubscribe_confirmation_form( string $subscription_id ): string {
+	return sprintf(
+		'<p>%1$s</p><form method="post" action="%2$s"><p><button type="submit" class="button button-large">%3$s</button></p></form>',
+		esc_html__( 'Do you want to stop receiving the Revisions Digest at this address?', 'revisions-digest' ),
+		esc_url( get_unsubscribe_url( $subscription_id ) ),
+		esc_html__( 'Unsubscribe', 'revisions-digest' )
+	);
+}
 
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		$subscription_id = sanitize_text_field( wp_unslash( $_GET['revisions_digest_unsubscribe'] ) );
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		$token          = sanitize_text_field( wp_unslash( $_GET['token'] ) );
-		$expected_token = get_unsubscribe_token( $subscription_id );
+/**
+ * Handle unsubscribe requests via query parameter.
+ *
+ * Opening the link only shows a confirmation form. The subscription is removed
+ * when that form is submitted, so mail scanners that prefetch links do not
+ * unsubscribe people. One-click unsubscribe from mail clients (RFC 8058) also
+ * arrives as a POST request to the same URL.
+ *
+ * @since 1.0.0
+ *
+ * @return void
+ */
+function handle_unsubscribe_request(): void {
+	// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Unsubscribe links use HMAC token verification, not nonces.
+	$subscription_id = isset( $_GET['revisions_digest_unsubscribe'] ) && is_string( $_GET['revisions_digest_unsubscribe'] )
+		? sanitize_text_field( wp_unslash( $_GET['revisions_digest_unsubscribe'] ) )
+		: '';
+	$token           = isset( $_GET['token'] ) && is_string( $_GET['token'] )
+		? sanitize_text_field( wp_unslash( $_GET['token'] ) )
+		: '';
+	// phpcs:enable WordPress.Security.NonceVerification.Recommended
 
-		if ( ! hash_equals( $expected_token, $token ) ) {
-			wp_die(
-				esc_html__( 'Invalid unsubscribe link.', 'revisions-digest' ),
-				esc_html__( 'Error', 'revisions-digest' ),
-				[ 'response' => 403 ]
-			);
-		}
+	if ( '' === $subscription_id || '' === $token ) {
+		return;
+	}
 
-		$result = delete_email_subscription( $subscription_id );
-
-		if ( is_wp_error( $result ) ) {
-			wp_die(
-				esc_html( $result->get_error_message() ),
-				esc_html__( 'Error', 'revisions-digest' ),
-				[ 'response' => 404 ]
-			);
-		}
-
+	if ( ! hash_equals( get_unsubscribe_token( $subscription_id ), $token ) ) {
 		wp_die(
-			esc_html__( 'You have been unsubscribed from the Revisions Digest.', 'revisions-digest' ),
-			esc_html__( 'Unsubscribed', 'revisions-digest' ),
+			esc_html__( 'Invalid unsubscribe link.', 'revisions-digest' ),
+			esc_html__( 'Error', 'revisions-digest' ),
+			[ 'response' => 403 ]
+		);
+	}
+
+	$method = isset( $_SERVER['REQUEST_METHOD'] ) && is_string( $_SERVER['REQUEST_METHOD'] )
+		? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) )
+		: 'GET';
+
+	if ( 'POST' !== $method && null !== get_subscription( $subscription_id ) ) {
+		nocache_headers();
+		wp_die(
+			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in get_unsubscribe_confirmation_form().
+			get_unsubscribe_confirmation_form( $subscription_id ),
+			esc_html__( 'Unsubscribe', 'revisions-digest' ),
 			[ 'response' => 200 ]
 		);
 	}
-);
+
+	$result = delete_email_subscription( $subscription_id );
+
+	if ( is_wp_error( $result ) ) {
+		wp_die(
+			esc_html( $result->get_error_message() ),
+			esc_html__( 'Error', 'revisions-digest' ),
+			[ 'response' => 404 ]
+		);
+	}
+
+	wp_die(
+		esc_html__( 'You have been unsubscribed from the Revisions Digest.', 'revisions-digest' ),
+		esc_html__( 'Unsubscribed', 'revisions-digest' ),
+		[ 'response' => 200 ]
+	);
+}
+add_action( 'template_redirect', __NAMESPACE__ . '\handle_unsubscribe_request' );
 
 /**
  * Register custom cron schedules.
@@ -744,10 +1173,7 @@ register_activation_hook( __FILE__, __NAMESPACE__ . '\activate_cron_events' );
  * Clear cron events on plugin deactivation.
  */
 function deactivate_cron_events(): void {
-	$timestamp = wp_next_scheduled( 'revisions_digest_send_emails' );
-	if ( $timestamp ) {
-		wp_unschedule_event( $timestamp, 'revisions_digest_send_emails' );
-	}
+	wp_clear_scheduled_hook( 'revisions_digest_send_emails' );
 }
 register_deactivation_hook( __FILE__, __NAMESPACE__ . '\deactivate_cron_events' );
 
@@ -760,6 +1186,15 @@ add_action(
 		$subscriptions = get_email_subscriptions();
 
 		foreach ( $subscriptions as $id => $subscription ) {
+			/*
+			 * Skip, but keep, subscriptions with no valid owner or whose owner cannot
+			 * view the digest right now, so a temporary role change does not lose them.
+			 * They are deleted when the owner is deleted or removed from the site.
+			 */
+			if ( ! is_subscription_owner_valid( $subscription ) ) {
+				continue;
+			}
+
 			if ( should_send_digest( $subscription ) ) {
 				send_digest_email( $id );
 			}
@@ -836,15 +1271,256 @@ function webhook_due( int $last_sent, string $period ): bool {
 }
 
 /**
+ * Results of webhook URL checks made during the current request.
+ *
+ * The settings sanitize callback runs twice for a new option, and each check
+ * can block on DNS. Held in memory only, so nothing outlives the request.
+ *
+ * @since 1.0.0
+ *
+ * @return \ArrayObject<string, string> Statuses keyed by URL.
+ */
+function webhook_status_memo(): \ArrayObject {
+	static $memo = null;
+
+	if ( ! $memo instanceof \ArrayObject ) {
+		$memo = new \ArrayObject();
+	}
+
+	return $memo;
+}
+
+/**
  * Sanitize the webhook URLs setting.
  *
  * Accepts a newline/comma separated string (or array) and keeps only
- * valid http(s) URLs.
+ * http(s) URLs. URLs whose host is a loopback, private or link-local address
+ * are dropped. A URL whose host cannot be resolved right now is kept, since
+ * a DNS outage while saving must not delete a working webhook; delivery
+ * checks the host again. For a URL that is already stored the host is not
+ * looked up again.
  *
  * @param mixed $value The submitted value.
  * @return string[] Sanitized list of webhook URLs.
  */
 function sanitize_webhook_urls_setting( $value ): array {
+	$kept       = [];
+	$rejected   = false;
+	$unresolved = false;
+
+	// Every save of Settings > Reading re-submits the whole list, and a host
+	// lookup can block, so only new or changed URLs get one. A stored URL
+	// still gets the checks that need no lookup, and delivery refuses an
+	// unsafe URL either way.
+	$stored = parse_webhook_urls( get_option( 'revisions_digest_webhook_urls', [] ) );
+	$memo   = webhook_status_memo();
+
+	foreach ( parse_webhook_urls( $value ) as $url ) {
+		if ( in_array( $url, $stored, true ) ) {
+			$status = get_webhook_url_status( $url, false );
+		} else {
+			if ( ! isset( $memo[ $url ] ) ) {
+				$memo[ $url ] = get_webhook_url_status( $url );
+			}
+
+			$status = $memo[ $url ];
+		}
+
+		if ( 'unsafe' === $status ) {
+			$rejected = true;
+			continue;
+		}
+
+		if ( 'unresolved' === $status ) {
+			$unresolved = true;
+		}
+
+		$kept[] = $url;
+	}
+
+	// The callback can run twice for a new option, so only report once.
+	if ( function_exists( 'add_settings_error' ) && ! get_settings_errors( 'revisions_digest_webhook_urls' ) ) {
+		if ( $rejected ) {
+			add_settings_error(
+				'revisions_digest_webhook_urls',
+				'revisions_digest_webhook_urls_rejected',
+				__( 'One or more webhook URLs were not saved because they point to a local or private address, or use a port that is not allowed.', 'revisions-digest' )
+			);
+		}
+
+		if ( $unresolved ) {
+			add_settings_error(
+				'revisions_digest_webhook_urls',
+				'revisions_digest_webhook_urls_unresolved',
+				__( 'The host of one or more webhook URLs could not be resolved. They were saved, but check them for typos.', 'revisions-digest' ),
+				'warning'
+			);
+		}
+	}
+
+	return $kept;
+}
+
+/**
+ * Resolve a webhook host to an IPv4 address.
+ *
+ * @since 1.0.0
+ *
+ * @param string $host Host name or IPv4 literal.
+ * @return string|false The address, or false when the lookup fails.
+ */
+function resolve_webhook_host( string $host ) {
+	if ( false !== filter_var( $host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 ) ) {
+		return $host;
+	}
+
+	/**
+	 * Short-circuits the DNS lookup for a webhook host.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param string|false|null $ip   An IPv4 address, false for a failed lookup, or null to use DNS.
+	 * @param string            $host The host being resolved.
+	 */
+	$pre = apply_filters( 'revisions_digest_pre_resolve_webhook_host', null, $host );
+	if ( null !== $pre ) {
+		return is_string( $pre ) ? $pre : false;
+	}
+
+	$ip = gethostbyname( $host );
+
+	// gethostbyname() returns the host unchanged when the lookup fails.
+	return $ip === $host ? false : $ip;
+}
+
+/**
+ * Classify a webhook URL by where its host points.
+ *
+ * The checks that need no DNS run first (scheme, credentials, IPv6 literals,
+ * port), so a host that fails to resolve is only reported as 'unresolved'
+ * when the URL is otherwise acceptable. A host that resolves is then held
+ * to the plugin's link-local check and to core's own URL validation. When
+ * only core's lookup fails, the URL also counts as unresolved.
+ *
+ * @since 1.0.0
+ *
+ * @param string $url     An http(s) URL.
+ * @param bool   $resolve Whether to look the host up. When false, a URL that passes
+ *                        the checks that need no lookup is reported as 'safe'.
+ * @return string 'safe', 'unsafe', or 'unresolved' when the host lookup failed.
+ */
+function get_webhook_url_status( string $url, bool $resolve = true ): string {
+	$parts = wp_parse_url( $url );
+	if ( ! is_array( $parts ) || empty( $parts['host'] ) || ! in_array( strtolower( $parts['scheme'] ?? '' ), [ 'http', 'https' ], true ) ) {
+		return 'unsafe';
+	}
+
+	// Credentials in the URL, and IPv6 literals, are refused by the HTTP API.
+	if ( isset( $parts['user'] ) || isset( $parts['pass'] ) || false !== strpbrk( $parts['host'], ':#?[]' ) ) {
+		return 'unsafe';
+	}
+
+	$host      = trim( $parts['host'], '.' );
+	$home      = wp_parse_url( home_url() );
+	$same_host = is_array( $home ) && isset( $home['host'] ) && strtolower( $home['host'] ) === strtolower( $parts['host'] );
+
+	if ( isset( $parts['port'] ) ) {
+		/** This filter is documented in wp-includes/http.php */
+		$allowed_ports = apply_filters( 'http_allowed_safe_ports', [ 80, 443, 8080 ], $host, $url );
+		$port_allowed  = is_array( $allowed_ports ) && in_array( $parts['port'], $allowed_ports, true );
+
+		if ( ! $port_allowed && ! ( $same_host && isset( $home['port'] ) && $home['port'] === $parts['port'] ) ) {
+			return 'unsafe';
+		}
+	}
+
+	// The HTTP API does not restrict requests to the site's own host.
+	if ( $same_host ) {
+		return 'safe';
+	}
+
+	// An IP literal costs no lookup, so it is always checked in full.
+	if ( ! $resolve && false === filter_var( $host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 ) ) {
+		return 'safe';
+	}
+
+	$ip = resolve_webhook_host( $host );
+	if ( false === $ip ) {
+		return 'unresolved';
+	}
+
+	/** This filter is documented in wp-includes/http.php */
+	if ( webhook_ip_is_link_local( $ip ) && ! apply_filters( 'http_request_host_is_external', false, $host, $url ) ) {
+		return 'unsafe';
+	}
+
+	// Delivery puts the URL through the same core check, so a URL that
+	// fails it here would be refused on every run.
+	if ( false !== wp_http_validate_url( $url ) ) {
+		return 'safe';
+	}
+
+	// Core does its own lookup. If the address resolved above is public, the
+	// refusal comes from that lookup failing or disagreeing, so keep the URL.
+	$is_public = false !== filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE );
+
+	return $is_public ? 'unresolved' : 'unsafe';
+}
+
+/**
+ * Whether an IPv4 address is link-local (169.254.0.0/16).
+ *
+ * @since 1.0.0
+ *
+ * @param string $ip An IPv4 address.
+ * @return bool Whether the address is link-local.
+ */
+function webhook_ip_is_link_local( string $ip ): bool {
+	return 0 === strpos( $ip, '169.254.' );
+}
+
+/**
+ * Whether a webhook URL points at a link-local address.
+ *
+ * Checked before each delivery because core's URL validation only refuses
+ * the range in recent releases. On those older versions this is best
+ * effort: the HTTP transport resolves the host again for the request, so a
+ * host whose DNS answer changes between the two lookups is not caught.
+ *
+ * @since 1.0.0
+ *
+ * @param string $url An http(s) URL.
+ * @return bool Whether the URL's host is, or resolves to, a link-local address.
+ */
+function webhook_url_is_link_local( string $url ): bool {
+	$host = wp_parse_url( $url, PHP_URL_HOST );
+	if ( ! is_string( $host ) || '' === $host ) {
+		return false;
+	}
+
+	$host = trim( $host, '.' );
+	$ip   = resolve_webhook_host( $host );
+	if ( false === $ip || ! webhook_ip_is_link_local( $ip ) ) {
+		return false;
+	}
+
+	/** This filter is documented in wp-includes/http.php */
+	return ! apply_filters( 'http_request_host_is_external', false, $host, $url );
+}
+
+/**
+ * Parse a webhook URL list without resolving the hosts.
+ *
+ * Used when reading the stored setting, where a DNS lookup per URL is not
+ * wanted. Delivery goes through wp_safe_remote_post(), which refuses unsafe
+ * hosts at request time.
+ *
+ * @since 1.0.0
+ *
+ * @param mixed $value A newline/comma separated string, or an array.
+ * @return string[] List of http(s) URLs.
+ */
+function parse_webhook_urls( $value ): array {
 	if ( is_string( $value ) ) {
 		$value = preg_split( '/[\r\n,]+/', $value );
 		if ( false === $value ) {
@@ -935,7 +1611,7 @@ function build_webhook_payload( array $changes ): array {
  * @return void
  */
 function send_digest_webhooks(): void {
-	$urls = sanitize_webhook_urls_setting( get_option( 'revisions_digest_webhook_urls', [] ) );
+	$urls = parse_webhook_urls( get_option( 'revisions_digest_webhook_urls', [] ) );
 	if ( empty( $urls ) ) {
 		return;
 	}
@@ -945,32 +1621,256 @@ function send_digest_webhooks(): void {
 		return;
 	}
 
+	// A digest that failed everywhere is retried, but not on every run.
+	$retry = get_webhook_retry();
+	if ( time() < $retry['next_attempt'] ) {
+		return;
+	}
+
 	$payload = build_webhook_payload( get_digest_changes() );
 	$body    = (string) wp_json_encode( $payload );
 
-	foreach ( $urls as $url ) {
-		$response = wp_remote_post(
-			$url,
-			[
-				'timeout' => 10,
-				'headers' => [ 'Content-Type' => 'application/json' ],
-				'body'    => $body,
-			]
-		);
+	$delivered = false;
+	$failures  = [];
 
-		if ( is_wp_error( $response ) && defined( 'WP_DEBUG' ) && WP_DEBUG ) {
+	foreach ( $urls as $url ) {
+		$result = deliver_webhook( $url, $body );
+
+		if ( true === $result ) {
+			$delivered = true;
+			continue;
+		}
+
+		$failures[ $url ] = [
+			'time'    => time(),
+			'message' => $result->get_error_message(),
+		];
+
+		if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
-			error_log( 'Revisions Digest webhook failed: ' . $response->get_error_message() );
+			error_log( 'Revisions Digest webhook failed: ' . $result->get_error_message() );
 		}
 	}
 
-	update_option( 'revisions_digest_webhook_last_sent', time() );
+	save_webhook_failures( $failures );
+
+	if ( $delivered ) {
+		delete_option( 'revisions_digest_webhook_retry' );
+		update_option( 'revisions_digest_webhook_last_sent', time() );
+		return;
+	}
+
+	// Nothing got through, so the digest stays due. When the period rolls
+	// over the record moves to the new digest, keeping the count so an
+	// endpoint that stays down is still only tried once a day.
+	$now = time();
+	if ( $retry['since'] <= 0 || ( $now - $retry['since'] ) >= get_period_interval( $period ) ) {
+		$retry['since'] = $now;
+	}
+
+	++$retry['failed_runs'];
+
+	// The first runs are retried on the next hourly run, later ones once a
+	// day (less a margin, so a cron run a few seconds early still counts).
+	$retry['next_attempt'] = $retry['failed_runs'] < WEBHOOK_HOURLY_RETRIES
+		? $now
+		: $now + DAY_IN_SECONDS - 10 * MINUTE_IN_SECONDS;
+
+	update_option( 'revisions_digest_webhook_retry', $retry, false );
+}
+
+/**
+ * Failed runs that are retried hourly before retries drop to once a day.
+ *
+ * @since 1.0.0
+ */
+const WEBHOOK_HOURLY_RETRIES = 3;
+
+/**
+ * Get the retry state of the digest that is waiting to be delivered.
+ *
+ * Only set while every webhook URL has failed for the pending digest.
+ *
+ * @since 1.0.0
+ *
+ * @return array{failed_runs: int, next_attempt: int, since: int} Consecutive failed runs, the earliest
+ *                                                                time of the next attempt, and when
+ *                                                                the first of those runs failed.
+ */
+function get_webhook_retry(): array {
+	$stored = get_option( 'revisions_digest_webhook_retry', [] );
+	$retry  = [
+		'failed_runs'  => 0,
+		'next_attempt' => 0,
+		'since'        => 0,
+	];
+
+	if ( is_array( $stored ) ) {
+		foreach ( array_keys( $retry ) as $key ) {
+			if ( isset( $stored[ $key ] ) && is_numeric( $stored[ $key ] ) ) {
+				$retry[ $key ] = (int) $stored[ $key ];
+			}
+		}
+	}
+
+	return $retry;
+}
+
+/**
+ * Store the last failed delivery per webhook URL.
+ *
+ * @since 1.0.0
+ *
+ * @param array<string, array{time: int, message: string}> $failures Failures keyed by webhook URL.
+ */
+function save_webhook_failures( array $failures ): void {
+	if ( $failures ) {
+		// Not autoloaded: the keys are webhook URLs, which can be bearer secrets.
+		update_option( 'revisions_digest_webhook_failures', $failures, false );
+	} else {
+		delete_option( 'revisions_digest_webhook_failures' );
+	}
+}
+
+/**
+ * Drop stored failures for webhook URLs that are no longer configured, and
+ * the retry wait, when the webhook URLs change.
+ *
+ * @since 1.0.0
+ *
+ * @param mixed $old_value The previous webhook URLs.
+ * @param mixed $value     The new webhook URLs.
+ */
+function prune_webhook_failures( $old_value, $value ): void {
+	// A corrected URL should be tried on the next run, not after the wait.
+	delete_option( 'revisions_digest_webhook_retry' );
+
+	$failures = get_webhook_failures();
+	if ( ! $failures ) {
+		return;
+	}
+
+	save_webhook_failures( array_intersect_key( $failures, array_flip( parse_webhook_urls( $value ) ) ) );
+}
+add_action( 'update_option_revisions_digest_webhook_urls', __NAMESPACE__ . '\prune_webhook_failures', 10, 2 );
+
+/**
+ * POST a digest payload to one webhook URL.
+ *
+ * A single request is made and redirects are not followed, so the payload
+ * only ever goes to the URL that was configured. Anything but a 2xx response
+ * is a failure.
+ *
+ * @since 1.0.0
+ *
+ * @param string $url  The webhook URL.
+ * @param string $body The JSON payload.
+ * @return true|WP_Error True when the endpoint accepted the payload.
+ */
+function deliver_webhook( string $url, string $body ) {
+	if ( webhook_url_is_link_local( $url ) ) {
+		return new WP_Error(
+			'revisions_digest_webhook_refused',
+			__( 'The URL points to a link-local address.', 'revisions-digest' )
+		);
+	}
+
+	// The safe variant refuses loopback and private hosts and unusual ports.
+	$response = wp_safe_remote_post(
+		$url,
+		[
+			'timeout'     => 10,
+			'redirection' => 0,
+			'headers'     => [ 'Content-Type' => 'application/json' ],
+			'body'        => $body,
+		]
+	);
+
+	if ( is_wp_error( $response ) ) {
+		return $response;
+	}
+
+	$code = (int) wp_remote_retrieve_response_code( $response );
+	if ( $code >= 200 && $code < 300 ) {
+		return true;
+	}
+
+	$location = wp_remote_retrieve_header( $response, 'location' );
+	$location = is_string( $location ) && '' !== $location
+		? esc_url_raw( \WP_Http::make_absolute_url( $location, $url ), [ 'http', 'https' ] )
+		: '';
+
+	if ( $code >= 300 && $code < 400 && '' !== $location ) {
+		return new WP_Error(
+			'revisions_digest_webhook_redirected',
+			sprintf(
+				/* translators: 1: HTTP status code, 2: URL the endpoint redirected to. */
+				__( 'The endpoint responded with HTTP status %1$d and redirects to %2$s. Redirects are not followed, so update the webhook URL if that address is correct.', 'revisions-digest' ),
+				$code,
+				$location
+			)
+		);
+	}
+
+	return new WP_Error(
+		'revisions_digest_webhook_http_error',
+		/* translators: %d: HTTP status code. */
+		sprintf( __( 'The endpoint responded with HTTP status %d.', 'revisions-digest' ), $code )
+	);
+}
+
+/**
+ * Get the last failed delivery for each webhook URL.
+ *
+ * @since 1.0.0
+ *
+ * @return array<string, array{time: int, message: string}> Failures keyed by webhook URL.
+ */
+function get_webhook_failures(): array {
+	$stored = get_option( 'revisions_digest_webhook_failures', [] );
+	if ( ! is_array( $stored ) ) {
+		return [];
+	}
+
+	$failures = [];
+	foreach ( $stored as $url => $failure ) {
+		if ( ! is_string( $url ) || ! is_array( $failure ) ) {
+			continue;
+		}
+
+		$time    = $failure['time'] ?? 0;
+		$message = $failure['message'] ?? '';
+
+		$failures[ $url ] = [
+			'time'    => is_numeric( $time ) ? (int) $time : 0,
+			'message' => is_string( $message ) ? $message : '',
+		];
+	}
+
+	return $failures;
 }
 
 /**
  * Send digest webhooks on the existing hourly cron run.
  */
 add_action( 'revisions_digest_send_emails', __NAMESPACE__ . '\send_digest_webhooks' );
+
+/**
+ * Round a timeframe timestamp down to the start of its hour.
+ *
+ * The timestamp is part of the digest cache key. Without rounding, a relative
+ * timeframe such as "-1 week" resolves to a new value every second, so every
+ * call would write a transient that is never read again. Rounding widens the
+ * digest by up to an hour, so it is only used for test emails.
+ *
+ * @since 1.0.0
+ *
+ * @param int $timestamp The Unix timestamp.
+ * @return int The timestamp rounded down to the hour.
+ */
+function normalize_timeframe_timestamp( int $timestamp ): int {
+	return $timestamp - ( $timestamp % HOUR_IN_SECONDS );
+}
 
 /**
  * Get digest changes for a specific timeframe.
@@ -985,8 +1885,99 @@ function get_digest_changes_for_timeframe( string $timeframe ): array {
 		return [];
 	}
 
+	return get_digest_changes_since( $timestamp );
+}
+
+/**
+ * Get digest changes made since a timestamp.
+ *
+ * @since 1.0.0
+ *
+ * @param int  $timestamp The Unix timestamp the digest starts at.
+ * @param bool $use_cache Optional. Whether to read and write the digest cache. Default true.
+ * @return array<int|string, mixed> Array of changes.
+ */
+function get_digest_changes_since( int $timestamp, bool $use_cache = true ): array {
 	$digest = new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_POST, $timestamp );
-	return $digest->get_changes();
+
+	if ( $use_cache ) {
+		return $digest->get_changes();
+	}
+
+	add_filter( 'revisions_digest_cache_ttl', '__return_zero', PHP_INT_MAX );
+	$changes = $digest->get_changes();
+	remove_filter( 'revisions_digest_cache_ttl', '__return_zero', PHP_INT_MAX );
+
+	return $changes;
+}
+
+/**
+ * Get the changes to email for a subscription.
+ *
+ * The digest is narrowed to the posts the subscription's owner can edit, so an
+ * email never shows more than its owner sees in the dashboard widget.
+ *
+ * @since 1.0.0
+ *
+ * @param array<mixed> $subscription The subscription data.
+ * @param int          $timestamp    The Unix timestamp the digest starts at.
+ * @param bool         $use_cache    Optional. Whether to read and write the digest cache. Default true.
+ * @return array<int|string, mixed> Array of changes.
+ */
+function get_subscription_changes( array $subscription, int $timestamp, bool $use_cache = true ): array {
+	return Digest::filter_for_user( get_digest_changes_since( $timestamp, $use_cache ), get_subscription_owner_id( $subscription ) );
+}
+
+/**
+ * Get the timestamp a scheduled digest for a subscription starts at.
+ *
+ * A digest picks up where the previous one was computed, so no edit is missed,
+ * however late the cron event runs. An edit made in the moment a digest is
+ * being computed can appear in that digest and the next. The first digest
+ * covers one full interval, and no digest reaches further back than three
+ * intervals, so a subscription resuming after a long pause stays a sensible
+ * size.
+ *
+ * @since 1.0.0
+ *
+ * @param array<mixed> $subscription The subscription data.
+ * @return int The Unix timestamp.
+ */
+function get_subscription_window_start( array $subscription ): int {
+	$frequency = $subscription['frequency'] ?? 'weekly';
+	$frequency = is_string( $frequency ) ? $frequency : 'weekly';
+	$last_sent = $subscription['last_sent'] ?? 0;
+
+	if ( is_numeric( $last_sent ) && (int) $last_sent > 0 ) {
+		$intervals = [
+			'daily'   => DAY_IN_SECONDS,
+			'weekly'  => WEEK_IN_SECONDS,
+			'monthly' => MONTH_IN_SECONDS,
+		];
+
+		return max( (int) $last_sent, time() - 3 * ( $intervals[ $frequency ] ?? WEEK_IN_SECONDS ) );
+	}
+
+	$start = strtotime( get_timeframe_for_frequency( $frequency ) );
+
+	return false === $start ? time() - WEEK_IN_SECONDS : $start;
+}
+
+/**
+ * Get the timestamp a test email for a frequency starts at.
+ *
+ * A test email is a preview, so its start is rounded down to the hour and
+ * repeated tests share one cached digest.
+ *
+ * @since 1.0.0
+ *
+ * @param string $frequency The frequency (daily, weekly, monthly).
+ * @return int The Unix timestamp.
+ */
+function get_test_email_window_start( string $frequency ): int {
+	$start = strtotime( get_timeframe_for_frequency( $frequency ) );
+
+	return normalize_timeframe_timestamp( false === $start ? time() - WEEK_IN_SECONDS : $start );
 }
 
 /**
@@ -1146,6 +2137,7 @@ function get_email_content( array $changes, string $unsubscribe_url = '' ): stri
 				);
 				?>
 
+				<?php if ( ! empty( $authors ) ) : ?>
 				<p class="authors">
 					<?php
 					echo esc_html(
@@ -1157,6 +2149,7 @@ function get_email_content( array $changes, string $unsubscribe_url = '' ): stri
 					);
 					?>
 				</p>
+				<?php endif; ?>
 
 				<?php $change_type = $change['type'] ?? 'modified'; ?>
 				<?php if ( 'added' === $change_type ) : ?>
@@ -1218,12 +2211,17 @@ function get_email_content( array $changes, string $unsubscribe_url = '' ): stri
  */
 function send_digest_email( string $subscription_id ): bool {
 	$subscription = get_subscription( $subscription_id );
-	if ( ! $subscription ) {
+	if ( ! $subscription || ! is_subscription_owner_valid( $subscription ) ) {
 		return false;
 	}
 
-	$timeframe   = get_timeframe_for_frequency( $subscription['frequency'] );
-	$changes     = get_digest_changes_for_timeframe( $timeframe );
+	/*
+	 * Taken just before the digest is computed and recorded as the send time, so
+	 * an edit made while it is built or sent is picked up by the next digest. The
+	 * window never recurs, so the digest is not cached.
+	 */
+	$now         = time();
+	$changes     = get_subscription_changes( $subscription, get_subscription_window_start( $subscription ), false );
 	$subject     = get_email_subject( count( $changes ) );
 	$unsubscribe = get_unsubscribe_url( $subscription_id );
 	$content     = get_email_content( $changes, $unsubscribe );
@@ -1234,10 +2232,10 @@ function send_digest_email( string $subscription_id ): bool {
 		'List-Unsubscribe-Post: List-Unsubscribe=One-Click',
 	];
 
-	$sent = wp_mail( $subscription['email'], $subject, $content, $headers );
+	$sent = wp_mail( get_subscription_recipient( $subscription ), $subject, $content, $headers );
 
 	if ( $sent ) {
-		update_email_subscription( $subscription_id, [ 'last_sent' => time() ] );
+		update_email_subscription( $subscription_id, [ 'last_sent' => $now ] );
 	}
 
 	return $sent;
@@ -1251,7 +2249,7 @@ add_action(
 	function (): void {
 		check_ajax_referer( 'revisions_digest_subscription', 'nonce' );
 
-		if ( ! current_user_can( 'edit_posts' ) ) {
+		if ( ! current_user_can_view_digest() ) {
 			wp_send_json_error( [ 'message' => __( 'Permission denied.', 'revisions-digest' ) ] );
 		}
 
@@ -1269,12 +2267,18 @@ add_action(
 			wp_send_json_error( [ 'message' => $result->get_error_message() ] );
 		}
 
+		// Return what was stored, not what was submitted.
+		$stored = get_subscription( $result );
+		if ( null === $stored ) {
+			wp_send_json_error( [ 'message' => __( 'The subscription could not be saved.', 'revisions-digest' ) ] );
+		}
+
 		wp_send_json_success(
 			[
 				'message'   => __( 'Subscription added successfully.', 'revisions-digest' ),
 				'id'        => $result,
-				'email'     => $email,
-				'frequency' => $frequency,
+				'email'     => get_subscription_recipient( $stored ),
+				'frequency' => $stored['frequency'] ?? '',
 			]
 		);
 	}
@@ -1306,7 +2310,7 @@ add_action(
 	function (): void {
 		check_ajax_referer( 'revisions_digest_subscription', 'nonce' );
 
-		if ( ! current_user_can( 'edit_posts' ) ) {
+		if ( ! current_user_can_view_digest() ) {
 			wp_send_json_error( [ 'message' => __( 'Permission denied.', 'revisions-digest' ) ] );
 		}
 
@@ -1331,12 +2335,15 @@ add_action(
 			wp_send_json_error( [ 'message' => $result->get_error_message() ] );
 		}
 
+		// Return what was stored, not what was submitted.
+		$stored = get_subscription( $id ) ?? [];
+
 		wp_send_json_success(
 			[
 				'message'   => __( 'Subscription updated successfully.', 'revisions-digest' ),
 				'id'        => $id,
-				'email'     => $email,
-				'frequency' => $frequency,
+				'email'     => get_subscription_recipient( $stored ),
+				'frequency' => $stored['frequency'] ?? '',
 			]
 		);
 	}
@@ -1350,11 +2357,14 @@ add_action(
 	function (): void {
 		check_ajax_referer( 'revisions_digest_subscription', 'nonce' );
 
-		if ( ! current_user_can( 'edit_posts' ) ) {
+		$id = isset( $_POST['id'] ) ? sanitize_text_field( wp_unslash( $_POST['id'] ) ) : '';
+
+		// Owners can always remove their own subscription, even once they can no longer view the digest.
+		$is_owner = get_subscription_owner_id( get_subscription( $id ) ) === get_current_user_id();
+
+		if ( ! $is_owner && ! current_user_can_view_digest() ) {
 			wp_send_json_error( [ 'message' => __( 'Permission denied.', 'revisions-digest' ) ] );
 		}
-
-		$id = isset( $_POST['id'] ) ? sanitize_text_field( wp_unslash( $_POST['id'] ) ) : '';
 
 		// Verify subscription ownership.
 		verify_subscription_ownership( $id );
@@ -1375,6 +2385,229 @@ add_action(
 );
 
 /**
+ * Get how long to wait, in seconds, between test emails.
+ *
+ * @since 1.0.0
+ *
+ * @param string $subscription_id The subscription ID.
+ * @param int    $user_id         The ID of the user sending the test.
+ * @return int Seconds between test emails. Zero or less means no limit.
+ */
+function get_test_email_throttle( string $subscription_id, int $user_id ): int {
+	/**
+	 * Filters how long to wait, in seconds, between test emails.
+	 *
+	 * The wait applies to each user and to each subscription. Return zero or
+	 * a negative value to disable the limit.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param int    $seconds         Seconds between test emails. Default 60.
+	 * @param string $subscription_id The subscription ID.
+	 * @param int    $user_id         The ID of the user sending the test.
+	 */
+	$seconds = apply_filters( 'revisions_digest_test_email_throttle', MINUTE_IN_SECONDS, $subscription_id, $user_id );
+
+	return is_numeric( $seconds ) ? (int) $seconds : MINUTE_IN_SECONDS;
+}
+
+/**
+ * Get the lock names that limit test emails for a user and a subscription.
+ *
+ * @since 1.0.0
+ *
+ * @param string $subscription_id The subscription ID.
+ * @param int    $user_id         The ID of the user sending the test.
+ * @return string[] The lock names.
+ */
+function get_test_email_lock_keys( string $subscription_id, int $user_id ): array {
+	return [
+		'revisions_digest_test_user_' . $user_id,
+		'revisions_digest_test_sub_' . md5( $subscription_id ),
+	];
+}
+
+/**
+ * Take a lock that expires, failing if another request already holds it.
+ *
+ * Taking the lock is a single atomic write, so parallel requests cannot all
+ * pass a check that runs before any of them has written. Uses the object cache
+ * when it is persistent and a row in the options table otherwise.
+ *
+ * @since 1.0.0
+ *
+ * @param string $key     The lock name.
+ * @param int    $seconds How long the lock is held.
+ * @return int Zero if the lock was taken, otherwise the seconds until it frees up.
+ */
+function acquire_expiring_lock( string $key, int $seconds ): int {
+	/**
+	 * WordPress database abstraction object.
+	 *
+	 * @var \wpdb $wpdb
+	 */
+	global $wpdb;
+
+	$now     = time();
+	$expires = $now + $seconds;
+
+	if ( wp_using_ext_object_cache() ) {
+		if ( wp_cache_add( $key, $expires, 'revisions_digest', $seconds ) ) {
+			return 0;
+		}
+
+		$held = wp_cache_get( $key, 'revisions_digest' );
+
+		return is_numeric( $held ) ? max( 1, (int) $held - $now ) : $seconds;
+	}
+
+	// phpcs:disable WordPress.DB.DirectDatabaseQuery -- add_option() and transients cannot take a lock atomically.
+	$inserted = $wpdb->query(
+		(string) $wpdb->prepare(
+			"INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, 'no' )",
+			$key,
+			(string) $expires
+		)
+	);
+
+	if ( $inserted ) {
+		return 0;
+	}
+
+	$held = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $key ) );
+
+	if ( ! is_string( $held ) ) {
+		// The lock was released in the meantime. Report it as held so the caller retries later.
+		return $seconds;
+	}
+
+	if ( is_numeric( $held ) && (int) $held > $now ) {
+		return (int) $held - $now;
+	}
+
+	// The lock has expired. Take it over only if no other request got there first.
+	$taken = $wpdb->query(
+		(string) $wpdb->prepare(
+			"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+			(string) $expires,
+			$key,
+			$held
+		)
+	);
+	// phpcs:enable WordPress.DB.DirectDatabaseQuery
+
+	return $taken ? 0 : $seconds;
+}
+
+/**
+ * Release a lock taken with acquire_expiring_lock().
+ *
+ * @since 1.0.0
+ *
+ * @param string $key The lock name.
+ * @return void
+ */
+function release_expiring_lock( string $key ): void {
+	if ( wp_using_ext_object_cache() ) {
+		wp_cache_delete( $key, 'revisions_digest' );
+		return;
+	}
+
+	delete_option( $key );
+}
+
+/**
+ * Delete the test email locks that have expired.
+ *
+ * A lock row is only replaced when the same user or subscription is tested
+ * again, so without this the rows of one-off tests would stay in the options
+ * table. Runs with the hourly digest event.
+ *
+ * @since 1.0.0
+ *
+ * @return void
+ */
+function delete_expired_test_email_locks(): void {
+	/**
+	 * WordPress database abstraction object.
+	 *
+	 * @var \wpdb $wpdb
+	 */
+	global $wpdb;
+
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- The option API cannot delete by prefix and stored expiry.
+	$wpdb->query(
+		(string) $wpdb->prepare(
+			"DELETE FROM {$wpdb->options} WHERE ( option_name LIKE %s OR option_name LIKE %s ) AND CAST( option_value AS UNSIGNED ) < %d",
+			$wpdb->esc_like( 'revisions_digest_test_user_' ) . '%',
+			$wpdb->esc_like( 'revisions_digest_test_sub_' ) . '%',
+			time()
+		)
+	);
+}
+add_action( 'revisions_digest_send_emails', __NAMESPACE__ . '\delete_expired_test_email_locks' );
+
+/**
+ * Claim the right to send a test email, unless one was sent too recently.
+ *
+ * Test emails are limited per user and per subscription so the "Send Test"
+ * action cannot be used to flood a mailbox or the mail server.
+ *
+ * @since 1.0.0
+ *
+ * @param string $subscription_id The subscription ID.
+ * @param int    $user_id         The ID of the user sending the test.
+ * @return int Zero if the test may be sent, otherwise the seconds left to wait.
+ */
+function claim_test_email_slot( string $subscription_id, int $user_id ): int {
+	$seconds = get_test_email_throttle( $subscription_id, $user_id );
+
+	if ( $seconds <= 0 ) {
+		return 0;
+	}
+
+	list( $user_key, $subscription_key ) = get_test_email_lock_keys( $subscription_id, $user_id );
+
+	$wait = acquire_expiring_lock( $user_key, $seconds );
+	if ( $wait > 0 ) {
+		return $wait;
+	}
+
+	$wait = acquire_expiring_lock( $subscription_key, $seconds );
+	if ( $wait > 0 ) {
+		// Nothing was sent, so the user may still test another subscription.
+		release_expiring_lock( $user_key );
+		return $wait;
+	}
+
+	return 0;
+}
+
+/**
+ * Give back a test email slot taken with claim_test_email_slot().
+ *
+ * @since 1.0.0
+ *
+ * @param string $subscription_id The subscription ID.
+ * @param int    $user_id         The ID of the user sending the test.
+ * @param int    $claimed_at      The Unix timestamp the slot was claimed at.
+ * @return void
+ */
+function release_test_email_slot( string $subscription_id, int $user_id, int $claimed_at ): void {
+	/*
+	 * Once the wait is over the locks have expired and another request may hold
+	 * them, so they are no longer this request's to release.
+	 */
+	if ( time() >= $claimed_at + get_test_email_throttle( $subscription_id, $user_id ) ) {
+		return;
+	}
+
+	foreach ( get_test_email_lock_keys( $subscription_id, $user_id ) as $key ) {
+		release_expiring_lock( $key );
+	}
+}
+
+/**
  * AJAX handler for sending a test email.
  */
 add_action(
@@ -1382,7 +2615,7 @@ add_action(
 	function (): void {
 		check_ajax_referer( 'revisions_digest_subscription', 'nonce' );
 
-		if ( ! current_user_can( 'edit_posts' ) ) {
+		if ( ! current_user_can_view_digest() ) {
 			wp_send_json_error( [ 'message' => __( 'Permission denied.', 'revisions-digest' ) ] );
 		}
 
@@ -1396,19 +2629,46 @@ add_action(
 			wp_send_json_error( [ 'message' => __( 'Subscription not found.', 'revisions-digest' ) ] );
 		}
 
+		// A paused subscription sends nothing, test emails included.
+		if ( ! is_subscription_owner_valid( $subscription ) ) {
+			wp_send_json_error( [ 'message' => __( 'This subscription is paused because its owner cannot receive the digest.', 'revisions-digest' ) ] );
+		}
+
+		$claimed_at = time();
+		$wait       = claim_test_email_slot( $id, get_current_user_id() );
+		if ( $wait > 0 ) {
+			wp_send_json_error(
+				[
+					'message' => sprintf(
+						/* translators: %d: number of seconds */
+						_n(
+							'A test email was sent recently. Please wait %d second before sending another.',
+							'A test email was sent recently. Please wait %d seconds before sending another.',
+							$wait,
+							'revisions-digest'
+						),
+						$wait
+					),
+				],
+				429
+			);
+		}
+
 		// Send the email without updating last_sent so scheduled digests are not affected.
-		$timeframe = get_timeframe_for_frequency( $subscription['frequency'] );
-		$changes   = get_digest_changes_for_timeframe( $timeframe );
+		$changes   = get_subscription_changes( $subscription, get_test_email_window_start( $subscription['frequency'] ) );
 		$subject   = get_email_subject( count( $changes ) );
 		$unsub_url = get_unsubscribe_url( $id );
 		$content   = get_email_content( $changes, $unsub_url );
 		$headers   = [ 'Content-Type: text/html; charset=UTF-8' ];
 
-		$sent = wp_mail( $subscription['email'], $subject, $content, $headers );
+		$sent = wp_mail( get_subscription_recipient( $subscription ), $subject, $content, $headers );
 
 		if ( $sent ) {
 			wp_send_json_success( [ 'message' => __( 'Test email sent successfully.', 'revisions-digest' ) ] );
 		}
+
+		// Nothing was sent, so do not make the user wait before trying again.
+		release_test_email_slot( $id, get_current_user_id(), $claimed_at );
 
 		wp_send_json_error( [ 'message' => __( 'Failed to send test email.', 'revisions-digest' ) ] );
 	}
@@ -1423,7 +2683,15 @@ add_action( 'admin_init', __NAMESPACE__ . '\register_settings' );
  * Register the RSS feed setting.
  */
 function register_settings(): void {
-	register_setting( 'reading', 'revisions_digest_rss_enabled' );
+	register_setting(
+		'reading',
+		'revisions_digest_rss_enabled',
+		[
+			'type'              => 'boolean',
+			'sanitize_callback' => 'rest_sanitize_boolean',
+			'default'           => false,
+		]
+	);
 	register_setting(
 		'reading',
 		'revisions_digest_post_types',
@@ -1510,6 +2778,9 @@ function register_settings(): void {
 /**
  * Sanitize the post types setting.
  *
+ * Keeps only registered public post types that support revisions, which is
+ * the set offered on the settings screen.
+ *
  * @param mixed $value The submitted value.
  * @return string[] Sanitized array of post type slugs.
  */
@@ -1517,7 +2788,22 @@ function sanitize_post_types_setting( $value ): array {
 	if ( ! is_array( $value ) ) {
 		return [ 'page' ];
 	}
-	return array_map( 'sanitize_key', $value );
+
+	$public     = get_post_types( [ 'public' => true ] );
+	$post_types = [];
+	foreach ( $value as $post_type ) {
+		if (
+			is_string( $post_type )
+			&& isset( $public[ $post_type ] )
+			&& post_type_supports( $post_type, 'revisions' )
+			&& ! in_array( $post_type, $post_types, true )
+		) {
+			$post_types[] = $post_type;
+		}
+	}
+
+	// WP_Query falls back to "post" for an empty list, so use the default instead.
+	return $post_types ? $post_types : [ 'page' ];
 }
 
 /**
@@ -1578,7 +2864,7 @@ function sanitize_watch_setting( $value ): array {
  * Render the webhook URLs setting field.
  */
 function render_webhook_urls_setting(): void {
-	$urls = sanitize_webhook_urls_setting( get_option( 'revisions_digest_webhook_urls', [] ) );
+	$urls = parse_webhook_urls( get_option( 'revisions_digest_webhook_urls', [] ) );
 	?>
 	<label style="display:block; margin-bottom:6px;">
 		<?php esc_html_e( 'Webhook URLs', 'revisions-digest' ); ?><br />
@@ -1586,6 +2872,41 @@ function render_webhook_urls_setting(): void {
 	</label>
 	<p class="description"><?php esc_html_e( 'One http(s) URL per line. Each digest period a JSON summary (Slack-compatible) is POSTed to these URLs. Leave empty to disable.', 'revisions-digest' ); ?></p>
 	<?php
+	$failures  = get_webhook_failures();
+	$last_sent = get_option( 'revisions_digest_webhook_last_sent', 0 );
+
+	// Once the digest has gone to another URL, a failed one waits for the
+	// next digest. While it is still due, the retry record sets the pace.
+	if ( ! webhook_due( is_numeric( $last_sent ) ? (int) $last_sent : 0, get_configured_period() ) ) {
+		$next = __( 'It will be tried again with the next digest.', 'revisions-digest' );
+	} elseif ( get_webhook_retry()['failed_runs'] < WEBHOOK_HOURLY_RETRIES ) {
+		$next = __( 'It will be tried again within the hour.', 'revisions-digest' );
+	} else {
+		$next = __( 'It will be tried again within a day.', 'revisions-digest' );
+	}
+
+	$date_format = get_option( 'date_format' );
+	$time_format = get_option( 'time_format' );
+	$format      = ( is_string( $date_format ) ? $date_format : 'Y-m-d' ) . ' ' . ( is_string( $time_format ) ? $time_format : 'H:i' );
+	foreach ( $urls as $url ) {
+		if ( ! isset( $failures[ $url ] ) ) {
+			continue;
+		}
+
+		printf(
+			'<div class="notice notice-error inline"><p>%1$s %2$s</p></div>',
+			esc_html(
+				sprintf(
+					/* translators: 1: Webhook URL, 2: Date and time, 3: Error message. */
+					__( 'The last delivery to %1$s failed on %2$s: %3$s', 'revisions-digest' ),
+					$url,
+					wp_date( $format, $failures[ $url ]['time'] ),
+					$failures[ $url ]['message']
+				)
+			),
+			esc_html( $next )
+		);
+	}
 }
 
 /**
@@ -1646,7 +2967,7 @@ function render_post_types_setting(): void {
 	$post_types = get_post_types( [ 'public' => true ], 'objects' );
 
 	foreach ( $post_types as $post_type ) {
-		if ( 'attachment' === $post_type->name ) {
+		if ( ! post_type_supports( $post_type->name, 'revisions' ) ) {
 			continue;
 		}
 		$checked = in_array( $post_type->name, $selected, true );
@@ -1718,9 +3039,22 @@ function render_feed(): void {
 		);
 	}
 
-	header( 'Content-Type: application/rss+xml; charset=' . get_option( 'blog_charset' ) );
+	if ( ! current_user_can_view_digest() ) {
+		status_header( 403 );
+		wp_die(
+			esc_html__( 'You do not have permission to view the Revisions Digest feed.', 'revisions-digest' ),
+			esc_html__( 'Access Denied', 'revisions-digest' ),
+			array( 'response' => 403 )
+		);
+	}
 
-	$changes = get_digest_changes();
+	if ( ! headers_sent() ) {
+		// The feed differs per user, so it must not be stored by a page cache.
+		nocache_headers();
+		header( 'Content-Type: application/rss+xml; charset=' . get_bloginfo( 'charset' ) );
+	}
+
+	$changes = Digest::filter_for_user( get_digest_changes() );
 
 	echo '<?xml version="1.0" encoding="' . esc_attr( get_option( 'blog_charset' ) ) . '"?>' . "\n";
 	?>
