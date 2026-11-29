@@ -68,6 +68,10 @@ The dashboard widget is shown to every user who can open the dashboard. Email su
 
 Emails are sent by an hourly WP-Cron event using `wp_mail()`. Make sure WP-Cron is running and that the site can send email. Use Send Test next to a subscription in the widget to check delivery.
 
+= A webhook is not being delivered. What should I check? =
+
+The last failed delivery for each URL is shown under the Webhooks setting on Settings > Reading. URLs that point to a local or private address, or use a port other than 80, 443 or 8080, are refused. To send to a service on your own network, allow its host with the `http_request_host_is_external` filter and its port with the `http_allowed_safe_ports` filter. Both are WordPress core filters.
+
 = Can I follow only some pages? =
 
 Yes. Add post IDs or term IDs to the watch list under Settings > Reading and the digest only includes those posts and any post in those terms.

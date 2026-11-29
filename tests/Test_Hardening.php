@@ -464,4 +464,219 @@ class Test_Hardening extends TestCase {
 	public function test_public_webhook_is_not_link_local(): void {
 		$this->assertFalse( \RevisionsDigest\webhook_url_is_link_local( 'https://93.184.216.34/hook' ) );
 	}
+
+	/**
+	 * Answer webhook requests from a map of URL to response, recording each request.
+	 *
+	 * @param array<string, array<string, mixed>|\WP_Error> $responses Response per URL.
+	 * @param array<int, array{url: string, body: mixed}>   $requests  Collects the requests made.
+	 */
+	private function stub_webhook_responses( array $responses, array &$requests ): void {
+		add_filter(
+			'pre_http_request',
+			static function ( $pre, array $args, string $url ) use ( $responses, &$requests ) {
+				$requests[] = [
+					'url'  => $url,
+					'body' => $args['body'],
+				];
+				return $responses[ $url ] ?? new \WP_Error( 'unexpected', 'Unexpected request to ' . $url );
+			},
+			10,
+			3
+		);
+	}
+
+	/**
+	 * @param array<string, string> $headers Response headers.
+	 * @return array<string, mixed>
+	 */
+	private static function http_response( int $code, array $headers = [] ): array {
+		return [
+			'headers'  => $headers,
+			'response' => [ 'code' => $code ],
+			'body'     => '',
+		];
+	}
+
+	/**
+	 * @param string[] $urls Webhook URLs to configure.
+	 */
+	private function configure_webhooks( array $urls ): void {
+		update_option( 'revisions_digest_webhook_urls', $urls );
+		delete_option( 'revisions_digest_webhook_last_sent' );
+		delete_option( 'revisions_digest_webhook_failures' );
+	}
+
+	/**
+	 * @dataProvider data_failed_webhook_responses
+	 *
+	 * @param array<string, mixed>|\WP_Error $response The endpoint's response.
+	 */
+	public function test_failed_webhook_delivery_is_recorded_and_retried( $response, string $expected_message ): void {
+		$url = 'https://93.184.216.34/hook';
+		$this->configure_webhooks( [ $url ] );
+
+		$requests = [];
+		$this->stub_webhook_responses( [ $url => $response ], $requests );
+
+		$before = time();
+		\RevisionsDigest\send_digest_webhooks();
+
+		$this->assertCount( 1, $requests );
+		$this->assertFalse( get_option( 'revisions_digest_webhook_last_sent' ), 'A failed digest must stay due.' );
+
+		$failures = \RevisionsDigest\get_webhook_failures();
+		$this->assertArrayHasKey( $url, $failures );
+		$this->assertStringContainsString( $expected_message, $failures[ $url ]['message'] );
+		$this->assertGreaterThanOrEqual( $before, $failures[ $url ]['time'] );
+	}
+
+	/**
+	 * @return array<string, array{0: array<string, mixed>|\WP_Error, 1: string}>
+	 */
+	public function data_failed_webhook_responses(): array {
+		return [
+			'transport error'           => [ new \WP_Error( 'http_request_failed', 'Connection refused' ), 'Connection refused' ],
+			'server error'              => [ self::http_response( 500 ), '500' ],
+			'not found'                 => [ self::http_response( 404 ), '404' ],
+			'redirect without location' => [ self::http_response( 301 ), '301' ],
+			'see other is not followed' => [ self::http_response( 303, [ 'location' => 'https://93.184.216.34/other' ] ), '303' ],
+		];
+	}
+
+	public function test_refused_webhook_url_is_recorded_as_failure(): void {
+		$this->configure_webhooks( [ 'http://127.0.0.1:8065/hooks/abc' ] );
+
+		\RevisionsDigest\send_digest_webhooks();
+
+		$this->assertFalse( get_option( 'revisions_digest_webhook_last_sent' ) );
+		$this->assertArrayHasKey( 'http://127.0.0.1:8065/hooks/abc', \RevisionsDigest\get_webhook_failures() );
+	}
+
+	public function test_webhook_redirect_is_followed_with_the_same_payload(): void {
+		$this->configure_webhooks( [ 'http://93.184.216.34/hook' ] );
+
+		$requests = [];
+		$this->stub_webhook_responses(
+			[
+				'http://93.184.216.34/hook'  => self::http_response( 301, [ 'location' => 'https://93.184.216.34/hook' ] ),
+				'https://93.184.216.34/hook' => self::http_response( 200 ),
+			],
+			$requests
+		);
+
+		\RevisionsDigest\send_digest_webhooks();
+
+		$this->assertSame( [ 'http://93.184.216.34/hook', 'https://93.184.216.34/hook' ], wp_list_pluck( $requests, 'url' ) );
+		$this->assertJson( $requests[1]['body'] );
+		$this->assertSame( $requests[0]['body'], $requests[1]['body'] );
+		$this->assertNotEmpty( get_option( 'revisions_digest_webhook_last_sent' ) );
+		$this->assertSame( [], \RevisionsDigest\get_webhook_failures() );
+	}
+
+	public function test_webhook_relative_redirect_is_resolved(): void {
+		$this->configure_webhooks( [ 'https://93.184.216.34/hook' ] );
+
+		$requests = [];
+		$this->stub_webhook_responses(
+			[
+				'https://93.184.216.34/hook' => self::http_response( 308, [ 'location' => '/v2/hook' ] ),
+				'https://93.184.216.34/v2/hook' => self::http_response( 204 ),
+			],
+			$requests
+		);
+
+		\RevisionsDigest\send_digest_webhooks();
+
+		$this->assertCount( 2, $requests );
+		$this->assertNotEmpty( get_option( 'revisions_digest_webhook_last_sent' ) );
+	}
+
+	public function test_webhook_redirect_to_internal_address_is_not_followed(): void {
+		$url = 'https://93.184.216.34/hook';
+		$this->configure_webhooks( [ $url ] );
+
+		$requests = [];
+		$this->stub_webhook_responses(
+			[
+				$url => self::http_response( 302, [ 'location' => 'http://169.254.169.254/latest/meta-data/' ] ),
+			],
+			$requests
+		);
+
+		\RevisionsDigest\send_digest_webhooks();
+
+		$this->assertSame( [ $url ], wp_list_pluck( $requests, 'url' ) );
+		$this->assertArrayHasKey( $url, \RevisionsDigest\get_webhook_failures() );
+		$this->assertFalse( get_option( 'revisions_digest_webhook_last_sent' ) );
+	}
+
+	public function test_webhook_redirect_loop_gives_up(): void {
+		$url = 'https://93.184.216.34/hook';
+		$this->configure_webhooks( [ $url ] );
+
+		$requests = [];
+		$this->stub_webhook_responses( [ $url => self::http_response( 307, [ 'location' => $url ] ) ], $requests );
+
+		\RevisionsDigest\send_digest_webhooks();
+
+		$this->assertCount( 4, $requests, 'The original request plus three redirects.' );
+		$this->assertArrayHasKey( $url, \RevisionsDigest\get_webhook_failures() );
+	}
+
+	public function test_partial_webhook_success_advances_the_schedule_and_clears_old_failures(): void {
+		$good = 'https://93.184.216.34/good';
+		$bad  = 'https://93.184.216.34/bad';
+		$this->configure_webhooks( [ $good, $bad ] );
+		update_option(
+			'revisions_digest_webhook_failures',
+			[
+				$good => [
+					'time'    => 1,
+					'message' => 'stale',
+				],
+			]
+		);
+
+		$requests = [];
+		$this->stub_webhook_responses(
+			[
+				$good => self::http_response( 200 ),
+				$bad  => self::http_response( 502 ),
+			],
+			$requests
+		);
+
+		\RevisionsDigest\send_digest_webhooks();
+
+		$this->assertNotEmpty( get_option( 'revisions_digest_webhook_last_sent' ) );
+		$this->assertSame( [ $bad ], array_keys( \RevisionsDigest\get_webhook_failures() ) );
+		$this->assertArrayNotHasKey( 'revisions_digest_webhook_failures', wp_load_alloptions( true ) );
+	}
+
+	public function test_webhook_setting_shows_the_last_failure(): void {
+		$url = 'https://93.184.216.34/hook?a=1&b=2';
+		update_option( 'revisions_digest_webhook_urls', [ $url ] );
+		update_option(
+			'revisions_digest_webhook_failures',
+			[
+				$url                           => [
+					'time'    => time(),
+					'message' => 'A valid URL was not provided. <script>',
+				],
+				'https://93.184.216.34/removed' => [
+					'time'    => time(),
+					'message' => 'No longer configured',
+				],
+			]
+		);
+
+		ob_start();
+		\RevisionsDigest\render_webhook_urls_setting();
+		$output = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'A valid URL was not provided. &lt;script&gt;', $output );
+		$this->assertStringNotContainsString( '<script>', $output );
+		$this->assertStringNotContainsString( 'No longer configured', $output );
+	}
 }

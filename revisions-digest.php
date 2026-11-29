@@ -1106,14 +1106,71 @@ function send_digest_webhooks(): void {
 	$payload = build_webhook_payload( get_digest_changes() );
 	$body    = (string) wp_json_encode( $payload );
 
+	$delivered = false;
+	$failures  = [];
+
 	foreach ( $urls as $url ) {
-		if ( webhook_url_is_link_local( $url ) ) {
+		$result = deliver_webhook( $url, $body );
+
+		if ( true === $result ) {
+			$delivered = true;
 			continue;
 		}
 
-		// The safe variant refuses loopback, private and link-local hosts, and
-		// redirects are not followed so a public URL cannot bounce the request
-		// to an internal one.
+		$failures[ $url ] = [
+			'time'    => time(),
+			'message' => $result->get_error_message(),
+		];
+
+		if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			error_log( 'Revisions Digest webhook failed: ' . $result->get_error_message() );
+		}
+	}
+
+	if ( $failures ) {
+		// Not autoloaded: the keys are webhook URLs, which can be bearer secrets.
+		update_option( 'revisions_digest_webhook_failures', $failures, false );
+	} else {
+		delete_option( 'revisions_digest_webhook_failures' );
+	}
+
+	// When nothing got through the digest stays due, so the next hourly run retries.
+	if ( $delivered ) {
+		update_option( 'revisions_digest_webhook_last_sent', time() );
+	}
+}
+
+/**
+ * Number of redirects a webhook delivery follows.
+ *
+ * @since 1.0.0
+ */
+const WEBHOOK_MAX_REDIRECTS = 3;
+
+/**
+ * POST a digest payload to one webhook URL.
+ *
+ * Redirects are followed here rather than by the HTTP API so that every hop
+ * gets the same checks as the configured URL, and so the payload is POSTed
+ * again to the new location. Anything but a 2xx response is a failure.
+ *
+ * @since 1.0.0
+ *
+ * @param string $url  The webhook URL.
+ * @param string $body The JSON payload.
+ * @return true|WP_Error True when the endpoint accepted the payload.
+ */
+function deliver_webhook( string $url, string $body ) {
+	for ( $hop = 0; $hop <= WEBHOOK_MAX_REDIRECTS; $hop++ ) {
+		if ( webhook_url_is_link_local( $url ) ) {
+			return new WP_Error(
+				'revisions_digest_webhook_refused',
+				__( 'The URL points to a link-local address.', 'revisions-digest' )
+			);
+		}
+
+		// The safe variant refuses loopback and private hosts and unusual ports.
 		$response = wp_safe_remote_post(
 			$url,
 			[
@@ -1124,13 +1181,58 @@ function send_digest_webhooks(): void {
 			]
 		);
 
-		if ( is_wp_error( $response ) && defined( 'WP_DEBUG' ) && WP_DEBUG ) {
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
-			error_log( 'Revisions Digest webhook failed: ' . $response->get_error_message() );
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+
+		$code = (int) wp_remote_retrieve_response_code( $response );
+		if ( $code >= 200 && $code < 300 ) {
+			return true;
+		}
+
+		$location = wp_remote_retrieve_header( $response, 'location' );
+		if ( in_array( $code, [ 301, 302, 307, 308 ], true ) && is_string( $location ) && '' !== $location ) {
+			$url = \WP_Http::make_absolute_url( $location, $url );
+			continue;
+		}
+
+		return new WP_Error(
+			'revisions_digest_webhook_http_error',
+			/* translators: %d: HTTP status code. */
+			sprintf( __( 'The endpoint responded with HTTP status %d.', 'revisions-digest' ), $code )
+		);
+	}
+
+	return new WP_Error(
+		'revisions_digest_webhook_too_many_redirects',
+		__( 'The endpoint redirected too many times.', 'revisions-digest' )
+	);
+}
+
+/**
+ * Get the last failed delivery for each webhook URL.
+ *
+ * @since 1.0.0
+ *
+ * @return array<string, array{time: int, message: string}> Failures keyed by webhook URL.
+ */
+function get_webhook_failures(): array {
+	$stored = get_option( 'revisions_digest_webhook_failures', [] );
+	if ( ! is_array( $stored ) ) {
+		return [];
+	}
+
+	$failures = [];
+	foreach ( $stored as $url => $failure ) {
+		if ( is_string( $url ) && is_array( $failure ) ) {
+			$failures[ $url ] = [
+				'time'    => (int) ( $failure['time'] ?? 0 ),
+				'message' => (string) ( $failure['message'] ?? '' ),
+			];
 		}
 	}
 
-	update_option( 'revisions_digest_webhook_last_sent', time() );
+	return $failures;
 }
 
 /**
@@ -1774,6 +1876,25 @@ function render_webhook_urls_setting(): void {
 	</label>
 	<p class="description"><?php esc_html_e( 'One http(s) URL per line. Each digest period a JSON summary (Slack-compatible) is POSTed to these URLs. Leave empty to disable.', 'revisions-digest' ); ?></p>
 	<?php
+	$failures = get_webhook_failures();
+	foreach ( $urls as $url ) {
+		if ( ! isset( $failures[ $url ] ) ) {
+			continue;
+		}
+
+		printf(
+			'<div class="notice notice-error inline"><p>%s</p></div>',
+			esc_html(
+				sprintf(
+					/* translators: 1: Webhook URL, 2: Date and time, 3: Error message. */
+					__( 'The last delivery to %1$s failed on %2$s: %3$s', 'revisions-digest' ),
+					$url,
+					wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $failures[ $url ]['time'] ),
+					$failures[ $url ]['message']
+				)
+			)
+		);
+	}
 }
 
 /**
