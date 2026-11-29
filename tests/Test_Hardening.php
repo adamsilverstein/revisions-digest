@@ -702,4 +702,25 @@ class Test_Hardening extends TestCase {
 			'no revisions'      => [ [ 'attachment' ] ],
 		];
 	}
+
+	/**
+	 * The dashboard script escapes the title itself, so an entity-encoded
+	 * title showed up as "Adam&#8217;s Guide".
+	 */
+	public function test_rest_post_title_is_plain_text(): void {
+		Digest::flush_cache();
+
+		$page = self::post_factory(
+			[
+				'post_title' => "Adam's Guide & <em>More</em>",
+				'post_date'  => gmdate( 'Y-m-d H:i:s', strtotime( '-1 day' ) ),
+			]
+		);
+
+		$response = $this->dispatch_digest_request( [ 'per_page' => '100' ] );
+		$titles   = wp_list_pluck( $response->get_data()['changes'], 'post_title', 'post_id' );
+
+		$this->assertArrayHasKey( $page->ID, $titles );
+		$this->assertSame( "Adam\u{2019}s Guide & More", $titles[ $page->ID ] );
+	}
 }

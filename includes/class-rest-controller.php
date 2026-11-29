@@ -140,7 +140,8 @@ class REST_Controller extends WP_REST_Controller {
 
 			$item = [
 				'post_id'          => $change['post_id'],
-				'post_title'       => get_the_title( $change['post_id'] ),
+				// Plain text: consumers escape it themselves, so entities would show up literally.
+				'post_title'       => html_entity_decode( wp_strip_all_tags( get_the_title( $change['post_id'] ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ),
 				'post_url'         => get_permalink( $change['post_id'] ),
 				'edit_url'         => get_edit_post_link( $change['post_id'], 'raw' ),
 				'rendered'         => $change['rendered'],
