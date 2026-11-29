@@ -337,6 +337,19 @@ class Test_Block_Diff extends TestCase {
 		$this->assertStringNotContainsString( 'wp:image', $changes[0]['rendered'] );
 	}
 
+	public function test_line_counts_flow_through_with_block_diffs(): void {
+		$this->create_edited_page(
+			self::join( self::paragraph( 'Kept' ), self::paragraph( 'Old words' ) ),
+			self::join( self::paragraph( 'Kept' ), self::paragraph( 'New words' ), self::paragraph( 'Extra' ) )
+		);
+
+		$changes = ( new Digest( Digest::PERIOD_WEEK ) )->get_changes();
+
+		$this->assertSame( 'blocks', $changes[0]['diff_format'] );
+		$this->assertGreaterThan( 0, $changes[0]['lines_added'] );
+		$this->assertGreaterThan( 0, $changes[0]['lines_removed'] );
+	}
+
 	public function test_filter_turns_block_diff_off(): void {
 		add_filter( 'revisions_digest_block_diffs', '__return_false' );
 
