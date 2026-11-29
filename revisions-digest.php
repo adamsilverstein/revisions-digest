@@ -748,12 +748,15 @@ function update_email_subscription( string $id, array $data ) {
 			return new WP_Error( 'invalid_email', __( 'Invalid email address.', 'revisions-digest' ) );
 		}
 
-		$allowed = check_subscription_recipient( $email, get_subscription_owner_id( $subscriptions[ $id ] ) );
-		if ( is_wp_error( $allowed ) ) {
-			return $allowed;
-		}
+		// Only a change of address needs checking, so other fields can still be edited.
+		if ( ( $subscriptions[ $id ]['email'] ?? '' ) !== $email ) {
+			$allowed = check_subscription_recipient( $email, get_subscription_owner_id( $subscriptions[ $id ] ) );
+			if ( is_wp_error( $allowed ) ) {
+				return $allowed;
+			}
 
-		$subscriptions[ $id ]['email'] = $email;
+			$subscriptions[ $id ]['email'] = $email;
+		}
 	}
 
 	if ( isset( $data['frequency'] ) ) {

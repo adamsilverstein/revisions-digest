@@ -1222,4 +1222,25 @@ class Test_Subscription_Security extends TestCase {
 			'owner cannot view the digest' => [ 'demoted' ],
 		];
 	}
+
+	public function test_administrator_can_change_the_frequency_of_an_ownerless_subscription(): void {
+		$id = $this->seed_subscription( 0, 'legacy@external.test' );
+
+		$this->act_as( 'administrator' );
+		$response = $this->do_ajax(
+			'revisions_digest_update_subscription',
+			[
+				'id'        => $id,
+				'email'     => 'legacy@external.test',
+				'frequency' => 'monthly',
+			]
+		);
+
+		$this->assertTrue( $response['success'] );
+
+		$stored = \RevisionsDigest\get_subscription( $id );
+		$this->assertIsArray( $stored );
+		$this->assertSame( 'monthly', $stored['frequency'] );
+		$this->assertSame( 'legacy@external.test', $stored['email'] );
+	}
 }
