@@ -451,6 +451,10 @@ class Digest {
 			[
 				'post_type'   => $this->get_post_types(),
 				'post_status' => 'publish',
+				'orderby'     => [
+					'date' => 'DESC',
+					'ID'   => 'DESC',
+				],
 				'date_query'  => [
 					'after'  => gmdate( 'Y-m-d H:i:s', $timeframe ),
 					'column' => 'post_date',

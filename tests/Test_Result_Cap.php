@@ -114,6 +114,20 @@ class Test_Result_Cap extends TestCase {
 		$this->assertSame( 0, $digest->get_omitted_count() );
 	}
 
+	public function test_added_query_limit_keeps_newest_post_ids_when_dates_tie(): void {
+		$published = date( 'Y-m-d H:i:s', strtotime( '-1 hour' ) );
+		$ids       = [];
+		for ( $i = 0; $i < 12; $i++ ) {
+			$ids[] = self::post_factory( [ 'post_date' => $published ] )->ID;
+		}
+		$this->limit_to_five();
+
+		$changes = ( new Digest() )->get_changes();
+
+		$this->assertSame( array_slice( array_reverse( $ids ), 0, 5 ), wp_list_pluck( $changes, 'post_id' ) );
+		$this->assertSame( [ 'added' ], array_values( array_unique( wp_list_pluck( $changes, 'type' ) ) ) );
+	}
+
 	public function test_filtered_limit_keeps_newest_and_counts_the_rest(): void {
 		$expected = $this->create_edited_pages( 12 );
 		$this->limit_to_five();
