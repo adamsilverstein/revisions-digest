@@ -1199,15 +1199,12 @@ function send_digest_webhooks(): void {
 		return;
 	}
 
-	// Nothing got through, so the digest stays due. A retry count from an
-	// earlier period belongs to a digest that has since been replaced.
+	// Nothing got through, so the digest stays due. When the period rolls
+	// over the record moves to the new digest, keeping the count so an
+	// endpoint that stays down is still only tried once a day.
 	$now = time();
 	if ( $retry['since'] <= 0 || ( $now - $retry['since'] ) >= get_period_interval( $period ) ) {
-		$retry = [
-			'failed_runs'  => 0,
-			'next_attempt' => 0,
-			'since'        => $now,
-		];
+		$retry['since'] = $now;
 	}
 
 	++$retry['failed_runs'];
