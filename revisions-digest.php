@@ -356,6 +356,13 @@ function widget( $no_idea, array $meta_box ): void {
 			render_widget_content( $shown, count( $changes ) - count( $shown ) + $digest->get_omitted_count() );
 			?>
 		</div>
+
+		<?php
+		// Outside the results, which the period and My content buttons replace.
+		if ( current_user_can_view_digest() ) {
+			render_subscription_section();
+		}
+		?>
 	</div>
 	<?php
 }
@@ -651,11 +658,6 @@ function render_widget_content( array $changes, int $omitted = 0 ): void {
 
 	if ( $omitted > 0 ) {
 		echo '<p class="revisions-digest-omitted">' . esc_html( get_omitted_changes_notice( $omitted ) ) . '</p>';
-	}
-
-	// Email subscription section.
-	if ( current_user_can_view_digest() ) {
-		render_subscription_section();
 	}
 }
 

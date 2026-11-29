@@ -386,4 +386,19 @@ class Test_My_Content extends TestCase {
 		$this->assertStringContainsString( 'aria-pressed="false"', $widget );
 		$this->assertStringContainsString( 'name="mine"', $form );
 	}
+
+	public function test_subscription_section_sits_outside_the_results_the_toggle_replaces(): void {
+		ob_start();
+		\RevisionsDigest\widget( null, [] );
+		$html = (string) ob_get_clean();
+
+		$dom = new \DOMDocument();
+		libxml_use_internal_errors( true );
+		$dom->loadHTML( '<?xml encoding="utf-8"?><div>' . $html . '</div>' );
+		libxml_clear_errors();
+		$xpath = new \DOMXPath( $dom );
+
+		$this->assertSame( 1, $xpath->query( '//*[contains(@class, "revisions-digest-subscriptions")]' )->length );
+		$this->assertSame( 0, $xpath->query( '//*[contains(@class, "revisions-digest-results")]//*[contains(@class, "revisions-digest-subscriptions")]' )->length );
+	}
 }
