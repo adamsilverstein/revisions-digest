@@ -173,6 +173,8 @@ function enqueue_dashboard_assets( string $hook_suffix ): void {
  * Only edits have a revision to open: added and removed entries carry the
  * post itself rather than a revision.
  *
+ * @since 1.1.0
+ *
  * @param array<mixed> $change A change entry from the digest.
  * @return string Revision screen URL, or an empty string when there is none
  *                or the current user cannot edit the post.
