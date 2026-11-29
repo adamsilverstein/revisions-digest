@@ -29,7 +29,7 @@ Only pages are included by default. Other post types can be added in the setting
 
 ## Who can see what
 
-The dashboard widget, RSS feed and REST endpoint are limited to users with the `edit_posts` capability, and each user only sees changes to posts they are allowed to edit. The capability can be changed with the `revisions_digest_view_capability` filter:
+The dashboard widget, RSS feed and REST endpoint are limited to users who can edit one of the post types in the digest: `edit_pages` for pages, `edit_posts` for posts, and the matching capability for a custom post type. Each user then only sees changes to posts they are allowed to edit. The capabilities can be changed with the `revisions_digest_view_capability` filter, which receives the list and can return a single capability to require instead:
 
 ```php
 add_filter( 'revisions_digest_view_capability', function () {
@@ -50,10 +50,10 @@ Custom code that shows a digest to a user should pass it through `Digest::filter
 
 | Channel | Where | Who can use it |
 | --- | --- | --- |
-| Dashboard widget | **Dashboard → Recent Changes** | Users who can edit posts, for the posts they can edit |
+| Dashboard widget | **Dashboard → Recent Changes** | Users who can edit the digest's post types, for the posts they can edit |
 | Email | Subscribe from the dashboard widget | Users who can edit posts |
-| RSS feed | `/feed/revisions-digest/` once enabled | Logged in users who can edit posts, for the posts they can edit |
-| REST API | `GET /wp-json/revisions-digest/v1/digest` | Logged in users who can edit posts, for the posts they can edit |
+| RSS feed | `/feed/revisions-digest/` once enabled | Logged in users who can edit the digest's post types, for the posts they can edit |
+| REST API | `GET /wp-json/revisions-digest/v1/digest` | Logged in users who can edit the digest's post types, for the posts they can edit |
 | WP-CLI | `wp revisions-digest list` | Anyone with shell access |
 | Webhooks | JSON `POST` to the URLs you configure | Slack or any service that accepts a webhook |
 
@@ -69,7 +69,7 @@ Emails are sent by an hourly WP-Cron event, so delivery depends on WP-Cron runni
 
 ### RSS feed
 
-Enable the feed under **Settings → Reading → Revisions Digest RSS Feed**. The feed URL is shown next to the setting once it is on. The feed covers the configured digest period, one item per changed post the reader can edit, and is only served to logged in users who can edit posts.
+Enable the feed under **Settings → Reading → Revisions Digest RSS Feed**. The feed URL is shown next to the setting once it is on. The feed covers the configured digest period, one item per changed post the reader can edit, and is only served to logged in users who can edit the digest's post types.
 
 ### REST API
 
@@ -84,7 +84,7 @@ GET /wp-json/revisions-digest/v1/digest?period=week&group_by=post&page=1&per_pag
 | `page` | 1 or higher | `1` |
 | `per_page` | 1 to 100 | `10` |
 
-The response holds `period`, `group_by`, `count` and a `changes` array. Each change has `post_id`, `post_title`, `post_url`, `edit_url`, `authors` and the rendered diffs (`rendered`, `title_rendered`, `excerpt_rendered`). Totals are in the `X-WP-Total` and `X-WP-TotalPages` headers. Requests must be authenticated as a user who can edit posts.
+The response holds `period`, `group_by`, `count` and a `changes` array. Each change has `post_id`, `post_title`, `post_url`, `edit_url`, `authors` and the rendered diffs (`rendered`, `title_rendered`, `excerpt_rendered`). Totals are in the `X-WP-Total` and `X-WP-TotalPages` headers. Requests must be authenticated as a user who can edit the digest's post types.
 
 ### WP-CLI
 
@@ -147,7 +147,7 @@ flowchart TD
     store --> done
 ```
 
-The revision from just before the period is the baseline, so the diff shows everything that changed during the period and nothing older. The baseline never reaches back past the revision that was current when the post became public, and autosaves are ignored. The plugin records that moment as posts are published; a post that was already public when the plugin was activated is tracked from its content at that point, so its earlier edits are not reported. A post needs at least two revisions in that window to appear as an edit.
+The revision from just before the period is the baseline, so the diff shows everything that changed during the period and nothing older. The baseline never reaches back past the revision that was current when the post became public, and autosaves are ignored. The plugin records that moment when a post is published or has its password removed. For a post with nothing recorded, such as one published before the plugin was activated, the publish date is used instead. A post needs at least two revisions in that window to appear as an edit.
 
 Digests are cached in a transient for an hour. The cache is cleared whenever a post is saved or deleted, and `wp revisions-digest flush-cache` clears it by hand.
 
@@ -195,7 +195,7 @@ $changes = \RevisionsDigest\get_digest_with_descriptions( Digest::PERIOD_WEEK, D
 | `revisions_digest_watch` | Change the watch list (`post_ids` and `term_ids`). |
 | `revisions_digest_cache_ttl` | Change how long a digest is cached, in seconds. Return `0` to turn caching off. |
 | `revisions_digest_webhook_payload` | Change the JSON body sent to webhooks. |
-| `revisions_digest_view_capability` | Change the capability needed to see the widget, RSS feed and REST endpoint. Default `edit_posts`. |
+| `revisions_digest_view_capability` | Change the capabilities that allow seeing the widget, RSS feed and REST endpoint. Default: the `edit_posts` capability of each post type in the digest. |
 
 ## Requirements
 
