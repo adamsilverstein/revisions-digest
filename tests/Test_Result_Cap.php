@@ -194,6 +194,100 @@ class Test_Result_Cap extends TestCase {
 		$this->assertSame( 2, $digest->get_omitted_count() );
 	}
 
+	/**
+	 * A page published in the period is also modified in it, so it matches
+	 * both the edited and the added query. It is counted once.
+	 */
+	public function test_new_posts_matching_two_queries_are_counted_once(): void {
+		for ( $i = 1; $i <= 8; $i++ ) {
+			$date = date( 'Y-m-d H:i:s', strtotime( "-{$i} hours" ) );
+			self::post_factory(
+				[
+					'post_date'     => $date,
+					'post_modified' => $date,
+				]
+			);
+		}
+		$this->limit_to_five();
+
+		$digest = new Digest();
+
+		$this->assertCount( 5, $digest->get_changes() );
+		$this->assertSame( 3, $digest->get_omitted_count() );
+	}
+
+	public function test_omitted_count_mixes_edited_new_and_removed_posts(): void {
+		$this->create_edited_pages( 6 );
+		for ( $i = 1; $i <= 6; $i++ ) {
+			$date = date( 'Y-m-d H:i:s', strtotime( "-{$i} minutes" ) );
+			self::post_factory(
+				[
+					'post_date'     => $date,
+					'post_modified' => $date,
+				]
+			);
+		}
+		$trashed = [];
+		for ( $i = 1; $i <= 7; $i++ ) {
+			$trashed[] = self::post_factory( [ 'post_date' => date( 'Y-m-d H:i:s', strtotime( '-2 months' ) ) ] )->ID;
+		}
+		array_map( 'wp_trash_post', $trashed );
+		$this->limit_to_five();
+
+		$digest  = new Digest();
+		$changes = $digest->get_changes();
+
+		// 12 published pages match, 5 of them are returned. 7 trashed match, 5 returned.
+		$this->assertSame( 7 + 2, $digest->get_omitted_count() );
+		$this->assertCount( 10, $changes );
+	}
+
+	public function test_limit_of_minus_one_uses_the_ceiling(): void {
+		$expected = $this->create_edited_pages( 5 );
+		add_filter(
+			'revisions_digest_max_posts',
+			static function (): int {
+				return -1;
+			}
+		);
+		add_filter(
+			'revisions_digest_max_posts_ceiling',
+			static function (): int {
+				return 3;
+			}
+		);
+		Digest::flush_cache();
+
+		$digest = new Digest();
+
+		$this->assertSame( array_slice( $expected, 0, 3 ), wp_list_pluck( $digest->get_changes(), 'post_id' ) );
+		$this->assertSame( 2, $digest->get_omitted_count() );
+	}
+
+	public function test_limit_is_capped_at_the_ceiling(): void {
+		$this->assertSame( 500, Digest::get_max_posts_ceiling() );
+
+		$expected = $this->create_edited_pages( 5 );
+		add_filter(
+			'revisions_digest_max_posts',
+			static function (): int {
+				return 1000;
+			}
+		);
+		add_filter(
+			'revisions_digest_max_posts_ceiling',
+			static function (): int {
+				return 4;
+			}
+		);
+		Digest::flush_cache();
+
+		$digest = new Digest();
+
+		$this->assertSame( array_slice( $expected, 0, 4 ), wp_list_pluck( $digest->get_changes(), 'post_id' ) );
+		$this->assertSame( 1, $digest->get_omitted_count() );
+	}
+
 	public function test_notice_text(): void {
 		$this->assertSame( '', \RevisionsDigest\get_omitted_changes_notice( 0 ) );
 		$this->assertSame( 'Up to 1 more change is not shown.', \RevisionsDigest\get_omitted_changes_notice( 1 ) );
@@ -341,6 +435,22 @@ class Test_Result_Cap extends TestCase {
 		add_filter( 'revisions_digest_widget_limit', '__return_zero' );
 
 		$this->assertSame( 1, \RevisionsDigest\get_widget_limit() );
+	}
+
+	public function test_widget_limit_is_at_most_one_hundred(): void {
+		$limit = 500;
+		add_filter(
+			'revisions_digest_widget_limit',
+			static function () use ( &$limit ): int {
+				return $limit;
+			}
+		);
+
+		$this->assertSame( 100, \RevisionsDigest\get_widget_limit() );
+
+		$limit = -1;
+
+		$this->assertSame( 100, \RevisionsDigest\get_widget_limit() );
 	}
 
 	public function test_widget_shows_newest_entries_up_to_its_limit(): void {

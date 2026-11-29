@@ -431,24 +431,33 @@ function get_change_time_html( array $change ): string {
 /**
  * Get the maximum number of changes the dashboard widget shows.
  *
+ * Never more than 100, the most one REST request returns, so the widget
+ * shows the same entries before and after it reloads them.
+ *
  * @since 1.1.0
  *
- * @return int Maximum number of changes, at least 1.
+ * @return int Maximum number of changes, from 1 to 100.
  */
 function get_widget_limit(): int {
 	/**
 	 * Filters the maximum number of changes the dashboard widget shows.
 	 *
 	 * The newest changes are shown. The email and WP-CLI output are not
-	 * affected, they list everything in the digest.
+	 * affected, they list everything in the digest. Values above 100 are
+	 * lowered to 100, and -1 means 100.
 	 *
 	 * @since 1.1.0
 	 *
 	 * @param int $limit Maximum number of changes. Default 20.
 	 */
 	$limit = apply_filters( 'revisions_digest_widget_limit', 20 );
+	$limit = is_numeric( $limit ) ? (int) $limit : 20;
 
-	return max( 1, is_numeric( $limit ) ? (int) $limit : 20 );
+	if ( -1 === $limit ) {
+		return 100;
+	}
+
+	return min( 100, max( 1, $limit ) );
 }
 
 /**

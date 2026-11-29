@@ -129,6 +129,15 @@ class Digest {
 	private $omitted_count = null;
 
 	/**
+	 * The IDs each digest query returned and how many posts it matched, by query.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @var array<string, array{ids: int[], found: int}>
+	 */
+	private $query_results = [];
+
+	/**
 	 * Constructor
 	 *
 	 * @param string   $period    Time period (day, week, month). Unknown values fall back to week.
@@ -235,43 +244,140 @@ class Digest {
 	 *
 	 * @since 1.1.0
 	 *
-	 * @return int Maximum number of posts, at least 1.
+	 * @return int Maximum number of posts, between 1 and the ceiling.
 	 */
 	private function get_max_posts(): int {
+		$ceiling = self::get_max_posts_ceiling();
+
 		/**
 		 * Filters the maximum number of posts each digest query returns.
 		 *
 		 * The limit applies separately to edited, added and removed posts.
 		 * Posts past the limit are left out of the digest and counted by
-		 * {@see Digest::get_omitted_count()}.
+		 * {@see Digest::get_omitted_count()}. Return -1 to use the ceiling
+		 * set by the `revisions_digest_max_posts_ceiling` filter.
 		 *
 		 * @since 1.1.0
 		 *
 		 * @param int $max_posts Maximum number of posts per query. Default 100.
 		 */
 		$max_posts = apply_filters( 'revisions_digest_max_posts', 100 );
+		$max_posts = is_numeric( $max_posts ) ? (int) $max_posts : 100;
 
-		return max( 1, is_numeric( $max_posts ) ? (int) $max_posts : 100 );
+		if ( -1 === $max_posts ) {
+			return $ceiling;
+		}
+
+		return min( $ceiling, max( 1, $max_posts ) );
 	}
 
 	/**
-	 * Run a digest query and record how many matching posts it left out.
+	 * Get the most posts a digest query may return, whatever the limit is set to.
+	 *
+	 * Every post in the digest costs a revisions query and a diff, so this
+	 * keeps a filter from making a digest unbounded.
 	 *
 	 * @since 1.1.0
 	 *
+	 * @return int Maximum number of posts per query, at least 1.
+	 */
+	public static function get_max_posts_ceiling(): int {
+		/**
+		 * Filters the most posts each digest query may return.
+		 *
+		 * The `revisions_digest_max_posts` limit is capped at this value, and
+		 * a limit of -1 uses it.
+		 *
+		 * @since 1.1.0
+		 *
+		 * @param int $ceiling Maximum number of posts per query. Default 500.
+		 */
+		$ceiling = apply_filters( 'revisions_digest_max_posts_ceiling', 500 );
+
+		return max( 1, is_numeric( $ceiling ) ? (int) $ceiling : 500 );
+	}
+
+	/**
+	 * Run a digest query and record what it returned and how many posts it matched.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param string               $name Name the results are recorded under.
 	 * @param array<string, mixed> $args WP_Query arguments.
 	 * @return int[] The IDs of the posts found, filtered to the watch list.
 	 */
-	private function query_post_ids( array $args ): array {
+	private function query_post_ids( string $name, array $args ): array {
 		$args['fields']         = 'ids';
 		$args['posts_per_page'] = $this->get_max_posts();
 
 		$query = new WP_Query( array_merge( $args, $this->get_watch_query_args() ) );
 		$ids   = array_values( array_filter( $query->posts, 'is_int' ) );
 
-		$this->omitted_count += max( 0, (int) $query->found_posts - count( $ids ) );
+		$this->query_results[ $name ] = [
+			'ids'   => $ids,
+			'found' => (int) $query->found_posts,
+		];
 
 		return $this->apply_watch_filter( $ids );
+	}
+
+	/**
+	 * Count the posts the digest queries matched but did not return.
+	 *
+	 * A post published in the period is usually also modified in it, so it
+	 * matches both the edited and the added query. Those two are counted
+	 * together, each post once, with one more query that only runs when
+	 * either of them reached the limit.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param int $timeframe The Unix timestamp the digest starts at.
+	 * @return int Number of posts left out.
+	 */
+	private function count_omitted( int $timeframe ): int {
+		$empty   = [
+			'ids'   => [],
+			'found' => 0,
+		];
+		$updated = $this->query_results['updated'] ?? $empty;
+		$added   = $this->query_results['added'] ?? $empty;
+		$removed = $this->query_results['removed'] ?? $empty;
+
+		// Trashed posts cannot match the other two queries.
+		$omitted = max( 0, $removed['found'] - count( $removed['ids'] ) );
+
+		if ( $updated['found'] <= count( $updated['ids'] ) && $added['found'] <= count( $added['ids'] ) ) {
+			return $omitted;
+		}
+
+		$after = gmdate( 'Y-m-d H:i:s', $timeframe );
+		$query = new WP_Query(
+			array_merge(
+				[
+					'fields'         => 'ids',
+					'posts_per_page' => 1,
+					'post_type'      => self::get_post_types(),
+					'post_status'    => 'publish',
+					'has_password'   => false,
+					'date_query'     => [
+						'relation' => 'OR',
+						[
+							'after'  => $after,
+							'column' => 'post_modified_gmt',
+						],
+						[
+							'after'  => $after,
+							'column' => 'post_date_gmt',
+						],
+					],
+				],
+				$this->get_watch_query_args()
+			)
+		);
+
+		$returned = count( array_unique( array_merge( $updated['ids'], $added['ids'] ) ) );
+
+		return $omitted + max( 0, (int) $query->found_posts - $returned );
 	}
 
 	/**
@@ -370,7 +476,7 @@ class Digest {
 	 * @return array[] See {@see Digest::get_changes()} for the shape.
 	 */
 	private function compute_changes(): array {
-		$this->omitted_count = 0;
+		$this->query_results = [];
 
 		$timeframe = $this->get_timeframe();
 		$modified  = $this->get_updated_posts( $timeframe );
@@ -456,6 +562,8 @@ class Digest {
 				return 0 !== $by_date ? $by_date : $b['post_id'] <=> $a['post_id'];
 			}
 		);
+
+		$this->omitted_count = $this->count_omitted( $timeframe );
 
 		return $this->group_changes( $changes );
 	}
@@ -571,6 +679,7 @@ class Digest {
 	private function get_updated_posts( int $timeframe ): array {
 		// Fetch IDs of the posts most recently modified within the time period.
 		return $this->query_post_ids(
+			'updated',
 			[
 				'post_type'    => self::get_post_types(),
 				'post_status'  => 'publish',
@@ -595,6 +704,7 @@ class Digest {
 	 */
 	private function get_added_posts( int $timeframe ): array {
 		return $this->query_post_ids(
+			'added',
 			[
 				'post_type'    => self::get_post_types(),
 				'post_status'  => 'publish',
@@ -622,6 +732,7 @@ class Digest {
 	 */
 	private function get_removed_posts( int $timeframe ): array {
 		return $this->query_post_ids(
+			'removed',
 			[
 				'post_type'    => self::get_post_types(),
 				'post_status'  => 'trash',
