@@ -3,6 +3,7 @@ parameters:
 	paths:
 		- revisions-digest.php
 		- includes
+		- uninstall.php
 	scanFiles:
 		- vendor/php-stubs/wordpress-stubs/wordpress-stubs.php
 		- vendor/php-stubs/wp-cli-stubs/wp-cli-stubs.php
@@ -17,16 +18,20 @@ parameters:
 			identifier: argument.type
 			message: '#Parameter \#1 \$engine of class Text_Diff constructor expects string, list<string> given#'
 
-		# Text_Diff::getEdits() exists in WordPress's version but not in the stubs
-		-
-			identifier: method.notFound
-			message: '#Call to an undefined method Text_Diff::getEdits\(\)#'
-
 		# wp_send_json_error() is marked as @return never in WordPress stubs, causing PHPStan to flag
 		# code after conditional error returns as unreachable. This is a common WordPress AJAX pattern.
 		-
 			identifier: deadCode.unreachable
 			path: revisions-digest.php
+
+		# Digest::get_newest_revision_id() interpolates $wpdb->posts into a prepared query, so the
+		# query is not a literal string. The %i placeholder needs WordPress 6.2 and the plugin
+		# supports 6.0. Only reported at stricter levels than the configured one.
+		-
+			identifier: argument.type
+			message: '#Parameter \#1 \$query of method wpdb::prepare\(\) expects literal-string#'
+			path: includes/class-digest.php
+			reportUnmatched: false
 
 		# The verify_subscription_ownership function uses wp_send_json_error() which never returns,
 		# so the nullable return type (?array) technically never returns null, but we keep it for documentation.
