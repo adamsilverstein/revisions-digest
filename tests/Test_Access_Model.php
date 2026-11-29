@@ -451,6 +451,27 @@ class Test_Access_Model extends TestCase {
 		$this->assertFalse( metadata_exists( 'post', $post_id, Digest::PUBLIC_SINCE_META ) );
 	}
 
+	public function test_date_grouping_uses_the_site_calendar_date(): void {
+		update_option( 'timezone_string', 'Asia/Tokyo' );
+
+		$post_id   = $this->create_post_with_history();
+		$revisions = array_values( wp_get_post_revisions( $post_id ) );
+
+		// 20:00 GMT yesterday is already today in Tokyo.
+		$edited_at = strtotime( gmdate( 'Y-m-d', strtotime( '-1 day' ) ) . ' 20:00:00 UTC' );
+		if ( $edited_at > time() ) {
+			$edited_at -= DAY_IN_SECONDS;
+		}
+		$this->set_revision_time( [ $revisions[0]->ID ], $edited_at );
+		$this->set_post_modified( $post_id, $edited_at );
+		Digest::flush_cache();
+
+		$grouped = ( new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_DATE ) )->get_changes();
+
+		$this->assertSame( [ wp_date( 'Y-m-d', $edited_at ) ], array_keys( $grouped ) );
+		$this->assertNotSame( gmdate( 'Y-m-d', $edited_at ), wp_date( 'Y-m-d', $edited_at ) );
+	}
+
 	public function test_last_draft_revision_is_the_baseline_when_publishing_changed_nothing(): void {
 		wp_set_current_user( self::$users['administrator'] );
 

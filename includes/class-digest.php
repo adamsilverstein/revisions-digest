@@ -784,7 +784,8 @@ class Digest {
 	private function get_grouping_key( array $change ): string {
 		switch ( $this->group_by ) {
 			case self::GROUP_BY_DATE:
-				return gmdate( 'Y-m-d', strtotime( $change['latest']->post_modified ) );
+				// The site's calendar date: post_modified is stored in site time.
+				return substr( (string) $change['latest']->post_modified, 0, 10 );
 
 			case self::GROUP_BY_USER:
 				// Group by the first author (primary contributor).
