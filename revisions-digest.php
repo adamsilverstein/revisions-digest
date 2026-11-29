@@ -332,6 +332,9 @@ function widget( $no_idea, array $meta_box ): void {
 	$digest  = new Digest( get_configured_period() );
 	$changes = Digest::filter_for_user( $digest->get_changes() );
 	$shown   = array_slice( $changes, 0, get_widget_limit() );
+
+	// Everything not shown: entries past the widget limit, plus what the digest left out.
+	$not_shown = count( $changes ) - count( $shown ) + $digest->get_omitted_count();
 	?>
 	<div class="revisions-digest-widget">
 		<div class="revisions-digest-period-selector">
@@ -346,7 +349,7 @@ function widget( $no_idea, array $meta_box ): void {
 			</button>
 		</div>
 
-		<?php Reviewed::render_widget_controls( Reviewed::count_reviewed( $shown ), count( $shown ) ); ?>
+		<?php Reviewed::render_widget_controls( Reviewed::count_reviewed( $shown ), count( $shown ), $not_shown ); ?>
 
 		<div class="revisions-digest-loading" style="display: none;">
 			<span class="spinner is-active"></span>
@@ -356,10 +359,7 @@ function widget( $no_idea, array $meta_box ): void {
 		<div class="revisions-digest-error" style="display: none;"></div>
 
 		<div class="revisions-digest-results">
-			<?php
-			// Everything not shown: entries past the widget limit, plus what the digest left out.
-			render_widget_content( $shown, count( $changes ) - count( $shown ) + $digest->get_omitted_count() );
-			?>
+			<?php render_widget_content( $shown, $not_shown ); ?>
 		</div>
 	</div>
 	<?php

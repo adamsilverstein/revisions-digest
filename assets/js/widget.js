@@ -336,13 +336,13 @@
 	 */
 	function getBlockOpenTag(change) {
 		if (!change.review_key) {
-			return '<div class="activity-block">';
+			return '<div class="activity-block" data-digest-entry>';
 		}
 
 		return (
 			'<div class="activity-block' +
 			(change.reviewed ? ' is-reviewed' : '') +
-			'" data-post-id="' +
+			'" data-digest-entry data-post-id="' +
 			escapeHtml(String(change.post_id)) +
 			'" data-review-key="' +
 			escapeHtml(change.review_key) +
@@ -393,7 +393,7 @@
 			return;
 		}
 
-		const block = button.closest('.activity-block');
+		const block = button.closest('[data-digest-entry]');
 		const reviewed = !block.classList.contains('is-reviewed');
 
 		// aria-disabled rather than disabled, so the button keeps focus.
@@ -458,7 +458,7 @@
 		const isVisible = function (element) {
 			return (
 				element &&
-				element.classList.contains('activity-block') &&
+				element.hasAttribute('data-digest-entry') &&
 				!element.classList.contains('is-reviewed')
 			);
 		};
@@ -494,10 +494,15 @@
 			return;
 		}
 
-		const blocks = resultsContainer.querySelectorAll('.activity-block');
+		// Only digest entries: the subscription form is an .activity-block too.
+		const blocks = resultsContainer.querySelectorAll('[data-digest-entry]');
 		const reviewed = resultsContainer.querySelectorAll(
-			'.activity-block.is-reviewed'
+			'[data-digest-entry].is-reviewed'
 		).length;
+		// With changes left out of the list, not every change has been seen.
+		const allShown = !resultsContainer.querySelector(
+			'.revisions-digest-omitted'
+		);
 
 		showReviewedInput.closest('p').hidden = reviewed === 0;
 		widget.querySelector('.revisions-digest-reviewed-label').textContent =
@@ -514,6 +519,7 @@
 		widget.querySelector('.revisions-digest-all-reviewed').hidden = !(
 			reviewed > 0 &&
 			reviewed === blocks.length &&
+			allShown &&
 			!showReviewedInput.checked
 		);
 	}
