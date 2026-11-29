@@ -268,8 +268,11 @@ class Test_Hardening extends TestCase {
 		add_option( '_transient_unrelated_plugin', 'keep', '', false );
 
 		$previous = wp_using_ext_object_cache( true );
-		$this->run_uninstall();
-		wp_using_ext_object_cache( $previous );
+		try {
+			$this->run_uninstall();
+		} finally {
+			wp_using_ext_object_cache( $previous );
+		}
 
 		$this->assertFalse( get_option( '_transient_' . $key ) );
 		$this->assertFalse( get_option( '_transient_timeout_' . $key ) );
