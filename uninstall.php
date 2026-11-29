@@ -30,6 +30,7 @@ function uninstall_site(): void {
 		'revisions_digest_webhook_urls',
 		'revisions_digest_webhook_last_sent',
 		'revisions_digest_webhook_failures',
+		'revisions_digest_webhook_retry',
 		'revisions_digest_watch',
 		'revisions_digest_post_types',
 		'revisions_digest_period',

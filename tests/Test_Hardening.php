@@ -549,6 +549,7 @@ class Test_Hardening extends TestCase {
 		update_option( 'revisions_digest_webhook_urls', $urls );
 		delete_option( 'revisions_digest_webhook_last_sent' );
 		delete_option( 'revisions_digest_webhook_failures' );
+		delete_option( 'revisions_digest_webhook_retry' );
 	}
 
 	/**
@@ -637,6 +638,36 @@ class Test_Hardening extends TestCase {
 		];
 	}
 
+	public function test_webhook_redirect_message_resolves_a_relative_location(): void {
+		$url = 'https://93.184.216.34/hook';
+		$this->configure_webhooks( [ $url ] );
+
+		$requests = [];
+		$this->stub_webhook_responses( [ $url => self::http_response( 301, [ 'location' => '/v2/hook' ] ) ], $requests );
+
+		\RevisionsDigest\send_digest_webhooks();
+
+		$this->assertStringContainsString(
+			'https://93.184.216.34/v2/hook',
+			\RevisionsDigest\get_webhook_failures()[ $url ]['message']
+		);
+	}
+
+	public function test_webhook_redirect_with_unusable_location_reports_the_status_only(): void {
+		$url = 'https://93.184.216.34/hook';
+		$this->configure_webhooks( [ $url ] );
+
+		$requests = [];
+		$this->stub_webhook_responses( [ $url => self::http_response( 302, [ 'location' => 'javascript:alert(1)' ] ) ], $requests );
+
+		\RevisionsDigest\send_digest_webhooks();
+
+		$this->assertSame(
+			'The endpoint responded with HTTP status 302.',
+			\RevisionsDigest\get_webhook_failures()[ $url ]['message']
+		);
+	}
+
 	public function test_partial_webhook_success_advances_the_schedule_and_clears_old_failures(): void {
 		$good = 'https://93.184.216.34/good';
 		$bad  = 'https://93.184.216.34/bad';
@@ -717,10 +748,10 @@ class Test_Hardening extends TestCase {
 	}
 
 	/**
-	 * The title stays HTML-safe for consumers that insert it as markup. The
-	 * dashboard script decodes it before escaping.
+	 * The field is the rendered title, as core's title.rendered is: it can
+	 * hold entities and markup. The dashboard script decodes it before escaping.
 	 */
-	public function test_rest_post_title_is_the_html_safe_title(): void {
+	public function test_rest_post_title_is_the_rendered_title(): void {
 		Digest::flush_cache();
 
 		$page = self::post_factory(
@@ -779,99 +810,167 @@ class Test_Hardening extends TestCase {
 		$this->assertSame( 'unresolved', $status );
 	}
 
+	/**
+	 * "localhost" resolves from the hosts file, so this needs no network.
+	 */
 	public function test_external_host_filter_allows_an_internal_webhook_host(): void {
-		$this->stub_webhook_dns( [ 'chat.example.test' => '10.0.0.5' ] );
+		$this->assertSame( 'unsafe', \RevisionsDigest\get_webhook_url_status( 'http://localhost/hooks/abc' ) );
+
 		$allow = static function ( bool $external, string $host ): bool {
-			return 'chat.example.test' === $host ? true : $external;
+			return 'localhost' === $host ? true : $external;
 		};
 		add_filter( 'http_request_host_is_external', $allow, 10, 2 );
 
-		$status = \RevisionsDigest\get_webhook_url_status( 'https://chat.example.test/hooks/abc' );
+		$status = \RevisionsDigest\get_webhook_url_status( 'http://localhost/hooks/abc' );
 
 		remove_filter( 'http_request_host_is_external', $allow, 10 );
 
 		$this->assertSame( 'safe', $status );
 	}
 
-	public function test_saving_a_webhook_url_resolves_its_host_once(): void {
-		$lookups = 0;
-		add_filter(
-			'revisions_digest_pre_resolve_webhook_host',
-			static function () use ( &$lookups ): string {
-				++$lookups;
-				return '93.184.216.34';
-			}
-		);
+	/**
+	 * A URL the HTTP API will refuse on delivery must not pass the save-time
+	 * check. Here the host resolves to the IP the site itself is served
+	 * from, which core exempts only when the URL names that IP directly.
+	 */
+	public function test_webhook_status_matches_what_the_http_api_will_accept(): void {
+		update_option( 'home', 'http://127.0.0.1' );
 
-		$this->assertSame(
-			[ 'https://hooks.example.test/services/AAA' ],
-			\RevisionsDigest\sanitize_webhook_urls_setting( 'https://hooks.example.test/services/AAA' )
-		);
-		$this->assertSame( 1, $lookups );
+		$this->assertSame( 'unsafe', \RevisionsDigest\get_webhook_url_status( 'http://localhost/hook' ) );
+		$this->assertSame( 'safe', \RevisionsDigest\get_webhook_url_status( 'http://127.0.0.1/hook' ) );
 	}
 
-	public function test_permanently_failing_webhook_stops_retrying_after_three_runs(): void {
+	/**
+	 * Make the pending digest's next retry due now.
+	 */
+	private function make_webhook_retry_due(): void {
+		$retry                 = \RevisionsDigest\get_webhook_retry();
+		$retry['next_attempt'] = time() - 1;
+		update_option( 'revisions_digest_webhook_retry', $retry );
+	}
+
+	/**
+	 * A long outage must not lose a digest: retries slow down but the digest
+	 * stays due until it is delivered.
+	 */
+	public function test_failing_webhook_is_retried_hourly_then_daily_until_delivered(): void {
+		update_option( 'revisions_digest_period', Digest::PERIOD_MONTH );
 		$url = 'https://93.184.216.34/hook';
 		$this->configure_webhooks( [ $url ] );
+
+		$requests = [];
+		$response = self::http_response( 500 );
+		add_filter(
+			'pre_http_request',
+			static function ( $pre, array $args, string $requested ) use ( &$requests, &$response ) {
+				$requests[] = $requested;
+				return $response;
+			},
+			10,
+			3
+		);
+
+		\RevisionsDigest\send_digest_webhooks();
+		\RevisionsDigest\send_digest_webhooks();
+		$this->assertCount( 2, $requests, 'The first failed runs are retried on the next hourly run.' );
+		$this->assertSame( 2, \RevisionsDigest\get_webhook_retry()['failed_runs'] );
+
+		\RevisionsDigest\send_digest_webhooks();
+		$retry = \RevisionsDigest\get_webhook_retry();
+		$this->assertSame( 3, $retry['failed_runs'] );
+		$this->assertGreaterThan( time() + 20 * HOUR_IN_SECONDS, $retry['next_attempt'], 'After three failed runs the retry is daily.' );
+
+		\RevisionsDigest\send_digest_webhooks();
+		$this->assertCount( 3, $requests, 'Nothing is sent while waiting for the daily retry.' );
+		$this->assertFalse( get_option( 'revisions_digest_webhook_last_sent' ), 'The digest is still owed.' );
+
+		$this->make_webhook_retry_due();
+		\RevisionsDigest\send_digest_webhooks();
+		$this->assertCount( 4, $requests );
+		$this->assertSame( 4, \RevisionsDigest\get_webhook_retry()['failed_runs'] );
+		$this->assertFalse( get_option( 'revisions_digest_webhook_last_sent' ) );
+
+		$response = self::http_response( 200 );
+		$this->make_webhook_retry_due();
+		\RevisionsDigest\send_digest_webhooks();
+
+		$this->assertCount( 5, $requests );
+		$this->assertNotEmpty( get_option( 'revisions_digest_webhook_last_sent' ) );
+		$this->assertSame( 0, \RevisionsDigest\get_webhook_retry()['failed_runs'] );
+		$this->assertFalse( get_option( 'revisions_digest_webhook_retry' ) );
+		$this->assertSame( [], \RevisionsDigest\get_webhook_failures() );
+	}
+
+	public function test_adding_a_failing_webhook_url_does_not_restart_the_retry_budget(): void {
+		$first  = 'https://93.184.216.34/first';
+		$second = 'https://93.184.216.34/second';
+		$this->configure_webhooks( [ $first ] );
+		delete_option( 'revisions_digest_webhook_retry' );
+
+		$requests = [];
+		$this->stub_webhook_responses(
+			[
+				$first  => self::http_response( 500 ),
+				$second => self::http_response( 500 ),
+			],
+			$requests
+		);
+
+		\RevisionsDigest\send_digest_webhooks();
+		\RevisionsDigest\send_digest_webhooks();
+		\RevisionsDigest\send_digest_webhooks();
+
+		update_option( 'revisions_digest_webhook_urls', [ $first, $second ] );
+		$this->make_webhook_retry_due();
+		\RevisionsDigest\send_digest_webhooks();
+
+		$retry = \RevisionsDigest\get_webhook_retry();
+		$this->assertSame( 4, $retry['failed_runs'] );
+		$this->assertGreaterThan( time() + 20 * HOUR_IN_SECONDS, $retry['next_attempt'] );
+	}
+
+	public function test_webhook_retry_count_starts_over_for_a_new_digest(): void {
+		$url = 'https://93.184.216.34/hook';
+		$this->configure_webhooks( [ $url ] );
+		update_option(
+			'revisions_digest_webhook_retry',
+			[
+				'failed_runs'  => 9,
+				'next_attempt' => time() - 1,
+				'since'        => time() - 2 * WEEK_IN_SECONDS,
+			]
+		);
 
 		$requests = [];
 		$this->stub_webhook_responses( [ $url => self::http_response( 500 ) ], $requests );
 
 		\RevisionsDigest\send_digest_webhooks();
-		\RevisionsDigest\send_digest_webhooks();
-		$this->assertFalse( get_option( 'revisions_digest_webhook_last_sent' ), 'Still due after two failed runs.' );
-		$this->assertSame( 2, \RevisionsDigest\get_webhook_failures()[ $url ]['attempts'] );
 
-		\RevisionsDigest\send_digest_webhooks();
-		$this->assertNotEmpty( get_option( 'revisions_digest_webhook_last_sent' ), 'The third failed run gives up until the next digest.' );
-
-		\RevisionsDigest\send_digest_webhooks();
-		$this->assertCount( 3, $requests );
-
-		$failures = \RevisionsDigest\get_webhook_failures();
-		$this->assertArrayHasKey( $url, $failures, 'The failure stays visible.' );
-		$this->assertSame( 0, $failures[ $url ]['attempts'], 'The next digest gets a fresh set of attempts.' );
-	}
-
-	public function test_webhook_success_resets_the_failed_run_count(): void {
-		$url = 'https://93.184.216.34/hook';
-		$this->configure_webhooks( [ $url ] );
-		update_option(
-			'revisions_digest_webhook_failures',
-			[
-				$url => [
-					'time'     => 1,
-					'message'  => 'earlier',
-					'attempts' => 2,
-				],
-			]
-		);
-
-		$requests = [];
-		$this->stub_webhook_responses( [ $url => self::http_response( 200 ) ], $requests );
-
-		\RevisionsDigest\send_digest_webhooks();
-
-		$this->assertSame( [], \RevisionsDigest\get_webhook_failures() );
-		$this->assertNotEmpty( get_option( 'revisions_digest_webhook_last_sent' ) );
+		$this->assertSame( 1, \RevisionsDigest\get_webhook_retry()['failed_runs'], 'The weekly period has rolled over.' );
 	}
 
 	/**
 	 * @dataProvider data_webhook_failure_notices
+	 *
+	 * @param array<string, int>|null $retry The stored retry record, if any.
 	 */
-	public function test_webhook_failure_notice_says_when_the_next_attempt_is( int $attempts, string $expected ): void {
+	public function test_webhook_failure_notice_says_when_the_next_attempt_is( ?array $retry, string $expected ): void {
 		$url = 'https://93.184.216.34/hook';
 		update_option( 'revisions_digest_webhook_urls', [ $url ] );
 		update_option(
 			'revisions_digest_webhook_failures',
 			[
 				$url => [
-					'time'     => time(),
-					'message'  => 'The endpoint responded with HTTP status 500.',
-					'attempts' => $attempts,
+					'time'    => time(),
+					'message' => 'The endpoint responded with HTTP status 500.',
 				],
 			]
 		);
+		if ( null === $retry ) {
+			delete_option( 'revisions_digest_webhook_retry' );
+		} else {
+			update_option( 'revisions_digest_webhook_retry', $retry );
+		}
 
 		ob_start();
 		\RevisionsDigest\render_webhook_urls_setting();
@@ -881,12 +980,29 @@ class Test_Hardening extends TestCase {
 	}
 
 	/**
-	 * @return array<string, array{0: int, 1: string}>
+	 * @return array<string, array{0: array<string, int>|null, 1: string}>
 	 */
 	public function data_webhook_failure_notices(): array {
+		$now = time();
+
 		return [
-			'retrying'  => [ 1, 'It will be tried again within the hour (attempt 1 of 3).' ],
-			'gave up'   => [ 0, 'It will be tried again with the next digest.' ],
+			'retrying hourly'           => [
+				[
+					'failed_runs'  => 1,
+					'next_attempt' => $now,
+					'since'        => $now,
+				],
+				'It will be tried again within the hour.',
+			],
+			'retrying daily'            => [
+				[
+					'failed_runs'  => 3,
+					'next_attempt' => $now + DAY_IN_SECONDS,
+					'since'        => $now,
+				],
+				'It will be tried again within a day.',
+			],
+			'other webhooks got through' => [ null, 'It will be tried again with the next digest.' ],
 		];
 	}
 
@@ -898,14 +1014,12 @@ class Test_Hardening extends TestCase {
 			'revisions_digest_webhook_failures',
 			[
 				$kept    => [
-					'time'     => 5,
-					'message'  => 'kept',
-					'attempts' => 1,
+					'time'    => 5,
+					'message' => 'kept',
 				],
 				$removed => [
-					'time'     => 5,
-					'message'  => 'removed',
-					'attempts' => 1,
+					'time'    => 5,
+					'message' => 'removed',
 				],
 			]
 		);
@@ -959,8 +1073,40 @@ class Test_Hardening extends TestCase {
 	 */
 	public function data_empty_post_type_values(): array {
 		return [
-			'empty array' => [ [] ],
-			'not an array' => [ '' ],
+			'empty array'       => [ [] ],
+			'empty string'      => [ '' ],
+			'only empty values' => [ [ '', null ] ],
 		];
+	}
+
+	/**
+	 * A filter that returns a single slug as a string is honoured rather
+	 * than replaced by the default.
+	 */
+	public function test_post_types_filter_may_return_a_string(): void {
+		add_filter( 'revisions_digest_post_types', static fn() => 'post' );
+		Digest::flush_cache();
+
+		$page = self::post_factory(
+			[
+				'post_date' => gmdate( 'Y-m-d H:i:s', strtotime( '-1 day' ) ),
+			]
+		);
+		$post = self::post_factory(
+			[
+				'post_type' => 'post',
+				'post_date' => gmdate( 'Y-m-d H:i:s', strtotime( '-1 day' ) ),
+			]
+		);
+
+		$digest_ids = wp_list_pluck( ( new Digest() )->get_changes(), 'post_id' );
+		$legacy_ids = \RevisionsDigest\get_updated_posts( (int) strtotime( '-1 week' ) );
+
+		remove_all_filters( 'revisions_digest_post_types' );
+
+		$this->assertContains( $post->ID, $digest_ids );
+		$this->assertNotContains( $page->ID, $digest_ids );
+		$this->assertContains( $post->ID, $legacy_ids );
+		$this->assertNotContains( $page->ID, $legacy_ids );
 	}
 }
