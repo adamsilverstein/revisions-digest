@@ -8,6 +8,7 @@ use WP_REST_Server;
 
 use function RevisionsDigest\enqueue_dashboard_assets;
 use function RevisionsDigest\get_change_revision_url;
+use function RevisionsDigest\get_email_content;
 use function RevisionsDigest\render_widget_content;
 
 /**
@@ -327,6 +328,21 @@ class Test_Revision_Link extends TestCase {
 
 		$this->assertStringNotContainsString( 'revision.php', (string) wp_json_encode( $this->get_rest_changes() ) );
 		$this->assertStringNotContainsString( 'revision.php', $this->render_widget() );
+	}
+
+	/**
+	 * Emails link to the public post only. They are built without a logged-in
+	 * recipient, so they carry no admin links, the revisions link included.
+	 */
+	public function test_subscription_email_has_no_revision_link(): void {
+		$page_id = $this->create_changed_page();
+		$changes = ( new Digest() )->get_changes();
+		$this->assertNotSame( '', get_change_revision_url( $this->entry_for( $changes, $page_id ) ) );
+
+		$email = get_email_content( $changes );
+
+		$this->assertStringContainsString( (string) get_permalink( $page_id ), $email );
+		$this->assertStringNotContainsString( 'revision.php', $email );
 	}
 
 	/**
