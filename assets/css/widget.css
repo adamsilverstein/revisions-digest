@@ -12,20 +12,24 @@
 	flex-wrap: wrap;
 }
 
-.revisions-digest-period-btn {
+.revisions-digest-period-btn,
+.revisions-digest-mine-btn {
 	flex: 1;
 	min-width: 80px;
 	text-align: center;
 }
 
-.revisions-digest-period-btn.active {
+.revisions-digest-period-btn.active,
+.revisions-digest-mine-btn.active {
 	background: #2271b1;
 	border-color: #2271b1;
 	color: #fff;
 }
 
 .revisions-digest-period-btn.active:hover,
-.revisions-digest-period-btn.active:focus {
+.revisions-digest-period-btn.active:focus,
+.revisions-digest-mine-btn.active:hover,
+.revisions-digest-mine-btn.active:focus {
 	background: #135e96;
 	border-color: #135e96;
 	color: #fff;

@@ -10,11 +10,14 @@
 	const { __, _n, sprintf } = wp.i18n;
 
 	const STORAGE_KEY = 'revisions_digest_period';
+	const MINE_STORAGE_KEY = 'revisions_digest_mine';
 	let widget = null;
 	let resultsContainer = null;
 	let loadingContainer = null;
 	let errorContainer = null;
 	let periodButtons = null;
+	let mineButton = null;
+	let mine = false;
 
 	/**
 	 * Initialize the widget.
@@ -30,10 +33,18 @@
 		errorContainer = widget.querySelector('.revisions-digest-error');
 		periodButtons = widget.querySelectorAll('.revisions-digest-period-btn');
 
+		mineButton = widget.querySelector('.revisions-digest-mine-btn');
+
 		// Set up event listeners for period buttons.
 		periodButtons.forEach(function (button) {
 			button.addEventListener('click', onPeriodClick);
 		});
+
+		if (mineButton) {
+			mineButton.addEventListener('click', onMineClick);
+			mine = sessionStorage.getItem(MINE_STORAGE_KEY) === '1';
+			setMine(mine);
+		}
 
 		// Restore saved period preference from sessionStorage.
 		const savedPeriod = sessionStorage.getItem(STORAGE_KEY);
@@ -46,8 +57,46 @@
 			if (savedButton && !savedButton.classList.contains('active')) {
 				setActivePeriod(savedPeriod);
 				fetchDigest(savedPeriod);
+				return;
 			}
 		}
+
+		// The server renders every change, so fetch again for "My content".
+		if (mine) {
+			fetchDigest(getActivePeriod());
+		}
+	}
+
+	/**
+	 * Get the period of the active button.
+	 *
+	 * @return {string} The period value.
+	 */
+	function getActivePeriod() {
+		const active = widget.querySelector(
+			'.revisions-digest-period-btn.active'
+		);
+		return active ? active.getAttribute('data-period') : 'week';
+	}
+
+	/**
+	 * Show whether "My content" is on.
+	 *
+	 * @param {boolean} on Whether only changes to the user's content are shown.
+	 */
+	function setMine(on) {
+		mine = on;
+		mineButton.classList.toggle('active', on);
+		mineButton.setAttribute('aria-pressed', on ? 'true' : 'false');
+	}
+
+	/**
+	 * Handle a click on the "My content" toggle.
+	 */
+	function onMineClick() {
+		setMine(!mine);
+		sessionStorage.setItem(MINE_STORAGE_KEY, mine ? '1' : '0');
+		fetchDigest(getActivePeriod());
 	}
 
 	/**
@@ -99,7 +148,8 @@
 				'revisions-digest/v1/digest?per_page=' +
 				getWidgetLimit() +
 				'&period=' +
-				encodeURIComponent(period),
+				encodeURIComponent(period) +
+				(mine ? '&mine=1' : ''),
 		})
 			.then(function (response) {
 				hideLoading();
@@ -157,10 +207,15 @@
 			resultsContainer.innerHTML =
 				'<p class="revisions-digest-empty">' +
 				escapeHtml(
-					__(
-						'There have been no content changes in this period.',
-						'revisions-digest'
-					)
+					mine
+						? __(
+								'Nobody else has changed your content in this period.',
+								'revisions-digest'
+							)
+						: __(
+								'There have been no content changes in this period.',
+								'revisions-digest'
+							)
 				) +
 				'</p>' +
 				renderOmittedNotice(countNotShown(response));

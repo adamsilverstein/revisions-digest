@@ -94,8 +94,11 @@ class REST_Controller extends WP_REST_Controller {
 		$group_by = $request->get_param( 'group_by' );
 		$page     = (int) $request->get_param( 'page' );
 		$per_page = (int) $request->get_param( 'per_page' );
+		$mine     = true === $request->get_param( 'mine' );
 
-		$digest      = new Digest( $period, $group_by );
+		// "My content" is always the current user's, never another user's.
+		$scope       = $mine ? [ 'mine' => get_current_user_id() ] : [];
+		$digest      = new Digest( $period, $group_by, null, $scope );
 		$all_changes = Digest::filter_for_user( $digest->get_changes() );
 
 		// Flatten grouped results into a flat list for pagination.
@@ -175,6 +178,7 @@ class REST_Controller extends WP_REST_Controller {
 			[
 				'period'   => $period,
 				'group_by' => $group_by,
+				'mine'     => $mine,
 				'changes'  => $response_data,
 				'count'    => count( $response_data ),
 				'total'    => $total,
@@ -253,6 +257,12 @@ class REST_Controller extends WP_REST_Controller {
 					'description' => __( 'How the changes are grouped.', 'revisions-digest' ),
 					'type'        => 'string',
 					'enum'        => Digest::GROUPINGS,
+					'context'     => [ 'view' ],
+					'readonly'    => true,
+				],
+				'mine'     => [
+					'description' => __( 'Whether the digest is limited to changes other people made to the current user\'s content.', 'revisions-digest' ),
+					'type'        => 'boolean',
 					'context'     => [ 'view' ],
 					'readonly'    => true,
 				],
@@ -391,6 +401,13 @@ class REST_Controller extends WP_REST_Controller {
 				'type'              => 'string',
 				'default'           => Digest::GROUP_BY_POST,
 				'enum'              => Digest::GROUPINGS,
+				'sanitize_callback' => 'rest_sanitize_request_arg',
+				'validate_callback' => 'rest_validate_request_arg',
+			],
+			'mine'     => [
+				'description'       => __( 'Only include changes other people made to the current user\'s content.', 'revisions-digest' ),
+				'type'              => 'boolean',
+				'default'           => false,
 				'sanitize_callback' => 'rest_sanitize_request_arg',
 				'validate_callback' => 'rest_validate_request_arg',
 			],

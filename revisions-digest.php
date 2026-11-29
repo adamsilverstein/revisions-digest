@@ -334,6 +334,9 @@ function widget( $no_idea, array $meta_box ): void {
 			<button type="button" class="button revisions-digest-period-btn" data-period="<?php echo esc_attr( Digest::PERIOD_MONTH ); ?>">
 				<?php esc_html_e( 'This Month', 'revisions-digest' ); ?>
 			</button>
+			<button type="button" class="button revisions-digest-mine-btn" aria-pressed="false" title="<?php esc_attr_e( 'Only changes other people made to content you wrote', 'revisions-digest' ); ?>">
+				<?php esc_html_e( 'My content', 'revisions-digest' ); ?>
+			</button>
 		</div>
 
 		<div class="revisions-digest-loading" style="display: none;">
