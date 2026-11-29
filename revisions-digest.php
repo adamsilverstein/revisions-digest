@@ -1275,7 +1275,8 @@ function save_webhook_failures( array $failures ): void {
 }
 
 /**
- * Drop stored failures for webhook URLs that are no longer configured.
+ * Drop stored failures for webhook URLs that are no longer configured, and
+ * the retry wait, when the webhook URLs change.
  *
  * @since 1.0.0
  *
@@ -1283,6 +1284,9 @@ function save_webhook_failures( array $failures ): void {
  * @param mixed $value     The new webhook URLs.
  */
 function prune_webhook_failures( $old_value, $value ): void {
+	// A corrected URL should be tried on the next run, not after the wait.
+	delete_option( 'revisions_digest_webhook_retry' );
+
 	$failures = get_webhook_failures();
 	if ( ! $failures ) {
 		return;
