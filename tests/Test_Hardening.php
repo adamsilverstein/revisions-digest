@@ -271,7 +271,7 @@ class Test_Hardening extends TestCase {
 		try {
 			$this->run_uninstall();
 		} finally {
-			wp_using_ext_object_cache( $previous );
+			wp_using_ext_object_cache( (bool) $previous );
 		}
 
 		$this->assertFalse( get_option( '_transient_' . $key ) );
