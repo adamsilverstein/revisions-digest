@@ -109,7 +109,7 @@
 
 .revisions-digest-diffstat .revisions-digest-added {
 	color: #007017;
-	margin-right: 8px;
+	margin-inline-end: 8px;
 }
 
 .revisions-digest-diffstat .revisions-digest-removed {
