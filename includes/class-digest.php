@@ -12,6 +12,8 @@ namespace RevisionsDigest;
 use WP_Query;
 use WP_Post;
 use Text_Diff;
+use Text_Diff_Op;
+use Text_Diff_Op_copy;
 use Text_Diff_Renderer;
 use WP_Text_Diff_Renderer_Table;
 
@@ -781,13 +783,25 @@ class Digest {
 	 * @return string Size description.
 	 */
 	private function get_change_size_description( Text_Diff $diff ): string {
-		$edits         = $diff->getEdits();
+		/**
+		 * The diff operations.
+		 *
+		 * @var Text_Diff_Op[] $edits
+		 */
+		$edits         = $diff->getDiff();
 		$total_changes = 0;
 
 		foreach ( $edits as $edit ) {
-			if ( isset( $edit->orig, $edit->final ) ) {
-				$total_changes += max( count( $edit->orig ), count( $edit->final ) );
+			// Copy ops carry the unchanged lines, so they do not count.
+			if ( $edit instanceof Text_Diff_Op_copy ) {
+				continue;
 			}
+
+			// One side is false for add and delete ops.
+			$total_changes += max(
+				is_array( $edit->orig ) ? count( $edit->orig ) : 0,
+				is_array( $edit->final ) ? count( $edit->final ) : 0
+			);
 		}
 
 		if ( $total_changes < 5 ) {
