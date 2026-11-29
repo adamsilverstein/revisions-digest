@@ -317,6 +317,26 @@ class Test_Change_Time extends TestCase {
 		$this->assertSame( [ 'string', 'null' ], $properties['edit_url']['type'] );
 	}
 
+	/**
+	 * The schema and the validated request args must list the same values.
+	 */
+	public function test_rest_schema_enums_match_the_request_args(): void {
+		global $wp_rest_server;
+		$wp_rest_server = new WP_REST_Server();
+		do_action( 'rest_api_init' );
+
+		$data = $wp_rest_server->dispatch( new WP_REST_Request( 'OPTIONS', '/revisions-digest/v1/digest' ) )->get_data();
+		$this->assertIsArray( $data );
+
+		$args       = $data['endpoints'][0]['args'];
+		$properties = $data['schema']['properties'];
+
+		$this->assertSame( Digest::PERIODS, $properties['period']['enum'] );
+		$this->assertSame( $args['period']['enum'], $properties['period']['enum'] );
+		$this->assertSame( Digest::GROUPINGS, $properties['group_by']['enum'] );
+		$this->assertSame( $args['group_by']['enum'], $properties['group_by']['enum'] );
+	}
+
 	public function test_rest_schema_describes_time_fields(): void {
 		global $wp_rest_server;
 		$wp_rest_server = new WP_REST_Server();
