@@ -182,7 +182,7 @@ class REST_Controller extends WP_REST_Controller {
 				}
 
 				if ( ! empty( $author_ids ) ) {
-					$change_authors = array_map( 'absint', (array) ( $change['authors'] ?? [] ) );
+					$change_authors = array_map( 'absint', to_int_list( $change['authors'] ?? [] ) );
 					if ( empty( array_intersect( $change_authors, $author_ids ) ) ) {
 						return false;
 					}

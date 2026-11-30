@@ -733,7 +733,7 @@ class Digest {
 
 			// The earliest revision is the "before" side of the diff, so its
 			// author's change is not shown. That holds even when it falls in the period.
-			$authors = array_values( array_unique( array_map( 'intval', wp_list_pluck( array_slice( $revisions, 0, -1 ), 'post_author' ) ) ) );
+			$authors = array_values( array_unique( to_int_list( wp_list_pluck( array_slice( $revisions, 0, -1 ), 'post_author' ) ) ) );
 			$bounds  = $this->get_bound_revisions( $revisions );
 			$diff    = $this->get_diff( $bounds['latest'], $bounds['earliest'] );
 
@@ -985,7 +985,7 @@ class Digest {
 		$latest = $change['latest'] ?? null;
 		$field  = self::get_change_date_field( $change ) . '_gmt';
 
-		return $latest instanceof WP_Post ? (string) $latest->$field : '';
+		return $latest instanceof WP_Post ? to_string( $latest->$field ) : '';
 	}
 
 	/**
@@ -1868,8 +1868,8 @@ class Digest {
 	 * @return Text_Diff|null The diff object, or null if the field is unchanged.
 	 */
 	private function get_field_diff( WP_Post $latest, WP_Post $earliest, string $field ): ?Text_Diff {
-		$left  = normalize_whitespace( $earliest->$field );
-		$right = normalize_whitespace( $latest->$field );
+		$left  = normalize_whitespace( to_string( $earliest->$field ) );
+		$right = normalize_whitespace( to_string( $latest->$field ) );
 
 		if ( $left === $right ) {
 			return null;
@@ -2058,7 +2058,7 @@ class Digest {
 				$latest = $change['latest'] ?? null;
 				$field  = self::get_change_date_field( $change );
 
-				return $latest instanceof WP_Post ? substr( $latest->$field, 0, 10 ) : '';
+				return $latest instanceof WP_Post ? substr( to_string( $latest->$field ), 0, 10 ) : '';
 
 			case self::GROUP_BY_USER:
 				// Group by the first author that is still a user, or 0 when none is.

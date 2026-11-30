@@ -466,7 +466,7 @@ function get_change_modified_gmt( array $change ): string {
 	}
 
 	$field = Digest::get_change_date_field( $change ) . '_gmt';
-	$date  = $latest->$field;
+	$date  = to_string( $latest->$field );
 
 	return '0000-00-00 00:00:00' === $date ? '' : $date;
 }
@@ -2010,7 +2010,7 @@ function parse_webhook_urls( $value ): array {
  * @param array $changes Output of get_digest_changes().
  * @return array The payload, filterable via `revisions_digest_webhook_payload`.
  * @phpstan-param list<RevisionsDigestChange> $changes
- * @phpstan-return array<string, mixed>
+ * @phpstan-return array<mixed>
  */
 function build_webhook_payload( array $changes ): array {
 	$entries = [];
@@ -3476,7 +3476,7 @@ function render_post_types_setting(): void {
 			'<label style="display: block; margin-bottom: 4px;"><input type="checkbox" name="revisions_digest_post_types[]" value="%s" %s /> %s</label>',
 			esc_attr( $post_type->name ),
 			checked( $checked, true, false ),
-			esc_html( $post_type->labels->name )
+			esc_html( to_string( $post_type->labels->name ) )
 		);
 	}
 	echo '<p class="description">' . esc_html__( 'Select which post types to include in the revisions digest.', 'revisions-digest' ) . '</p>';
