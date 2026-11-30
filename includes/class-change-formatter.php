@@ -120,14 +120,14 @@ final class Change_Formatter {
 
 		$item = [
 			'post_id'          => $post_id,
-			'type'             => self::get_string( $change, 'type', 'modified' ),
+			'type'             => in_array( $change['type'] ?? null, [ 'added', 'removed' ], true ) ? $change['type'] : 'modified',
 			'post_title'       => get_the_title( $post_id ),
 			'post_type'        => false === $post_type ? null : $post_type,
 			'post_url'         => false === $post_url ? null : $post_url,
 			'edit_url'         => get_edit_post_link( $post_id, 'raw' ),
 			'revision_url'     => '' === $revision_url ? null : $revision_url,
 			'rendered'         => self::get_string( $change, 'rendered' ),
-			'diff_format'      => self::get_string( $change, 'diff_format', 'lines' ),
+			'diff_format'      => 'blocks' === ( $change['diff_format'] ?? null ) ? 'blocks' : 'lines',
 			'title_rendered'   => self::get_string( $change, 'title_rendered' ),
 			'excerpt_rendered' => self::get_string( $change, 'excerpt_rendered' ),
 			'lines_added'      => $diffstat['added'],
