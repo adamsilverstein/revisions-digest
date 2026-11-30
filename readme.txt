@@ -76,7 +76,7 @@ The widget lists the 20 most recent changes, and each digest looks at up to 100 
 
 = Who can see the digest? =
 
-The dashboard widget, email subscriptions, RSS feed and REST API need a user who can edit one of the post types in the digest, eg. pages when the digest covers pages. Each user then only sees changes to posts they are allowed to edit. Developers can change the required capabilities with the `revisions_digest_view_capability` filter.
+The dashboard widget, Content Changes screen, email subscriptions, RSS feed, REST API and Abilities API need a user who can edit one of the post types in the digest, eg. pages when the digest covers pages. Each user then only sees changes to posts they are allowed to edit. Developers can change the required capabilities with the `revisions_digest_view_capability` filter.
 
 Password protected posts, autosaves, changes made before a post became public and trashed posts that were never published are left out of every digest, including emails and webhooks.
 
@@ -151,12 +151,12 @@ For each edited, published post without a password, the title and the changed li
 * Digests are no longer cut off at the site's "posts per page" setting. Each query returns up to 100 posts, the newest first, and the widget and emails say when changes are not shown. The widget lists the 20 most recent changes.
 * The first edit of a page created already published, eg. with WP-CLI, the REST API or an importer, now appears in the digest.
 * Newly published and trashed pages read "New content by" and "Removed content by" instead of "Changed by".
-* Grouped change descriptions no longer fail for edited entries, and can be translated.
 * Stored data is checked when it is read: a cached digest entry without a post ID is left out, an email subscription without an email address or frequency is not sent or shown but stays stored, and a `revisions_digest_webhook_payload` filter that returns something other than an array is ignored in favor of the unfiltered payload.
 
 **Developer**
 
-* REST API: new `post_type`, `author`, `mine` and `split_view` parameters; each change gains `type`, `post_type`, `group_label`, `diff_format`, `lines_added`, `lines_removed`, `meta_changes`, `review_key`, `reviewed` and, when AI summaries are on, `ai_summary`; responses include `total` and `omitted` counts. A new `POST revisions-digest/v1/reviewed` route sets the reviewed mark.
+* REST API: new `post_type`, `author`, `mine` and `split_view` parameters. Each change gains `type`, `post_type`, `revision_url`, `time_ago`, `modified_gmt`, `diff_format`, `lines_added`, `lines_removed`, `meta_changes`, `review_key`, `reviewed`, `group_label` when grouped and `ai_summary` when AI summaries are on. Responses add `total`, `omitted`, `mine`, `split_view` and an `authors` list of everyone with a change in the period. A new `POST revisions-digest/v1/reviewed` route sets the reviewed mark.
+* The change descriptions from `Digest::get_grouped_changes()` can be translated.
 * New filters: `revisions_digest_max_posts`, `revisions_digest_max_posts_ceiling`, `revisions_digest_widget_limit`, `revisions_digest_screen_per_page`, `revisions_digest_block_diffs`, `revisions_digest_block_diff_max_blocks`, `revisions_digest_tracked_taxonomies`, `revisions_digest_tracked_meta_keys`, `revisions_digest_revision_on_meta_change`, `revisions_digest_subscription_scope`, `revisions_digest_my_content_query_args`, `revisions_digest_my_content_change`, `revisions_digest_ai_summary`, `revisions_digest_ai_summaries_per_run`, `revisions_digest_ai_summary_max_chars` and the `revisions_digest_network_*` filters.
 * PHPStan now runs at level 10 in CI, and the tests run on multisite too.
 
