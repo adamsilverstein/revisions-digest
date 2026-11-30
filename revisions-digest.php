@@ -3551,10 +3551,11 @@ function render_feed(): void {
 			<?php
 			$edit_link = get_edit_post_link( $change['post_id'], 'raw' );
 			$link      = $edit_link ? $edit_link : (string) get_permalink( $change['post_id'] );
+			$latest    = $change['latest'];
 			?>
 		<link><?php echo esc_url( $link ); ?></link>
-		<guid isPermaLink="false"><?php echo esc_html( $change['post_id'] . '-' . $change['latest']->ID ); ?></guid>
-		<pubDate><?php echo esc_html( (string) mysql2date( 'r', $change['latest']->post_modified_gmt, false ) ); ?></pubDate>
+		<guid isPermaLink="false"><?php echo esc_html( $change['post_id'] . '-' . ( $latest ? $latest->ID : 0 ) ); ?></guid>
+		<pubDate><?php echo esc_html( $latest ? (string) mysql2date( 'r', $latest->post_modified_gmt, false ) : '' ); ?></pubDate>
 			<?php
 			$authors = array_filter(
 				array_map(

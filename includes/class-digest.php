@@ -2220,7 +2220,7 @@ class Digest {
 			return sprintf( __( '%1$s removed "%2$s" %3$s', 'revisions-digest' ), $author_list, $title, $time_desc );
 		}
 
-		$total_changes = $this->count_changed_lines( $change['diff'] );
+		$total_changes = null === $change['diff'] ? 0 : $this->count_changed_lines( $change['diff'] );
 
 		// With the content untouched, say which other field changed.
 		$field_text = 0 === $total_changes ? $this->get_field_change_text( $change ) : '';

@@ -1,5 +1,5 @@
 parameters:
-	level: 7
+	level: 8
 	# Digest entries and subscriptions are read back from transients and options, so the
 	# docblock shapes describe what is expected, not what is guaranteed. Keep the runtime
 	# guards on that data from being reported as always true.

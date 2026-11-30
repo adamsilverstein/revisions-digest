@@ -66,11 +66,14 @@ class CLI_Command {
 		$period   = self::normalize_period( (string) ( $assoc_args['period'] ?? Digest::PERIOD_WEEK ) );
 		$group_by = self::normalize_group_by( (string) ( $assoc_args['group-by'] ?? Digest::GROUP_BY_POST ) );
 
+		// WP_CLI::error() exits, the returns are for static analysis.
 		if ( null === $period ) {
 			\WP_CLI::error( 'Invalid --period. Use day, week, or month.' );
+			return;
 		}
 		if ( null === $group_by ) {
 			\WP_CLI::error( 'Invalid --group-by. Use post, date, user, or taxonomy.' );
+			return;
 		}
 
 		$digest = new Digest( $period, $group_by );
