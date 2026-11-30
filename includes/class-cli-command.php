@@ -120,7 +120,7 @@ class CLI_Command {
 	 *
 	 * @param array $changes Output of Digest::get_changes() or get_grouped_changes().
 	 * @return array<int, array{post_id: int, title: string, authors: int, modified: string}>
-	 * @phpstan-param RevisionsDigestChanges|RevisionsDigestDescribedChanges $changes
+	 * @phpstan-param array<mixed> $changes
 	 */
 	public static function to_rows( array $changes ): array {
 		$rows = [];
@@ -140,7 +140,7 @@ class CLI_Command {
 	}
 
 	/**
-	 * Collect the change entries of a flat or grouped digest result.
+	 * Recursively collect the change entries of a digest result, at any depth.
 	 *
 	 * @param array<mixed> $node A changes array or nested group.
 	 * @return array[] List of change entries.
@@ -152,7 +152,14 @@ class CLI_Command {
 			return [ $change ];
 		}
 
-		return Digest::to_list( $node );
+		$found = [];
+		foreach ( $node as $value ) {
+			if ( is_array( $value ) ) {
+				$found = array_merge( $found, self::collect_changes( $value ) );
+			}
+		}
+
+		return $found;
 	}
 
 	/**

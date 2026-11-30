@@ -308,16 +308,16 @@ class Digest {
 		 * @param string $period   The digest period.
 		 * @param string $group_by The grouping method.
 		 */
-		$ttl = (int) apply_filters( 'revisions_digest_cache_ttl', HOUR_IN_SECONDS, $this->period, $this->group_by );
+		$ttl = to_int( apply_filters( 'revisions_digest_cache_ttl', HOUR_IN_SECONDS, $this->period, $this->group_by ) );
 
 		if ( $ttl > 0 ) {
 			$cached = get_transient( $cache_key );
 			if ( is_array( $cached ) ) {
 				// Digests cached before 1.1.0 have no count stored with them.
 				$omitted             = get_transient( $cache_key . '_omitted' );
-				$this->omitted_count = is_numeric( $omitted ) ? max( 0, (int) $omitted ) : 0;
+				$this->omitted_count = max( 0, to_int( $omitted ) );
 
-				return $cached;
+				return $this->normalize_changes( $cached );
 			}
 		}
 
@@ -534,7 +534,7 @@ class Digest {
 	 * @return int Cache version.
 	 */
 	private static function get_cache_version(): int {
-		return (int) get_option( self::CACHE_VERSION_OPTION, 1 );
+		return to_int( get_option( self::CACHE_VERSION_OPTION, 1 ), 1 );
 	}
 
 	/**
@@ -673,6 +673,32 @@ class Digest {
 		}
 
 		return $list;
+	}
+
+	/**
+	 * Check a digest result read back from the cache.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param array<mixed> $changes The cached result.
+	 * @return array[] The result, flat when grouped by post and keyed by group otherwise.
+	 *
+	 * @phpstan-return RevisionsDigestChanges
+	 */
+	private function normalize_changes( array $changes ): array {
+		if ( self::GROUP_BY_POST === $this->group_by ) {
+			return self::to_list( $changes );
+		}
+
+		$grouped = [];
+		foreach ( $changes as $key => $group ) {
+			$list = is_array( $group ) ? self::to_list( $group ) : [];
+			if ( [] !== $list ) {
+				$grouped[ $key ] = $list;
+			}
+		}
+
+		return $grouped;
 	}
 
 	/**
@@ -890,9 +916,9 @@ class Digest {
 
 					if ( 'removed' === $type ) {
 						$include = ! metadata_exists( 'post', $post_id, self::TRASHED_BY_META )
-							|| (int) get_post_meta( $post_id, self::TRASHED_BY_META, true ) !== $user_id;
+							|| to_int( get_post_meta( $post_id, self::TRASHED_BY_META, true ) ) !== $user_id;
 					} elseif ( 'added' === $type ) {
-						$publisher = (int) get_post_meta( $post_id, self::PUBLISHED_BY_META, true );
+						$publisher = to_int( get_post_meta( $post_id, self::PUBLISHED_BY_META, true ) );
 						$include   = $publisher > 0 && $publisher !== $user_id;
 					} else {
 						$include = [] !== array_diff( $authors, [ $user_id ] );
@@ -1150,7 +1176,7 @@ class Digest {
 
 		// A filter may return a single slug. WP_Query treats an empty list as
 		// "post", so fall back to the default when nothing usable is left.
-		$post_types = array_values( array_filter( (array) $post_types ) );
+		$post_types = array_values( array_filter( to_string_list( $post_types ) ) );
 
 		return $post_types ? $post_types : [ 'page' ];
 	}
@@ -1355,8 +1381,8 @@ class Digest {
 		$watch = apply_filters( 'revisions_digest_watch', is_array( $watch ) ? $watch : $default );
 
 		return [
-			'post_ids' => array_values( array_map( 'intval', (array) ( $watch['post_ids'] ?? [] ) ) ),
-			'term_ids' => array_values( array_map( 'intval', (array) ( $watch['term_ids'] ?? [] ) ) ),
+			'post_ids' => to_int_list( is_array( $watch ) ? ( $watch['post_ids'] ?? [] ) : [] ),
+			'term_ids' => to_int_list( is_array( $watch ) ? ( $watch['term_ids'] ?? [] ) : [] ),
 		];
 	}
 

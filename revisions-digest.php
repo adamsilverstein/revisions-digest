@@ -50,6 +50,9 @@ use WP_Text_Diff_Renderer_Table;
  */
 const VERSION = '1.0.0';
 
+// Include the helpers that read typed values from untyped data.
+require_once __DIR__ . '/includes/type-helpers.php';
+
 // Include the Digest helper class.
 require_once __DIR__ . '/includes/class-block-diff.php';
 require_once __DIR__ . '/includes/class-digest.php';
@@ -1067,7 +1070,26 @@ add_action( 'admin_init', __NAMESPACE__ . '\disable_sensitive_option_autoload' )
  * @phpstan-return array<string, RevisionsDigestSubscription>
  */
 function get_email_subscriptions(): array {
-	return get_option( 'revisions_digest_subscriptions', [] );
+	$stored = get_option( 'revisions_digest_subscriptions', [] );
+	if ( ! is_array( $stored ) ) {
+		return [];
+	}
+
+	$subscriptions = [];
+	foreach ( $stored as $id => $subscription ) {
+		if ( ! is_array( $subscription ) || ! is_string( $subscription['email'] ?? null ) || ! is_string( $subscription['frequency'] ?? null ) ) {
+			continue;
+		}
+
+		/**
+		 * The core fields are checked; the optional ones are passed through.
+		 *
+		 * @var RevisionsDigestSubscription $subscription
+		 */
+		$subscriptions[ (string) $id ] = $subscription;
+	}
+
+	return $subscriptions;
 }
 
 /**
@@ -1837,18 +1859,20 @@ function resolve_webhook_host( string $host ) {
  */
 function get_webhook_url_status( string $url, bool $resolve = true ): string {
 	$parts = wp_parse_url( $url );
-	if ( ! is_array( $parts ) || empty( $parts['host'] ) || ! in_array( strtolower( $parts['scheme'] ?? '' ), [ 'http', 'https' ], true ) ) {
+	if ( ! is_array( $parts ) || empty( $parts['host'] ) || ! in_array( strtolower( to_string( $parts['scheme'] ?? '' ) ), [ 'http', 'https' ], true ) ) {
 		return 'unsafe';
 	}
+
+	$raw_host = to_string( $parts['host'] );
 
 	// Credentials in the URL, and IPv6 literals, are refused by the HTTP API.
-	if ( isset( $parts['user'] ) || isset( $parts['pass'] ) || false !== strpbrk( $parts['host'], ':#?[]' ) ) {
+	if ( isset( $parts['user'] ) || isset( $parts['pass'] ) || false !== strpbrk( $raw_host, ':#?[]' ) ) {
 		return 'unsafe';
 	}
 
-	$host      = trim( $parts['host'], '.' );
+	$host      = trim( $raw_host, '.' );
 	$home      = wp_parse_url( home_url() );
-	$same_host = is_array( $home ) && isset( $home['host'] ) && strtolower( $home['host'] ) === strtolower( $parts['host'] );
+	$same_host = is_array( $home ) && isset( $home['host'] ) && strtolower( to_string( $home['host'] ) ) === strtolower( $raw_host );
 
 	if ( isset( $parts['port'] ) ) {
 		/** This filter is documented in wp-includes/http.php */
@@ -1960,7 +1984,7 @@ function parse_webhook_urls( $value ): array {
 
 	$urls = [];
 	foreach ( $value as $candidate ) {
-		$candidate = trim( (string) $candidate );
+		$candidate = trim( to_string( $candidate ) );
 
 		// Require an explicit http(s) scheme; esc_url_raw() would otherwise
 		// coerce bare text into a bogus "http://..." URL.
@@ -2028,7 +2052,10 @@ function build_webhook_payload( array $changes ): array {
 	 * @param array $payload The payload to send.
 	 * @param array $changes The raw digest changes.
 	 */
-	return apply_filters( 'revisions_digest_webhook_payload', $payload, $changes );
+	$filtered = apply_filters( 'revisions_digest_webhook_payload', $payload, $changes );
+
+	// A filter that breaks the payload gets the unfiltered one sent instead.
+	return is_array( $filtered ) ? $filtered : $payload;
 }
 
 /**
@@ -2043,7 +2070,7 @@ function send_digest_webhooks(): void {
 	}
 
 	$period = get_configured_period();
-	if ( ! webhook_due( (int) get_option( 'revisions_digest_webhook_last_sent', 0 ), $period ) ) {
+	if ( ! webhook_due( to_int( get_option( 'revisions_digest_webhook_last_sent', 0 ) ), $period ) ) {
 		return;
 	}
 
@@ -2713,8 +2740,8 @@ add_action(
 			wp_send_json_error( [ 'message' => __( 'Permission denied.', 'revisions-digest' ) ] );
 		}
 
-		$email     = isset( $_POST['email'] ) ? sanitize_email( wp_unslash( $_POST['email'] ) ) : '';
-		$frequency = isset( $_POST['frequency'] ) ? sanitize_text_field( wp_unslash( $_POST['frequency'] ) ) : 'weekly';
+		$email     = isset( $_POST['email'] ) && is_string( $_POST['email'] ) ? sanitize_email( wp_unslash( $_POST['email'] ) ) : '';
+		$frequency = isset( $_POST['frequency'] ) && is_string( $_POST['frequency'] ) ? sanitize_text_field( wp_unslash( $_POST['frequency'] ) ) : 'weekly';
 
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Validated by sanitize_subscription_scope().
 		$scope = get_submitted_subscription_scope( wp_unslash( $_POST ) );
@@ -3325,7 +3352,7 @@ function sanitize_watch_setting( $value ): array {
 			continue;
 		}
 
-		$ids = array_filter( array_map( 'absint', array_map( 'trim', array_map( 'strval', $raw ) ) ) );
+		$ids = array_filter( array_map( 'absint', array_map( 'trim', to_string_list( $raw ) ) ) );
 
 		$clean[ $key ] = array_values( array_unique( $ids ) );
 	}
@@ -3393,8 +3420,9 @@ function render_watch_setting(): void {
 			'term_ids' => [],
 		]
 	);
-	$post_ids = implode( ', ', (array) ( $watch['post_ids'] ?? [] ) );
-	$term_ids = implode( ', ', (array) ( $watch['term_ids'] ?? [] ) );
+	$watch    = is_array( $watch ) ? $watch : [];
+	$post_ids = implode( ', ', to_int_list( $watch['post_ids'] ?? [] ) );
+	$term_ids = implode( ', ', to_int_list( $watch['term_ids'] ?? [] ) );
 	?>
 	<label style="display:block; margin-bottom:6px;">
 		<?php esc_html_e( 'Watched post IDs', 'revisions-digest' ); ?><br />
@@ -3436,7 +3464,7 @@ function render_period_setting(): void {
  * Render the post types setting checkboxes.
  */
 function render_post_types_setting(): void {
-	$selected   = get_option( 'revisions_digest_post_types', [ 'page' ] );
+	$selected   = to_string_list( get_option( 'revisions_digest_post_types', [ 'page' ] ) );
 	$post_types = get_post_types( [ 'public' => true ], 'objects' );
 
 	foreach ( $post_types as $post_type ) {
@@ -3529,7 +3557,7 @@ function render_feed(): void {
 
 	$changes = Digest::to_list( Digest::filter_for_user( get_digest_changes() ) );
 
-	echo '<?xml version="1.0" encoding="' . esc_attr( get_option( 'blog_charset' ) ) . '"?>' . "\n";
+	echo '<?xml version="1.0" encoding="' . esc_attr( to_string( get_option( 'blog_charset' ) ) ) . '"?>' . "\n";
 	?>
 <rss version="2.0"
 	xmlns:dc="http://purl.org/dc/elements/1.1/"
