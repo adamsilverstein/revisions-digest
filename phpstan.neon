@@ -31,7 +31,20 @@ parameters:
 				authors: array<int>,
 				lines_added?: int,
 				lines_removed?: int,
+				meta_changes?: list<RevisionsDigestMetaChange>,
 				group?: string
+			}
+		'''
+		# Meta_Changes::get_changes(): one term, featured image or custom field change.
+		RevisionsDigestMetaChange: '''
+			array{
+				kind: 'terms'|'featured_image'|'meta',
+				key: string,
+				label: string,
+				added?: list<string>,
+				removed?: list<string>,
+				before?: string,
+				after?: string
 			}
 		'''
 		# Change_Formatter::format(): one change as returned by the REST API and the get-digest ability.
@@ -40,6 +53,7 @@ parameters:
 				post_id: int,
 				type: string,
 				post_title: string,
+				post_type: string|null,
 				post_url: string|null,
 				edit_url: string|null,
 				revision_url: string|null,
@@ -52,18 +66,26 @@ parameters:
 				authors: list<array{id: int, display_name: string}>,
 				time_ago: string,
 				modified_gmt: string|null,
-				group?: string
+				meta_changes: list<array{kind: string, key: string, label: string, description: string}>,
+				review_key: string,
+				reviewed: bool,
+				group?: string,
+				group_label?: string,
+				ai_summary?: string|null
 			}
 		'''
-		# The REST response body and the get-digest ability output.
+		# The REST response body and the get-digest ability output. Only REST has split_view and authors.
 		RevisionsDigestResponse: '''
 			array{
 				period: string,
 				group_by: string,
+				mine: bool,
+				split_view?: bool,
 				changes: list<RevisionsDigestItem>,
 				count: int,
 				total: int,
-				omitted: int
+				omitted: int,
+				authors?: list<array{id: int, display_name: string}>
 			}
 		'''
 		# Digest::get_changes(): a flat list when grouped by post, otherwise lists keyed by group.
