@@ -124,9 +124,10 @@ For each edited, published post without a password, the title and the changed li
 
 == Screenshots ==
 
-1. The Recent Changes dashboard widget, with diffs for edited pages and the email subscription form.
-2. The Revisions Digest settings on the Reading settings screen.
-3. The Content Changes screen, filtered to the posts one author changed, with a side-by-side diff.
+1. The Recent Changes dashboard widget, with line counts, Revisions and Mark reviewed links, and the block diff of an edited page expanded.
+2. The Revisions Digest settings on the Reading settings screen, including the opt-in AI summaries.
+3. The Content Changes screen, with filters and a side-by-side diff of the title and a block diff of the content.
+4. An email subscription in the widget, with the optional limits on what it includes.
 
 == Changelog ==
 

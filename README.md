@@ -2,7 +2,7 @@
 
 A WordPress plugin that builds digests of content changes from post revisions. It answers "what changed on this site recently, and who changed it?" without opening the revisions screen for every page - useful for documentation sites, handbooks and any site where several people edit published content.
 
-<img src=".wordpress-org/screenshot-1.png" alt="The Recent Changes dashboard widget showing diffs for two edited pages and the email subscription form." width="420">
+<img src=".wordpress-org/screenshot-1.png" alt="The Recent Changes dashboard widget, with line counts, Revisions and Mark reviewed links, and the block diff of an edited page expanded." width="420">
 
 ## Contents
 
@@ -93,7 +93,7 @@ The widget checkbox, the Content Changes filter, the `mine` REST parameter and a
 
 **Dashboard → Content Changes** shows the whole digest on one page, with room for the diffs.
 
-<img src=".wordpress-org/screenshot-3.png" alt="The Content Changes screen filtered to posts changed by one author, with a side-by-side diff of a post's title and content." width="640">
+<img src=".wordpress-org/screenshot-3.png" alt="The Content Changes screen, with filters, a side-by-side diff of a page title and a block diff of its content." width="640">
 
 - **Period**, **Content type**, **Author** and **My content** narrow the list. See [My content](#my-content). The author choices are everyone with a change in the period that you can see.
 - **Group by** groups the changes by date, author or terms. Grouping by author files each change under its first named author, while the **Author** filter matches any of a change's authors, so a change filtered to one person can sit under another author's heading when several people edited it.
