@@ -17,7 +17,7 @@ use WP_Error;
  * Registers the digest with the Abilities API, so AI agents and MCP clients
  * can discover and read it.
  *
- * @since 1.2.0
+ * @since 1.1.0
  */
 final class Abilities {
 
@@ -38,7 +38,7 @@ final class Abilities {
 	/**
 	 * Hook the registrations, when the Abilities API is available.
 	 *
-	 * @since 1.2.0
+	 * @since 1.1.0
 	 *
 	 * @return void
 	 */
@@ -54,7 +54,7 @@ final class Abilities {
 	/**
 	 * Register the ability category.
 	 *
-	 * @since 1.2.0
+	 * @since 1.1.0
 	 *
 	 * @return void
 	 */
@@ -71,7 +71,7 @@ final class Abilities {
 	/**
 	 * Register the abilities.
 	 *
-	 * @since 1.2.0
+	 * @since 1.1.0
 	 *
 	 * @return void
 	 */
@@ -109,7 +109,7 @@ final class Abilities {
 	 *
 	 * Matches the `period`, `group_by` and `mine` parameters of the REST route.
 	 *
-	 * @since 1.2.0
+	 * @since 1.1.0
 	 *
 	 * @return array<string, mixed> Input schema.
 	 */
@@ -143,7 +143,7 @@ final class Abilities {
 	/**
 	 * Get the output schema of the get-digest ability.
 	 *
-	 * @since 1.2.0
+	 * @since 1.1.0
 	 *
 	 * @return array<string, mixed> Output schema.
 	 */
@@ -192,7 +192,7 @@ final class Abilities {
 	 *
 	 * Same check as REST_Controller::get_items_permissions_check().
 	 *
-	 * @since 1.2.0
+	 * @since 1.1.0
 	 *
 	 * @return bool|WP_Error True when allowed, WP_Error otherwise.
 	 */
@@ -221,7 +221,7 @@ final class Abilities {
 	 * as the REST route formats them, up to the revisions_digest_max_posts
 	 * limit of each digest query.
 	 *
-	 * @since 1.2.0
+	 * @since 1.1.0
 	 *
 	 * @param mixed $input Ability input, as described by get_input_schema().
 	 * @return array<string, mixed> The digest, as described by get_output_schema().

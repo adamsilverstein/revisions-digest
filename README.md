@@ -107,7 +107,7 @@ The widget includes an **Email Subscriptions** form. Pick daily, weekly or month
   - **Watch post IDs** and **Watch term IDs**: only these posts and the posts in these terms. When the site also has a watch list, a post has to be on both. Watched posts must be ones the owner can edit, and watched terms must be in a public taxonomy whose terms the owner can assign.
   - **Only changes other people made to my content**: see [My content](#my-content). It always means the subscription owner's content, also when an administrator sets it up for someone else.
 
-  Leave a part empty to use the site-wide setting, so a subscription with nothing picked gets the same digest as before 1.2.0. Each part narrows the digest further, and the email still only includes posts the owner can edit. If the site stops covering a picked content type, or the owner can no longer edit it, the subscription includes nothing rather than widening back to every type. Editing a subscription keeps any stored content type or author the form can no longer offer, and a watched post the owner can no longer edit stays on the list but no longer matches, so neither widens the subscription. Each list holds up to 50 items.
+  Leave a part empty to use the site-wide setting, so a subscription with nothing picked gets the same digest as before 1.1.0. Each part narrows the digest further, and the email still only includes posts the owner can edit. If the site stops covering a picked content type, or the owner can no longer edit it, the subscription includes nothing rather than widening back to every type. Editing a subscription keeps any stored content type or author the form can no longer offer, and a watched post the owner can no longer edit stays on the list but no longer matches, so neither widens the subscription. Each list holds up to 50 items.
 - Each user can have up to 5 subscriptions. Change the limit with the `revisions_digest_max_subscriptions_per_user` filter.
 - **Send Test** is limited to one email per minute, per user and per subscription. Change the wait with the `revisions_digest_test_email_throttle` filter.
 - Every email carries an unsubscribe link, which opens a page asking you to confirm. Scheduled digests also carry the headers mail clients use for one-click unsubscribe.
@@ -156,7 +156,7 @@ The widget checkbox, the Content Changes filter, the `mine` REST parameter and a
 
 - **Edited posts** are included when the user wrote the post and at least one of the people credited with the change is someone else. Edits only the user made are left out. A revision saved with no logged-in user, eg. by cron or WP-CLI without `--user`, counts as someone else.
 - **Newly published posts** are included when someone else published them, eg. an editor publishing a post written for the user. Posts the user published, and scheduled posts published by cron, are left out. The plugin records the publisher in the `_revisions_digest_published_by` post meta.
-- **Trashed posts** are included unless the user trashed them. The plugin records who trashed a post in the `_revisions_digest_trashed_by` post meta, and forgets it when the post is restored. A post trashed before 1.2.0 has no record and is included, because losing a post is worth hearing about.
+- **Trashed posts** are included unless the user trashed them. The plugin records who trashed a post in the `_revisions_digest_trashed_by` post meta, and forgets it when the post is restored. A post trashed before 1.1.0 has no record and is included, because losing a post is worth hearing about.
 
 "Wrote" means the post's author, found with WP_Query's `author` argument. Plugins that add co-authors usually extend that argument, so their co-authored posts count too. Use the `revisions_digest_my_content_query_args` filter to change what counts as a user's content, and `revisions_digest_my_content_change` to change which changes are included.
 
@@ -366,7 +366,7 @@ add_filter( 'revisions_digest_tracked_meta_keys', function ( array $keys, string
 
 Limits:
 
-- Only revisions saved since 1.2.0 have a snapshot. When the oldest revision in a diff has none, no term, image or field changes are listed for that entry.
+- Only revisions saved since 1.1.0 have a snapshot. When the oldest revision in a diff has none, no term, image or field changes are listed for that entry.
 - Snapshots are taken when the revision is saved. A term or field changed without saving the post is picked up by the next revision.
 - On WordPress 6.0 to 6.3, core saves the revision before the block editor's REST request stores terms and the featured image. A snapshot then holds the terms from before that save, so the change shows with the next revision instead, and with `revisions_digest_revision_on_meta_change` on, a term-only change from the block editor writes no revision at all. Saves through `wp_update_post()` (classic editor, quick edit, WP-CLI) are not affected.
 - Adding or removing a taxonomy or meta key from what is tracked is not a change to any post: only taxonomies and keys in both snapshots are compared.

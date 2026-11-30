@@ -4,7 +4,7 @@ Tags: revisions, digest, changes, email, notifications
 Requires at least: 6.0
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.0
+Stable tag: 1.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -60,7 +60,7 @@ The `RevisionsDigest\Digest` class returns the same data every channel uses, gro
 
 Pages only, by default. Choose other post types under Settings > Reading > Revisions Digest Post Types. Revisions must be enabled for a post type for its edits to appear.
 
-Changes to categories, tags and other public taxonomies and to the featured image are listed too, for edits saved since version 1.2.0. They are recorded with each content revision, so a change saved on its own shows once a later content edit is saved. Developers can make those saves write their own revision with the `revisions_digest_revision_on_meta_change` filter, but each one counts towards the `WP_POST_REVISIONS` limit and can push older content revisions out. Custom fields are only listed when registered with `revisions_enabled` or added with the `revisions_digest_tracked_meta_keys` filter; fields whose key starts with an underscore are never shown unless added that way.
+Changes to categories, tags and other public taxonomies and to the featured image are listed too, for edits saved since version 1.1.0. They are recorded with each content revision, so a change saved on its own shows once a later content edit is saved. Developers can make those saves write their own revision with the `revisions_digest_revision_on_meta_change` filter, but each one counts towards the `WP_POST_REVISIONS` limit and can push older content revisions out. Custom fields are only listed when registered with `revisions_enabled` or added with the `revisions_digest_tracked_meta_keys` filter; fields whose key starts with an underscore are never shown unless added that way.
 
 = How are changes to blocks shown? =
 
@@ -102,7 +102,7 @@ Yes. Add post IDs or term IDs to the watch list under Settings > Reading and the
 
 = Can I see only changes other people made to my posts? =
 
-Yes. Tick My content in the dashboard widget, or tick "Only changes other people made to my content" on an email subscription. It includes edits to posts you wrote when someone else was involved, your posts that someone else published or trashed, and your posts trashed before 1.2.0 (when who trashed them was not recorded). Edits only you made, and posts you published or trashed yourself, are left out. The Content Changes screen has the same filter.
+Yes. Tick My content in the dashboard widget, or tick "Only changes other people made to my content" on an email subscription. It includes edits to posts you wrote when someone else was involved, your posts that someone else published or trashed, and your posts trashed before 1.1.0 (when who trashed them was not recorded). Edits only you made, and posts you published or trashed yourself, are left out. The Content Changes screen has the same filter.
 
 = Can an email subscription cover only some content? =
 
@@ -130,7 +130,7 @@ For each edited, published post without a password, the title and the changed li
 
 == Changelog ==
 
-= 1.2.0 =
+= 1.1.0 =
 
 * Add a network-wide digest for multisite: a Recent Changes Across the Network widget on the network admin dashboard and a `wp revisions-digest network` command.
 * New Content Changes screen under Dashboard, with side-by-side diffs, filters for period, content type and author, grouping and pagination. The dashboard widget links to it.
