@@ -59,6 +59,12 @@ final class Abilities {
 	 * @return void
 	 */
 	public static function register_category(): void {
+		// init() checks for the Abilities API, but the category function is
+		// checked on its own too, so this stays safe if called directly.
+		if ( ! function_exists( 'wp_register_ability_category' ) ) {
+			return;
+		}
+
 		wp_register_ability_category(
 			self::CATEGORY,
 			[
@@ -76,6 +82,10 @@ final class Abilities {
 	 * @return void
 	 */
 	public static function register_abilities(): void {
+		if ( ! function_exists( 'wp_register_ability' ) ) {
+			return;
+		}
+
 		wp_register_ability(
 			self::GET_DIGEST,
 			[
