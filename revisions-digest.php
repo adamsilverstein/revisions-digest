@@ -367,7 +367,7 @@ function widget( $no_idea, array $meta_box ): void {
 		)
 	);
 	$digest       = new Digest( get_configured_period(), Digest::GROUP_BY_POST, null, $mine ? [ 'mine' => get_current_user_id() ] : [] );
-	$changes      = Digest::filter_for_user( $digest->get_changes() );
+	$changes      = Digest::to_list( Digest::filter_for_user( $digest->get_changes() ) );
 	$shown        = array_slice( $changes, 0, get_widget_limit() );
 
 	// Everything not shown: entries past the widget limit, plus what the digest left out.
@@ -943,7 +943,7 @@ function render_subscription_list( array $subscriptions, string $nonce ): void {
  */
 function get_digest_changes(): array {
 	$digest = new Digest( get_configured_period() );
-	return $digest->get_changes();
+	return Digest::to_list( $digest->get_changes() );
 }
 
 /**
@@ -1024,7 +1024,12 @@ function get_updated_posts( int $timeframe ): array {
 		]
 	);
 
-	return $modified->posts;
+	return array_map(
+		static function ( $post ): int {
+			return $post instanceof WP_Post ? $post->ID : (int) $post;
+		},
+		$modified->posts
+	);
 }
 
 /**
@@ -2321,7 +2326,8 @@ function get_digest_changes_for_timeframe( string $timeframe ): array {
  * @param int          $omitted   Optional. Set to the number of changes left out of the digest,
  *                                from Digest::get_omitted_count(). Passed by reference.
  * @param array<mixed> $scope     Optional. Narrows the digest, see Digest::normalize_scope().
- * @return array<int|string, mixed> Array of changes.
+ * @return array[] Array of changes.
+ * @phpstan-return list<RevisionsDigestChange>
  */
 function get_digest_changes_since( int $timestamp, bool $use_cache = true, int &$omitted = 0, array $scope = [] ): array {
 	$digest = new Digest( Digest::PERIOD_WEEK, Digest::GROUP_BY_POST, $timestamp, $scope );
@@ -2337,7 +2343,7 @@ function get_digest_changes_since( int $timestamp, bool $use_cache = true, int &
 		remove_filter( 'revisions_digest_cache_ttl', '__return_zero', PHP_INT_MAX );
 	}
 
-	return $changes;
+	return Digest::to_list( $changes );
 }
 
 /**
@@ -2356,12 +2362,13 @@ function get_digest_changes_since( int $timestamp, bool $use_cache = true, int &
  * @param bool         $use_cache    Optional. Whether to read and write the digest cache. Default true.
  * @param int          $omitted      Optional. Set to the number of changes left out of the digest.
  *                                   The count is site-wide, not narrowed to the owner. Passed by reference.
- * @return array<int|string, mixed> Array of changes.
+ * @return array[] Array of changes.
+ * @phpstan-return list<RevisionsDigestChange>
  */
 function get_subscription_changes( array $subscription, int $timestamp, bool $use_cache = true, int &$omitted = 0 ): array {
 	$changes = get_digest_changes_since( $timestamp, $use_cache, $omitted, get_subscription_digest_scope( $subscription ) );
 
-	return Digest::filter_for_user( $changes, get_subscription_owner_id( $subscription ) );
+	return Digest::to_list( Digest::filter_for_user( $changes, get_subscription_owner_id( $subscription ) ) );
 }
 
 /**
@@ -2570,7 +2577,7 @@ function get_email_content( array $changes, string $unsubscribe_url = '', int $o
 		<?php foreach ( $changes as $change ) : ?>
 			<div class="change-block">
 				<h2>
-					<a href="<?php echo esc_url( get_permalink( $change['post_id'] ) ); ?>">
+					<a href="<?php echo esc_url( (string) get_permalink( $change['post_id'] ) ); ?>">
 						<?php echo esc_html( get_the_title( $change['post_id'] ) ); ?>
 					</a>
 				</h2>
@@ -2652,7 +2659,7 @@ function get_email_content( array $changes, string $unsubscribe_url = '', int $o
 </body>
 </html>
 	<?php
-	return ob_get_clean();
+	return (string) ob_get_clean();
 }
 
 /**
@@ -3520,7 +3527,7 @@ function render_feed(): void {
 		header( 'Content-Type: application/rss+xml; charset=' . get_bloginfo( 'charset' ) );
 	}
 
-	$changes = Digest::filter_for_user( get_digest_changes() );
+	$changes = Digest::to_list( Digest::filter_for_user( get_digest_changes() ) );
 
 	echo '<?xml version="1.0" encoding="' . esc_attr( get_option( 'blog_charset' ) ) . '"?>' . "\n";
 	?>
@@ -3543,11 +3550,11 @@ function render_feed(): void {
 		<title><?php echo esc_html( get_the_title( $change['post_id'] ) ); ?></title>
 			<?php
 			$edit_link = get_edit_post_link( $change['post_id'], 'raw' );
-			$link      = $edit_link ? $edit_link : get_permalink( $change['post_id'] );
+			$link      = $edit_link ? $edit_link : (string) get_permalink( $change['post_id'] );
 			?>
 		<link><?php echo esc_url( $link ); ?></link>
 		<guid isPermaLink="false"><?php echo esc_html( $change['post_id'] . '-' . $change['latest']->ID ); ?></guid>
-		<pubDate><?php echo esc_html( mysql2date( 'r', $change['latest']->post_modified_gmt, false ) ); ?></pubDate>
+		<pubDate><?php echo esc_html( (string) mysql2date( 'r', $change['latest']->post_modified_gmt, false ) ); ?></pubDate>
 			<?php
 			$authors = array_filter(
 				array_map(

@@ -137,25 +137,19 @@ class CLI_Command {
 	}
 
 	/**
-	 * Recursively collect individual change entries (arrays with a post_id).
+	 * Collect the change entries of a flat or grouped digest result.
 	 *
 	 * @param array<mixed> $node A changes array or nested group.
 	 * @return array[] List of change entries.
 	 * @phpstan-return list<RevisionsDigestChange>
 	 */
 	private static function collect_changes( array $node ): array {
-		if ( isset( $node['post_id'] ) ) {
-			return [ $node ];
+		$change = Digest::normalize_change( $node );
+		if ( null !== $change ) {
+			return [ $change ];
 		}
 
-		$found = [];
-		foreach ( $node as $value ) {
-			if ( is_array( $value ) ) {
-				$found = array_merge( $found, self::collect_changes( $value ) );
-			}
-		}
-
-		return $found;
+		return Digest::to_list( $node );
 	}
 
 	/**

@@ -596,6 +596,86 @@ class Digest {
 	}
 
 	/**
+	 * Check and complete a digest change entry.
+	 *
+	 * Entries come back from transients and filters, so the fields every
+	 * consumer reads are checked, and filled in when missing. Other fields
+	 * are kept as they are.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param mixed $value The value to check.
+	 * @return array|null The change entry, or null when the value has no post ID.
+	 *
+	 * @phpstan-return RevisionsDigestChange|null
+	 */
+	public static function normalize_change( $value ): ?array {
+		if ( ! is_array( $value ) || ! is_numeric( $value['post_id'] ?? null ) ) {
+			return null;
+		}
+
+		$authors = [];
+		foreach ( (array) ( $value['authors'] ?? [] ) as $author ) {
+			if ( is_numeric( $author ) ) {
+				$authors[] = (int) $author;
+			}
+		}
+
+		$change             = $value;
+		$change['post_id']  = (int) $value['post_id'];
+		$change['latest']   = ( $value['latest'] ?? null ) instanceof WP_Post ? $value['latest'] : null;
+		$change['earliest'] = ( $value['earliest'] ?? null ) instanceof WP_Post ? $value['earliest'] : null;
+		$change['diff']     = ( $value['diff'] ?? null ) instanceof Text_Diff ? $value['diff'] : null;
+		$change['rendered'] = is_string( $value['rendered'] ?? null ) ? $value['rendered'] : '';
+		$change['authors']  = $authors;
+
+		/**
+		 * Only the required fields are checked; optional ones are passed through.
+		 *
+		 * @var RevisionsDigestChange $change
+		 */
+		return $change;
+	}
+
+	/**
+	 * Get the change entries of a digest result as a flat list.
+	 *
+	 * A flat result is returned as it is. The changes of a grouped result are
+	 * listed group by group, without their group keys.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param array<int|string, mixed> $changes Output of {@see Digest::get_changes()} or {@see Digest::filter_for_user()}.
+	 * @return array[] The change entries.
+	 *
+	 * @phpstan-return list<RevisionsDigestChange>
+	 */
+	public static function to_list( array $changes ): array {
+		$list = [];
+
+		foreach ( $changes as $value ) {
+			$change = self::normalize_change( $value );
+			if ( null !== $change ) {
+				$list[] = $change;
+				continue;
+			}
+
+			if ( ! is_array( $value ) ) {
+				continue;
+			}
+
+			foreach ( $value as $grouped ) {
+				$change = self::normalize_change( $grouped );
+				if ( null !== $change ) {
+					$list[] = $change;
+				}
+			}
+		}
+
+		return $list;
+	}
+
+	/**
 	 * Compute the (uncached) digest changes.
 	 *
 	 * @return array[] See {@see Digest::get_changes()} for the shape.
@@ -789,6 +869,9 @@ class Digest {
 	 *
 	 * @param array<int, array<mixed>> $changes Flat list of changes, already limited to the user's posts.
 	 * @return array<int, array<mixed>> The matching changes.
+	 *
+	 * @phpstan-param list<RevisionsDigestChange> $changes
+	 * @phpstan-return list<RevisionsDigestChange>
 	 */
 	private function apply_my_content_filter( array $changes ): array {
 		$user_id = $this->scope['mine'];
@@ -802,12 +885,8 @@ class Digest {
 				$changes,
 				static function ( array $change ) use ( $user_id ): bool {
 					$type    = $change['type'] ?? 'modified';
-					$authors = [];
-					foreach ( (array) ( $change['authors'] ?? [] ) as $author ) {
-						$authors[] = is_numeric( $author ) ? (int) $author : 0;
-					}
-
-					$post_id = is_numeric( $change['post_id'] ?? null ) ? (int) $change['post_id'] : 0;
+					$authors = array_map( 'intval', $change['authors'] );
+					$post_id = $change['post_id'];
 
 					if ( 'removed' === $type ) {
 						$include = ! metadata_exists( 'post', $post_id, self::TRASHED_BY_META )
@@ -844,6 +923,9 @@ class Digest {
 	 *
 	 * @param array<int, array<mixed>> $changes Flat list of changes.
 	 * @return array<int, array<mixed>> The matching changes.
+	 *
+	 * @phpstan-param list<RevisionsDigestChange> $changes
+	 * @phpstan-return list<RevisionsDigestChange>
 	 */
 	private function apply_author_filter( array $changes ): array {
 		$authors = $this->scope['authors'];
@@ -856,7 +938,7 @@ class Digest {
 			array_filter(
 				$changes,
 				static function ( array $change ) use ( $authors ): bool {
-					return [] !== array_intersect( array_map( 'intval', (array) ( $change['authors'] ?? [] ) ), $authors );
+					return [] !== array_intersect( array_map( 'intval', $change['authors'] ), $authors );
 				}
 			)
 		);
@@ -888,10 +970,12 @@ class Digest {
 	 * @param int    $post_id The post ID.
 	 * @param string $type    Either 'added' or 'removed'.
 	 * @return array A change entry shaped like the modified entries.
+	 * @phpstan-param 'added'|'removed' $type
 	 * @phpstan-return RevisionsDigestChange
 	 */
 	private function build_simple_change( int $post_id, string $type ): array {
 		$post = get_post( $post_id );
+		$post = $post instanceof WP_Post ? $post : null;
 
 		return [
 			'post_id'          => $post_id,
@@ -903,7 +987,7 @@ class Digest {
 			'diff_format'      => 'lines',
 			'title_rendered'   => '',
 			'excerpt_rendered' => '',
-			'authors'          => $post instanceof WP_Post ? [ (int) $post->post_author ] : [],
+			'authors'          => $post ? [ (int) $post->post_author ] : [],
 			'lines_added'      => 0,
 			'lines_removed'    => 0,
 		];
@@ -1715,12 +1799,18 @@ class Digest {
 	 *     @type WP_Post $latest   The latest revision.
 	 *     @type WP_Post $earliest The earliest revision.
 	 * }
+	 *
+	 * @phpstan-param non-empty-array<WP_Post> $revisions
+	 * @phpstan-return array{latest: WP_Post, earliest: WP_Post}
 	 */
 	private function get_bound_revisions( array $revisions ): array {
 		$latest   = reset( $revisions );
 		$earliest = end( $revisions );
 
-		return compact( 'latest', 'earliest' );
+		return [
+			'latest'   => $latest,
+			'earliest' => $earliest,
+		];
 	}
 
 	/**
@@ -1986,17 +2076,22 @@ class Digest {
 		$described = [];
 
 		foreach ( $changes as $key => $change_group ) {
-			if ( is_array( $change_group ) && isset( $change_group[0] ) ) {
-				// This is a grouped set of changes.
-				$described[ $key ] = [
-					'changes'     => $change_group,
-					'description' => $this->generate_group_description( $change_group ),
-				];
-			} else {
+			$single = self::normalize_change( $change_group );
+			if ( null !== $single ) {
 				// This is a single change.
 				$described[ $key ] = [
-					'changes'     => [ $change_group ],
-					'description' => $this->generate_single_description( $change_group ),
+					'changes'     => [ $single ],
+					'description' => $this->generate_single_description( $single ),
+				];
+				continue;
+			}
+
+			// This is a grouped set of changes.
+			$group = self::to_list( $change_group );
+			if ( [] !== $group ) {
+				$described[ $key ] = [
+					'changes'     => $group,
+					'description' => $this->generate_group_description( $group ),
 				];
 			}
 		}
@@ -2231,6 +2326,8 @@ class Digest {
 	 * @param WP_Post $post  The post or revision.
 	 * @param string  $field Either 'date' or 'modified'.
 	 * @return int|null The timestamp, or null when the post has no usable date.
+	 *
+	 * @phpstan-param 'date'|'modified' $field
 	 */
 	private function get_post_timestamp( WP_Post $post, string $field = 'modified' ): ?int {
 		$datetime = get_post_datetime( $post, $field, 'gmt' );
