@@ -18,10 +18,14 @@ defined( 'ABSPATH' ) || exit;
 /**
  * Read an integer from an untyped value.
  *
+ * A string that starts with a number reads as that number, like an `(int)`
+ * cast, so "3600 seconds" is 3600.
+ *
  * @since 1.1.0
  *
  * @param mixed $value         The value.
- * @param int   $default_value Returned when the value is not a number or a boolean.
+ * @param int   $default_value Returned when the value is not a number, a boolean or a
+ *                             string that starts with a number.
  * @return int The integer.
  */
 function to_int( $value, int $default_value = 0 ): int {
@@ -30,6 +34,10 @@ function to_int( $value, int $default_value = 0 ): int {
 	}
 
 	if ( is_numeric( $value ) || is_bool( $value ) ) {
+		return (int) $value;
+	}
+
+	if ( is_string( $value ) && 1 === preg_match( '/^\s*[+-]?\d/', $value ) ) {
 		return (int) $value;
 	}
 

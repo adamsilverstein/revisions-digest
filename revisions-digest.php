@@ -1064,16 +1064,30 @@ function disable_sensitive_option_autoload(): void {
 add_action( 'admin_init', __NAMESPACE__ . '\disable_sensitive_option_autoload' );
 
 /**
+ * Get the stored email subscriptions as they are, including malformed entries.
+ *
+ * Code that saves the list back reads it through this, so an entry the
+ * plugin cannot read is kept rather than deleted as a side effect. Code that
+ * sends or shows subscriptions uses {@see get_email_subscriptions()}.
+ *
+ * @since 1.1.0
+ *
+ * @return array<mixed> The stored subscriptions keyed by ID, or an empty array when the option is not an array.
+ */
+function get_stored_subscriptions(): array {
+	$stored = get_option( 'revisions_digest_subscriptions', [] );
+
+	return is_array( $stored ) ? $stored : [];
+}
+
+/**
  * Get all email subscriptions.
  *
  * @return array Array of subscriptions keyed by subscription ID.
  * @phpstan-return array<string, RevisionsDigestSubscription>
  */
 function get_email_subscriptions(): array {
-	$stored = get_option( 'revisions_digest_subscriptions', [] );
-	if ( ! is_array( $stored ) ) {
-		return [];
-	}
+	$stored = get_stored_subscriptions();
 
 	$subscriptions = [];
 	foreach ( $stored as $id => $subscription ) {
@@ -1153,7 +1167,7 @@ function add_email_subscription( array $data ) {
 		return new WP_Error( 'subscription_limit', __( 'You have reached the maximum number of subscriptions.', 'revisions-digest' ) );
 	}
 
-	$subscriptions = get_email_subscriptions();
+	$subscriptions = get_stored_subscriptions();
 	$id            = 'sub_' . wp_generate_password( 12, false );
 
 	$subscriptions[ $id ] = [
@@ -1181,9 +1195,9 @@ function add_email_subscription( array $data ) {
  * @phpstan-param array{email?: string, frequency?: string, scope?: array<string, mixed>, post_types?: array<string>, last_sent?: int} $data
  */
 function update_email_subscription( string $id, array $data ) {
-	$subscriptions = get_email_subscriptions();
+	$subscription = get_email_subscriptions()[ $id ] ?? null;
 
-	if ( ! isset( $subscriptions[ $id ] ) ) {
+	if ( null === $subscription ) {
 		return new WP_Error( 'not_found', __( 'Subscription not found.', 'revisions-digest' ) );
 	}
 
@@ -1194,44 +1208,47 @@ function update_email_subscription( string $id, array $data ) {
 		}
 
 		// Only a change of address needs checking, so other fields can still be edited.
-		if ( ( $subscriptions[ $id ]['email'] ?? '' ) !== $email ) {
-			$allowed = check_subscription_recipient( $email, get_subscription_owner_id( $subscriptions[ $id ] ) );
+		if ( ( $subscription['email'] ?? '' ) !== $email ) {
+			$allowed = check_subscription_recipient( $email, get_subscription_owner_id( $subscription ) );
 			if ( is_wp_error( $allowed ) ) {
 				return $allowed;
 			}
 
-			$subscriptions[ $id ]['email'] = $email;
+			$subscription['email'] = $email;
 		}
 	}
 
 	if ( isset( $data['frequency'] ) ) {
 		$frequency = sanitize_text_field( $data['frequency'] );
 		if ( in_array( $frequency, [ 'daily', 'weekly', 'monthly' ], true ) ) {
-			$subscriptions[ $id ]['frequency'] = $frequency;
+			$subscription['frequency'] = $frequency;
 		}
 	}
 
 	if ( isset( $data['scope'] ) || isset( $data['post_types'] ) ) {
-		$scope = $data['scope'] ?? get_subscription_scope( $subscriptions[ $id ] );
+		$scope = $data['scope'] ?? get_subscription_scope( $subscription );
 		if ( isset( $data['post_types'] ) && is_array( $scope ) ) {
 			$scope['post_types'] = $data['post_types'];
 		}
 
-		$scope = sanitize_subscription_scope( $scope, get_subscription_owner_id( $subscriptions[ $id ] ), get_subscription_scope( $subscriptions[ $id ] ) );
+		$scope = sanitize_subscription_scope( $scope, get_subscription_owner_id( $subscription ), get_subscription_scope( $subscription ) );
 		if ( is_wp_error( $scope ) ) {
 			return $scope;
 		}
 
-		$subscriptions[ $id ]['scope'] = $scope;
+		$subscription['scope'] = $scope;
 
 		// Before 1.2.0 every subscription stored the default post types here, unused.
-		unset( $subscriptions[ $id ]['post_types'] );
+		unset( $subscription['post_types'] );
 	}
 
 	if ( isset( $data['last_sent'] ) ) {
-		$subscriptions[ $id ]['last_sent'] = intval( $data['last_sent'] );
+		$subscription['last_sent'] = intval( $data['last_sent'] );
 	}
 
+	// Write into the stored list as it is, so other entries are left untouched.
+	$subscriptions        = get_stored_subscriptions();
+	$subscriptions[ $id ] = $subscription;
 	update_option( 'revisions_digest_subscriptions', $subscriptions, false );
 
 	return true;
@@ -1244,7 +1261,7 @@ function update_email_subscription( string $id, array $data ) {
  * @return bool|WP_Error True on success, WP_Error on failure.
  */
 function delete_email_subscription( string $id ) {
-	$subscriptions = get_email_subscriptions();
+	$subscriptions = get_stored_subscriptions();
 
 	if ( ! isset( $subscriptions[ $id ] ) ) {
 		return new WP_Error( 'not_found', __( 'Subscription not found.', 'revisions-digest' ) );
@@ -1458,7 +1475,7 @@ function sync_user_subscription_addresses( int $user_id ): void {
 		return;
 	}
 
-	$subscriptions = get_email_subscriptions();
+	$subscriptions = get_stored_subscriptions();
 	$changed       = false;
 
 	foreach ( get_user_subscription_ids( $user_id ) as $id ) {
@@ -2054,8 +2071,19 @@ function build_webhook_payload( array $changes ): array {
 	 */
 	$filtered = apply_filters( 'revisions_digest_webhook_payload', $payload, $changes );
 
+	if ( is_array( $filtered ) ) {
+		return $filtered;
+	}
+
 	// A filter that breaks the payload gets the unfiltered one sent instead.
-	return is_array( $filtered ) ? $filtered : $payload;
+	// The payload is built once per webhook run, so this reports once per run.
+	_doing_it_wrong(
+		'revisions_digest_webhook_payload',
+		esc_html__( 'The filter must return an array. The unfiltered payload was sent instead.', 'revisions-digest' ),
+		'1.1.0'
+	);
+
+	return $payload;
 }
 
 /**

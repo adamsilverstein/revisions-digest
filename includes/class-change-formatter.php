@@ -154,7 +154,7 @@ final class Change_Formatter {
 	 * Entries can come from a cache written by an older version, so the field
 	 * may be missing.
 	 *
-	 * @since 1.2.0
+	 * @since 1.1.0
 	 *
 	 * @param array<mixed> $change        A change from the digest.
 	 * @param string       $key           The field.
