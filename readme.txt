@@ -45,7 +45,7 @@ Settings are under Settings > Reading:
 
 = For developers =
 
-The `RevisionsDigest\Digest` class returns the same data every channel uses, grouped by post, date, user or taxonomy. Filters are available for the post types, the watch list, the cache lifetime and the webhook payload. See the [GitHub repository](https://github.com/adamsilverstein/revisions-digest) for the full documentation, and to report bugs or contribute.
+The `RevisionsDigest\Digest` class returns the same data every channel uses, grouped by post, date, user or taxonomy. The REST API and the `revisions-digest/get-digest` ability return it as JSON. Filters are available for the post types, the watch list, the query and widget limits, block diffs, tracked taxonomies and custom fields, subscriptions, AI summaries, the network digest, the cache lifetime and the webhook payload. See the [GitHub repository](https://github.com/adamsilverstein/revisions-digest) for the full documentation, and to report bugs or contribute.
 
 == Installation ==
 
@@ -94,7 +94,7 @@ The last failed delivery for each URL is shown under the Webhooks setting on Set
 
 = Can I hide changes I have already looked at? =
 
-Yes. Use Mark reviewed on an entry in the dashboard widget and it is hidden for you, until the post is edited again. Check Show reviewed changes to see them. Other users, emails and feeds are not affected.
+Yes. Use Mark reviewed on an entry in the dashboard widget and it is hidden for you, until the post is edited again. Check Show reviewed changes to see them. The Content Changes screen has the same button, and lists reviewed changes too. Other users, emails and feeds are not affected.
 
 = Can I follow only some pages? =
 
@@ -132,27 +132,31 @@ For each edited, published post without a password, the title and the changed li
 
 = 1.1.0 =
 
-* Add a network-wide digest for multisite: a Recent Changes Across the Network widget on the network admin dashboard and a `wp revisions-digest network` command.
-* New Content Changes screen under Dashboard, with side-by-side diffs, filters for period, content type and author, grouping and pagination. The dashboard widget links to it.
-* REST API: new `post_type`, `author` and `split_view` parameters, and `post_type` and `group_label` fields on each change.
-* Add optional AI summaries of each edited post, from the WordPress AI client or the `revisions_digest_ai_summary` filter. Off by default.
-* Each email subscription can choose its own scope: content types, authors, and watched posts and terms. Subscriptions with no scope keep using the site-wide settings.
-* Add a My content view: a widget toggle, an email subscription option and a `mine` REST API parameter that show only changes other people made to your content.
-* Show block-aware diffs: changed text without block markup, attribute changes in words, and added, removed and moved blocks. Classic content keeps the line diff. Turn it off with the `revisions_digest_block_diffs` filter.
-* Add `diff_format` to REST API changes.
-* Register the digest with the Abilities API as `revisions-digest/get-digest` on WordPress 6.9 or later.
-* Mark entries in the dashboard widget as reviewed to hide them, or mark them from the Content Changes screen. Marks are per user, and a later edit brings the entry back. The REST API flags reviewed changes and adds a route to set the mark.
-* Show changes to categories, tags and other public taxonomies, the featured image and tracked custom fields, in the widget, emails and the REST API (`meta_changes`). Saves that change only these can write their own revision with the `revisions_digest_revision_on_meta_change` filter. Filters: `revisions_digest_tracked_taxonomies` and `revisions_digest_tracked_meta_keys`.
+**Features**
 
-= 1.1.0 =
+* New Content Changes screen under Dashboard: the whole digest with side-by-side diffs, filters for period, content type, author and My content, grouping by date, author or terms, and pagination. The widget links to it.
+* Block-aware diffs: each changed block is named, the changed words are highlighted, attribute changes are described in words, and added, removed and moved blocks are listed. Classic content keeps the line diff.
+* Changes to categories, tags and other public taxonomies, the featured image and tracked custom fields are listed with each edit.
+* The widget shows how long ago each change was made, how many lines were added and removed, and a Revisions link to the revisions screen for the changes in the period. Entries are ordered by the most recent change.
+* Mark reviewed: hide an entry in the widget once you have read it, until the post is edited again. Marks are per user, and can also be set on the Content Changes screen.
+* My content: a widget filter, a Content Changes filter and an email subscription option for changes other people made to your posts.
+* Each email subscription can cover its own content types, authors and watched posts and terms.
+* Multisite: a Recent Changes Across the Network widget on the network admin dashboard, and `wp revisions-digest network`.
+* Optional AI summaries of each edited post, from the WordPress AI client (WordPress 7.0 and later) or a plugin. Off by default.
+* The digest is registered with the Abilities API as `revisions-digest/get-digest` on WordPress 6.9 and later, for AI agents and MCP clients.
 
-* Show the number of lines added and removed for each edited entry in the dashboard widget, and add `lines_added` and `lines_removed` to the REST API response.
-* Digests are no longer cut off at the site's posts per page setting. Each query returns up to 100 posts, the newest first, and the widget and emails say when changes are not shown. Change the limit with the `revisions_digest_max_posts` filter, up to 500 by default.
-* The dashboard widget shows the 20 most recent changes. Change it with the `revisions_digest_widget_limit` filter.
-* The REST API response includes `total` and `omitted` counts.
-* Fix: the first edit of a page created already published, eg. with WP-CLI, the REST API or an importer, now appears in the digest.
-* Fix: newly published and trashed pages read "New content by" and "Removed content by" instead of "Changed by".
-* REST API: each change includes its `type`.
+**Fixes**
+
+* Digests are no longer cut off at the site's "posts per page" setting. Each query returns up to 100 posts, the newest first, and the widget and emails say when changes are not shown. The widget lists the 20 most recent changes.
+* The first edit of a page created already published, eg. with WP-CLI, the REST API or an importer, now appears in the digest.
+* Newly published and trashed pages read "New content by" and "Removed content by" instead of "Changed by".
+* Grouped change descriptions no longer fail for edited entries, and can be translated.
+
+**Developer**
+
+* REST API: new `post_type`, `author`, `mine` and `split_view` parameters; each change gains `type`, `post_type`, `group_label`, `diff_format`, `lines_added`, `lines_removed`, `meta_changes`, `review_key`, `reviewed` and, when AI summaries are on, `ai_summary`; responses include `total` and `omitted` counts. A new `POST revisions-digest/v1/reviewed` route sets the reviewed mark.
+* New filters: `revisions_digest_max_posts`, `revisions_digest_max_posts_ceiling`, `revisions_digest_widget_limit`, `revisions_digest_screen_per_page`, `revisions_digest_block_diffs`, `revisions_digest_block_diff_max_blocks`, `revisions_digest_tracked_taxonomies`, `revisions_digest_tracked_meta_keys`, `revisions_digest_revision_on_meta_change`, `revisions_digest_subscription_scope`, `revisions_digest_my_content_query_args`, `revisions_digest_my_content_change`, `revisions_digest_ai_summary`, `revisions_digest_ai_summaries_per_run`, `revisions_digest_ai_summary_max_chars` and the `revisions_digest_network_*` filters.
+* PHPStan now runs at a stricter level in CI, and the tests run on multisite too.
 
 = 1.0.0 =
 
@@ -161,3 +165,9 @@ For each edited, published post without a password, the title and the changed li
 * Email subscriptions, RSS feed, REST API endpoint, WP-CLI command and webhooks.
 * Watch list and post type settings.
 * Requires WordPress 6.0 and PHP 7.4.
+
+== Upgrade Notice ==
+
+= 1.1.0 =
+
+Adds a Content Changes screen, block diffs, Mark reviewed, My content and a network widget. AI summaries are new and off by default; once turned on, changed text is sent to the site's AI provider. Digests now list up to 100 posts of each kind.
