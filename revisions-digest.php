@@ -1093,7 +1093,7 @@ function get_subscription( string $id ): ?array {
  *                              WP-CLI, must pass it.
  * }
  * @return string|WP_Error The subscription ID on success, WP_Error on failure.
- * @phpstan-param array{email?: string, frequency?: string, post_types?: array<string>} $data
+ * @phpstan-param array{email?: string, frequency?: string, scope?: array<string, mixed>, user_id?: int, post_types?: array<string>} $data
  */
 function add_email_subscription( array $data ) {
 	$email = sanitize_email( $data['email'] ?? '' );
@@ -1151,7 +1151,7 @@ function add_email_subscription( array $data ) {
  * @param string $id   The subscription ID.
  * @param array  $data The data to update.
  * @return bool|WP_Error True on success, WP_Error on failure.
- * @phpstan-param array{email?: string, frequency?: string, post_types?: array<string>, last_sent?: int} $data
+ * @phpstan-param array{email?: string, frequency?: string, scope?: array<string, mixed>, post_types?: array<string>, last_sent?: int} $data
  */
 function update_email_subscription( string $id, array $data ) {
 	$subscriptions = get_email_subscriptions();

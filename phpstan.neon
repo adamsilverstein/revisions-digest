@@ -51,14 +51,14 @@ parameters:
 		RevisionsDigestItem: '''
 			array{
 				post_id: int,
-				type: string,
+				type: 'modified'|'added'|'removed',
 				post_title: string,
 				post_type: string|null,
 				post_url: string|null,
 				edit_url: string|null,
 				revision_url: string|null,
 				rendered: string,
-				diff_format: string,
+				diff_format: 'blocks'|'lines',
 				title_rendered: string,
 				excerpt_rendered: string,
 				lines_added: int,
@@ -93,14 +93,26 @@ parameters:
 		# Digest::get_grouped_changes(): each entry or group with its description.
 		RevisionsDigestDescribedChanges: 'array<int|string, array{changes: list<RevisionsDigestChange>, description: string}>'
 		# A stored email subscription. It comes from an option, so only the core fields are guaranteed.
+		# post_types is the pre-1.2.0 field that scope replaced; update_email_subscription() removes it.
 		RevisionsDigestSubscription: '''
 			array{
 				email: string,
 				frequency: string,
+				scope?: RevisionsDigestSubscriptionScope,
 				post_types?: array<string>,
 				created?: int,
 				last_sent?: int,
 				user_id?: int
+			}
+		'''
+		# A subscription's scope, as sanitize_subscription_scope() stores it.
+		RevisionsDigestSubscriptionScope: '''
+			array{
+				post_types: array<string>,
+				authors: array<int>,
+				post_ids: array<int>,
+				term_ids: array<int>,
+				mine: bool
 			}
 		'''
 	ignoreErrors:
