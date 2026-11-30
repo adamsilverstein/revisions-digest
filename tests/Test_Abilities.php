@@ -140,7 +140,7 @@ class Test_Abilities extends TestCase {
 
 		$input = $ability->get_input_schema();
 		$this->assertSame( 'object', $input['type'] );
-		$this->assertSame( [ 'period', 'group_by' ], array_keys( $input['properties'] ) );
+		$this->assertSame( [ 'period', 'group_by', 'mine' ], array_keys( $input['properties'] ) );
 		$this->assertSame( Digest::PERIODS, $input['properties']['period']['enum'] );
 		$this->assertSame( Digest::GROUPINGS, $input['properties']['group_by']['enum'] );
 
@@ -154,7 +154,7 @@ class Test_Abilities extends TestCase {
 		// Output items match the REST route's item schema.
 		$output      = $ability->get_output_schema();
 		$rest_schema = ( new REST_Controller() )->get_item_schema();
-		$this->assertSame( [ 'period', 'group_by', 'changes', 'count', 'total', 'omitted' ], array_keys( $output['properties'] ) );
+		$this->assertSame( [ 'period', 'group_by', 'mine', 'changes', 'count', 'total', 'omitted' ], array_keys( $output['properties'] ) );
 		$this->assertSame( $rest_schema['properties']['changes']['items'], $output['properties']['changes']['items'] );
 
 		$this->assertTrue( $ability->get_meta_item( 'show_in_rest' ) );
@@ -263,6 +263,9 @@ class Test_Abilities extends TestCase {
 		$result = $this->run_ability( $input );
 		$rest   = $this->rest( 'GET', '/revisions-digest/v1/digest', $input + [ 'per_page' => 100 ] )->get_data();
 
+		// The REST response adds fields for the Content Changes screen that the ability does not take.
+		unset( $rest['split_view'], $rest['authors'] );
+
 		$this->assertCount( 2, $result['changes'] );
 		$this->assertSame( $rest, $result );
 	}
@@ -329,6 +332,7 @@ class Test_Abilities extends TestCase {
 
 		$result = $this->run_ability();
 		$rest   = $this->rest( 'GET', '/revisions-digest/v1/digest', [ 'per_page' => 100 ] )->get_data();
+		unset( $rest['split_view'], $rest['authors'] );
 
 		remove_filter( 'revisions_digest_max_posts', $limit );
 

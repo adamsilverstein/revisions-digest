@@ -88,6 +88,23 @@ class Digest {
 	const NOT_PUBLIC = -1;
 
 	/**
+	 * Post meta key holding the ID of the user who published a post, recorded
+	 * by {@see Digest::record_publisher()}. Zero when no user was logged in,
+	 * eg. a scheduled post published by cron.
+	 *
+	 * @since 1.2.0
+	 */
+	const PUBLISHED_BY_META = '_revisions_digest_published_by';
+
+	/**
+	 * Post meta key holding the ID of the user who trashed a post, recorded by
+	 * {@see Digest::record_trasher()}. Missing for posts trashed before 1.2.0.
+	 *
+	 * @since 1.2.0
+	 */
+	const TRASHED_BY_META = '_revisions_digest_trashed_by';
+
+	/**
 	 * IDs of posts that entered the published state during this request.
 	 *
 	 * @since 1.0.0
@@ -122,7 +139,7 @@ class Digest {
 	 *
 	 * @since 1.2.0
 	 *
-	 * @var array{post_types: string[]|null, authors: int[], watch: array{post_ids: int[], term_ids: int[]}|null}
+	 * @var array{post_types: string[]|null, authors: int[], watch: array{post_ids: int[], term_ids: int[]}|null, mine: int}
 	 */
 	private array $scope;
 
@@ -177,11 +194,13 @@ class Digest {
 	 * - `authors`: user IDs. Only changes by one of them are kept. Empty means any author.
 	 * - `watch`: `post_ids` and `term_ids`. Only posts on this watch list are kept,
 	 *   on top of the site-wide watch list, which still applies.
+	 * - `mine`: a user ID. Only changes to that user's posts are kept, see
+	 *   {@see Digest::apply_my_content_filter()}. Zero or missing means any post.
 	 *
 	 * @since 1.2.0
 	 *
 	 * @param array<mixed> $scope The scope to normalize.
-	 * @return array{post_types: string[]|null, authors: int[], watch: array{post_ids: int[], term_ids: int[]}|null} The normalized scope.
+	 * @return array{post_types: string[]|null, authors: int[], watch: array{post_ids: int[], term_ids: int[]}|null, mine: int} The normalized scope.
 	 */
 	public static function normalize_scope( array $scope ): array {
 		$post_types = null;
@@ -201,6 +220,7 @@ class Digest {
 			'post_types' => $post_types,
 			'authors'    => self::to_ids( $scope['authors'] ?? [] ),
 			'watch'      => $watch,
+			'mine'       => isset( $scope['mine'] ) && is_numeric( $scope['mine'] ) ? max( 0, (int) $scope['mine'] ) : 0,
 		];
 	}
 
@@ -262,6 +282,8 @@ class Digest {
 	 *         @type int       $lines_removed Lines removed across the content, title and excerpt.
 	 *                                        With a block diff, the content's lines are
 	 *                                        the text lines the block diff shows.
+	 *         @type array[]   $meta_changes  Term, featured image and custom field changes. See
+	 *                                        {@see Meta_Changes::get_changes()}. Since 1.2.0.
 	 *     }
 	 * }
 	 * @phpstan-return RevisionsDigestChanges
@@ -401,7 +423,7 @@ class Digest {
 		$args['fields']         = 'ids';
 		$args['posts_per_page'] = $this->get_max_posts();
 
-		$query = new WP_Query( array_merge( $args, $this->get_watch_query_args() ) );
+		$query = new WP_Query( array_merge( $args, $this->get_watch_query_args(), $this->get_my_content_query_args() ) );
 		$ids   = array_values( array_filter( $query->posts, 'is_int' ) );
 
 		$this->query_results[ $name ] = [
@@ -462,7 +484,8 @@ class Digest {
 						],
 					],
 				],
-				$this->get_watch_query_args()
+				$this->get_watch_query_args(),
+				$this->get_my_content_query_args()
 			)
 		);
 
@@ -497,6 +520,9 @@ class Digest {
 		}
 		if ( null !== $this->scope['watch'] ) {
 			$parts['sw'] = $this->scope['watch'];
+		}
+		if ( $this->scope['mine'] > 0 ) {
+			$parts['mn'] = $this->scope['mine'];
 		}
 
 		return 'revisions_digest_' . md5( (string) wp_json_encode( $parts ) );
@@ -656,6 +682,7 @@ class Digest {
 				'authors'          => $authors,
 				'lines_added'      => $line_counts['added'],
 				'lines_removed'    => $line_counts['removed'],
+				'meta_changes'     => Meta_Changes::get_changes( $bounds['earliest'], $bounds['latest'] ),
 			];
 
 			$changes[] = $data;
@@ -682,6 +709,7 @@ class Digest {
 		}
 
 		$changes = $this->apply_author_filter( $changes );
+		$changes = $this->apply_my_content_filter( $changes );
 
 		// Most recently changed content first, whatever the type of change.
 		// Changes made at the same moment fall back to the newest post ID, so
@@ -698,6 +726,112 @@ class Digest {
 		$this->omitted_count = $this->count_omitted( $timeframe );
 
 		return $this->group_changes( $changes );
+	}
+
+	/**
+	 * Get the query arguments that limit a digest query to one user's posts.
+	 *
+	 * Uses WP_Query's `author` argument, which plugins that add co-authors
+	 * commonly extend, so their posts count as the user's too.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @return array<string, mixed> WP_Query arguments, empty when the scope has no `mine` user.
+	 */
+	private function get_my_content_query_args(): array {
+		$user_id = $this->scope['mine'];
+
+		if ( $user_id <= 0 ) {
+			return [];
+		}
+
+		/**
+		 * Filters the query arguments that find a user's posts for "my content".
+		 *
+		 * Use it to decide what counts as a user's content, for example posts
+		 * a custom authorship plugin credits to them.
+		 *
+		 * @since 1.2.0
+		 *
+		 * @param array<string, mixed> $args    WP_Query arguments. Default `[ 'author' => $user_id ]`.
+		 * @param int                  $user_id The user whose content the digest is limited to.
+		 */
+		$args = apply_filters( 'revisions_digest_my_content_query_args', [ 'author' => $user_id ], $user_id );
+
+		if ( ! is_array( $args ) ) {
+			return [ 'author' => $user_id ];
+		}
+
+		$clean = [];
+		foreach ( $args as $key => $value ) {
+			if ( is_string( $key ) ) {
+				$clean[ $key ] = $value;
+			}
+		}
+
+		return $clean;
+	}
+
+	/**
+	 * Keep only the changes other people made to the scope's user's posts.
+	 *
+	 * - An edit is kept when at least one user credited with it is someone else.
+	 *   A revision saved with no logged-in user (cron, WP-CLI without --user)
+	 *   is credited to user 0, which counts as someone else.
+	 * - A newly published post is kept when someone else published it, eg. an
+	 *   editor publishing a post written for the user. When the user published
+	 *   it, or no user did (a scheduled post), it is left out.
+	 * - A trashed post is kept unless the user trashed it. When nobody is
+	 *   recorded, as for posts trashed before 1.2.0, it is kept, because losing
+	 *   a post is worth hearing about.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param array<int, array<mixed>> $changes Flat list of changes, already limited to the user's posts.
+	 * @return array<int, array<mixed>> The matching changes.
+	 */
+	private function apply_my_content_filter( array $changes ): array {
+		$user_id = $this->scope['mine'];
+
+		if ( $user_id <= 0 ) {
+			return $changes;
+		}
+
+		return array_values(
+			array_filter(
+				$changes,
+				static function ( array $change ) use ( $user_id ): bool {
+					$type    = $change['type'] ?? 'modified';
+					$authors = [];
+					foreach ( (array) ( $change['authors'] ?? [] ) as $author ) {
+						$authors[] = is_numeric( $author ) ? (int) $author : 0;
+					}
+
+					$post_id = is_numeric( $change['post_id'] ?? null ) ? (int) $change['post_id'] : 0;
+
+					if ( 'removed' === $type ) {
+						$include = ! metadata_exists( 'post', $post_id, self::TRASHED_BY_META )
+							|| (int) get_post_meta( $post_id, self::TRASHED_BY_META, true ) !== $user_id;
+					} elseif ( 'added' === $type ) {
+						$publisher = (int) get_post_meta( $post_id, self::PUBLISHED_BY_META, true );
+						$include   = $publisher > 0 && $publisher !== $user_id;
+					} else {
+						$include = [] !== array_diff( $authors, [ $user_id ] );
+					}
+
+					/**
+					 * Filters whether a change belongs in a user's "my content" digest.
+					 *
+					 * @since 1.2.0
+					 *
+					 * @param bool         $include Whether the change is included.
+					 * @param array<mixed> $change  The change entry.
+					 * @param int          $user_id The user whose content the digest is limited to.
+					 */
+					return (bool) apply_filters( 'revisions_digest_my_content_change', $include, $change, $user_id );
+				}
+			)
+		);
 	}
 
 	/**
@@ -1163,8 +1297,9 @@ class Digest {
 			return [];
 		}
 
-		$published     = null === $floor ? self::get_publish_date( $post_id ) : null;
-		$revisions     = wp_get_post_revisions( $post_id );
+		$published = null === $floor ? self::get_publish_date( $post_id ) : null;
+		// Revision meta (eg. term snapshots) is loaded only for the revisions compared.
+		$revisions     = wp_get_post_revisions( $post_id, [ 'update_post_meta_cache' => false ] );
 		$use_revisions = [];
 
 		foreach ( $revisions as $revision ) {
@@ -1304,6 +1439,67 @@ class Digest {
 
 		update_post_meta( $post_id, self::PUBLIC_REVISION_META, $floor );
 		self::flush_cache();
+	}
+
+	/**
+	 * Record who published a post, for "my content".
+	 *
+	 * Revisions credit whoever saved them, but an editor publishing a post
+	 * written by someone else saves no revision of their own when the content
+	 * does not change, so the publisher is kept here.
+	 *
+	 * The arguments are checked rather than typed because other code fires
+	 * transition_post_status too, not always with what core passes.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param mixed $new_status The new post status.
+	 * @param mixed $old_status The old post status.
+	 * @param mixed $post       The post.
+	 * @return void
+	 */
+	public static function record_publisher( $new_status, $old_status, $post ): void {
+		if ( 'publish' !== $new_status || 'publish' === $old_status || ! $post instanceof WP_Post ) {
+			return;
+		}
+
+		if ( ! in_array( $post->post_type, self::get_post_types(), true ) ) {
+			return;
+		}
+
+		update_post_meta( $post->ID, self::PUBLISHED_BY_META, get_current_user_id() );
+	}
+
+	/**
+	 * Record who trashed a post, for "my content".
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param mixed $post_id The post ID.
+	 * @return void
+	 */
+	public static function record_trasher( $post_id ): void {
+		$post = is_numeric( $post_id ) ? get_post( (int) $post_id ) : null;
+		if ( ! $post instanceof WP_Post || ! in_array( $post->post_type, self::get_post_types(), true ) ) {
+			return;
+		}
+
+		update_post_meta( $post->ID, self::TRASHED_BY_META, get_current_user_id() );
+		self::flush_cache();
+	}
+
+	/**
+	 * Forget who trashed a post once it is restored.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param mixed $post_id The post ID.
+	 * @return void
+	 */
+	public static function forget_trasher( $post_id ): void {
+		if ( is_numeric( $post_id ) ) {
+			delete_post_meta( (int) $post_id, self::TRASHED_BY_META );
+		}
 	}
 
 	/**
@@ -1642,6 +1838,54 @@ class Digest {
 	}
 
 	/**
+	 * Render a modified entry's diffs again, optionally side by side.
+	 *
+	 * Cached entries hold unified diffs only. The full-page screen asks for a
+	 * split view, so the diffs are rebuilt from the entry's two revisions. A
+	 * block diff has no split layout, so content shown as one is kept as is.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param array<mixed> $change     A change entry from {@see Digest::get_changes()}.
+	 * @param bool         $split_view Whether to render the before and after side by side.
+	 * @return array{rendered: string, title_rendered: string, excerpt_rendered: string}|null
+	 *         The rendered diffs, or null when the entry has no revisions to compare.
+	 */
+	public function render_change_diffs( array $change, bool $split_view ): ?array {
+		$latest   = $change['latest'] ?? null;
+		$earliest = $change['earliest'] ?? null;
+
+		if ( ! $latest instanceof WP_Post || ! $earliest instanceof WP_Post ) {
+			return null;
+		}
+
+		if ( ! class_exists( 'WP_Text_Diff_Renderer_Table', false ) ) {
+			require_once ABSPATH . WPINC . '/wp-diff.php';
+		}
+
+		$renderer = new WP_Text_Diff_Renderer_Table(
+			[
+				'show_split_view'        => $split_view,
+				'leading_context_lines'  => 1,
+				'trailing_context_lines' => 1,
+			]
+		);
+
+		$title_diff   = $this->get_field_diff( $latest, $earliest, 'post_title' );
+		$excerpt_diff = $this->get_field_diff( $latest, $earliest, 'post_excerpt' );
+
+		$rendered = 'blocks' === ( $change['diff_format'] ?? 'lines' ) && is_string( $change['rendered'] ?? null )
+			? $change['rendered']
+			: $this->render_diff( $this->get_diff( $latest, $earliest ), $renderer );
+
+		return [
+			'rendered'         => $rendered,
+			'title_rendered'   => $title_diff ? $this->render_diff( $title_diff, $renderer ) : '',
+			'excerpt_rendered' => $excerpt_diff ? $this->render_diff( $excerpt_diff, $renderer ) : '',
+		];
+	}
+
+	/**
 	 * Group changes based on the grouping method
 	 *
 	 * @param array $changes Array of changes.
@@ -1888,6 +2132,9 @@ class Digest {
 
 		if ( '' !== $field_text ) {
 			$text = $field_text;
+		} elseif ( 0 === $total_changes && ! empty( $change['meta_changes'] ) ) {
+			/* translators: 1: Author name or list of names, 2: Relative time, eg. "today" or "3 days ago". */
+			$text = __( '%1$s changed terms, the featured image or custom fields %2$s', 'revisions-digest' );
 		} elseif ( $total_changes < 5 ) {
 			/* translators: 1: Author name or list of names, 2: Relative time, eg. "today" or "3 days ago". */
 			$text = __( '%1$s made small changes %2$s', 'revisions-digest' );

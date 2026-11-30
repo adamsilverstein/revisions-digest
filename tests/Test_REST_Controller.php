@@ -310,12 +310,14 @@ class Test_REST_Controller extends TestCase {
 
 	/**
 	 * The item format before it moved into Change_Formatter, kept here to
-	 * prove the REST output did not change.
+	 * prove the REST output did not change. Includes the `post_type` and
+	 * `group_label` fields the Content Changes screen added.
 	 *
-	 * @param array<string, mixed> $change A flattened change.
+	 * @param array<string, mixed> $change   A flattened change.
+	 * @param string               $group_by How the changes are grouped.
 	 * @return array<string, mixed>
 	 */
-	private function legacy_format( array $change ): array {
+	private function legacy_format( array $change, string $group_by = Digest::GROUP_BY_POST ): array {
 		$diffstat = \RevisionsDigest\get_change_diffstat( $change );
 		$authors  = array_filter(
 			array_map(
@@ -342,6 +344,7 @@ class Test_REST_Controller extends TestCase {
 			'post_id'          => $change['post_id'],
 			'type'             => $change['type'] ?? 'modified',
 			'post_title'       => get_the_title( $change['post_id'] ),
+			'post_type'        => get_post_type( $change['post_id'] ),
 			'post_url'         => false === $post_url ? null : $post_url,
 			'edit_url'         => get_edit_post_link( $change['post_id'], 'raw' ),
 			'revision_url'     => '' === $revision_url ? null : $revision_url,
@@ -354,10 +357,15 @@ class Test_REST_Controller extends TestCase {
 			'authors'          => array_values( $authors ),
 			'time_ago'         => \RevisionsDigest\get_change_time_ago( $change ),
 			'modified_gmt'     => '' === $modified_gmt ? null : mysql_to_rfc3339( $modified_gmt ),
+			// Added in 1.2.0. These posts have no term, image or field changes.
+			'meta_changes'     => [],
+			'review_key'       => \RevisionsDigest\Reviewed::get_change_key( $change ),
+			'reviewed'         => \RevisionsDigest\Reviewed::is_reviewed( $change ),
 		];
 
 		if ( isset( $change['group'] ) ) {
-			$item['group'] = $change['group'];
+			$item['group']       = $change['group'];
+			$item['group_label'] = Change_Formatter::get_group_label( $group_by, $change['group'] );
 		}
 
 		return $item;
@@ -385,7 +393,9 @@ class Test_REST_Controller extends TestCase {
 
 		$digest   = new Digest( Digest::PERIOD_WEEK, $group_by );
 		$expected = array_map(
-			[ $this, 'legacy_format' ],
+			function ( array $change ) use ( $group_by ): array {
+				return $this->legacy_format( $change, $group_by );
+			},
 			Change_Formatter::flatten( Digest::filter_for_user( $digest->get_changes() ) )
 		);
 
@@ -420,6 +430,7 @@ class Test_REST_Controller extends TestCase {
 				'post_id',
 				'type',
 				'post_title',
+				'post_type',
 				'post_url',
 				'edit_url',
 				'revision_url',
@@ -432,6 +443,9 @@ class Test_REST_Controller extends TestCase {
 				'authors',
 				'time_ago',
 				'modified_gmt',
+				'meta_changes',
+				'review_key',
+				'reviewed',
 			],
 			array_keys( $change )
 		);

@@ -61,13 +61,19 @@ final class Change_Formatter {
 	 *
 	 * @since 1.2.0
 	 *
-	 * @param array<array<mixed>> $changes Flat list of changes.
+	 * @param array<array<mixed>> $changes  Flat list of changes.
+	 * @param string              $group_by Optional. How the changes are grouped. Default 'post'.
 	 * @return list<array<string, mixed>> Formatted change items.
 	 *
 	 * @phpstan-return list<RevisionsDigestItem>
 	 */
-	public static function format_all( array $changes ): array {
-		return array_values( array_map( [ self::class, 'format' ], $changes ) );
+	public static function format_all( array $changes, string $group_by = Digest::GROUP_BY_POST ): array {
+		$items = [];
+		foreach ( $changes as $change ) {
+			$items[] = self::format( $change, $group_by );
+		}
+
+		return $items;
 	}
 
 	/**
@@ -75,12 +81,13 @@ final class Change_Formatter {
 	 *
 	 * @since 1.2.0
 	 *
-	 * @param array<mixed> $change A change from the digest.
+	 * @param array<mixed> $change   A change from the digest.
+	 * @param string       $group_by Optional. How the changes are grouped, used to name the group. Default 'post'.
 	 * @return array<string, mixed> The change item, as described by get_item_schema().
 	 *
 	 * @phpstan-return RevisionsDigestItem
 	 */
-	public static function format( array $change ): array {
+	public static function format( array $change, string $group_by = Digest::GROUP_BY_POST ): array {
 		$post_id = is_numeric( $change['post_id'] ?? null ) ? (int) $change['post_id'] : 0;
 
 		$author_ids = is_array( $change['authors'] ?? null ) ? $change['authors'] : [];
@@ -109,10 +116,13 @@ final class Change_Formatter {
 
 		$diffstat = get_change_diffstat( $change );
 
+		$post_type = get_post_type( $post_id );
+
 		$item = [
 			'post_id'          => $change['post_id'],
 			'type'             => $change['type'] ?? 'modified',
 			'post_title'       => get_the_title( $post_id ),
+			'post_type'        => false === $post_type ? null : $post_type,
 			'post_url'         => false === $post_url ? null : $post_url,
 			'edit_url'         => get_edit_post_link( $post_id, 'raw' ),
 			'revision_url'     => '' === $revision_url ? null : $revision_url,
@@ -125,13 +135,17 @@ final class Change_Formatter {
 			'authors'          => $authors,
 			'time_ago'         => get_change_time_ago( $change ),
 			'modified_gmt'     => self::get_modified_gmt( $change ),
+			'meta_changes'     => self::format_meta_changes( (array) ( $change['meta_changes'] ?? [] ) ),
+			'review_key'       => Reviewed::get_change_key( $change ),
+			'reviewed'         => Reviewed::is_reviewed( $change ),
 		];
 
 		if ( isset( $change['group'] ) ) {
-			$item['group'] = $change['group'];
+			$item['group']       = $change['group'];
+			$item['group_label'] = self::get_group_label( $group_by, (string) $change['group'] );
 		}
 
-		return $item;
+		return AI_Summaries::add_to_rest_item( $item, $change );
 	}
 
 	/**
@@ -153,6 +167,38 @@ final class Change_Formatter {
 	}
 
 	/**
+	 * Shape term, featured image and custom field changes for a response.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param array<mixed> $meta_changes Changes from {@see Meta_Changes::get_changes()}.
+	 * @return list<array<string, string>> Changes with a translated description each.
+	 */
+	private static function format_meta_changes( array $meta_changes ): array {
+		$formatted = [];
+
+		foreach ( $meta_changes as $meta_change ) {
+			if ( ! is_array( $meta_change ) ) {
+				continue;
+			}
+
+			$description = Meta_Changes::describe( $meta_change );
+			if ( '' === $description ) {
+				continue;
+			}
+
+			$formatted[] = [
+				'kind'        => is_scalar( $meta_change['kind'] ?? null ) ? (string) $meta_change['kind'] : '',
+				'key'         => is_scalar( $meta_change['key'] ?? null ) ? (string) $meta_change['key'] : '',
+				'label'       => is_scalar( $meta_change['label'] ?? null ) ? (string) $meta_change['label'] : '',
+				'description' => $description,
+			];
+		}
+
+		return $formatted;
+	}
+
+	/**
 	 * Get the JSON schema of a change item.
 	 *
 	 * @since 1.2.0
@@ -160,7 +206,7 @@ final class Change_Formatter {
 	 * @return array<string, mixed> Schema of one item returned by format().
 	 */
 	public static function get_item_schema(): array {
-		return [
+		$schema = [
 			'type'       => 'object',
 			'properties' => [
 				'post_id'          => [
@@ -175,6 +221,10 @@ final class Change_Formatter {
 				'post_title'       => [
 					'description' => __( 'Title of the changed post.', 'revisions-digest' ),
 					'type'        => 'string',
+				],
+				'post_type'        => [
+					'description' => __( 'Post type of the changed post, or null if it no longer exists.', 'revisions-digest' ),
+					'type'        => [ 'string', 'null' ],
 				],
 				'post_url'         => [
 					'description' => __( 'URL of the changed post, or null if it no longer exists.', 'revisions-digest' ),
@@ -242,11 +292,96 @@ final class Change_Formatter {
 					'type'        => [ 'string', 'null' ],
 					'format'      => 'date-time',
 				],
+				'review_key'       => [
+					'description' => __( 'Key of the change in its current state, to send to the reviewed route. Empty when the change cannot be marked.', 'revisions-digest' ),
+					'type'        => 'string',
+				],
+				'reviewed'         => [
+					'description' => __( 'Whether the current user marked the change reviewed. A later edit clears it.', 'revisions-digest' ),
+					'type'        => 'boolean',
+				],
 				'group'            => [
 					'description' => __( 'Group the change belongs to, when the results are grouped.', 'revisions-digest' ),
 					'type'        => 'string',
 				],
+				'meta_changes'     => [
+					'description' => __( 'Changes to terms, the featured image and tracked custom fields.', 'revisions-digest' ),
+					'type'        => 'array',
+					'items'       => [
+						'type'       => 'object',
+						'properties' => [
+							'kind'        => [
+								'description' => __( 'What changed.', 'revisions-digest' ),
+								'type'        => 'string',
+								'enum'        => [ 'terms', 'featured_image', 'meta' ],
+							],
+							'key'         => [
+								'description' => __( 'Taxonomy slug, "_thumbnail_id" or custom field key.', 'revisions-digest' ),
+								'type'        => 'string',
+							],
+							'label'       => [
+								'description' => __( 'Display label.', 'revisions-digest' ),
+								'type'        => 'string',
+							],
+							'description' => [
+								'description' => __( 'Translated description of the change, eg. "added News; removed Events".', 'revisions-digest' ),
+								'type'        => 'string',
+							],
+						],
+					],
+				],
+				'group_label'      => [
+					'description' => __( 'Readable name of the group, when the results are grouped.', 'revisions-digest' ),
+					'type'        => 'string',
+				],
 			],
 		];
+
+		// Only while summaries are on, so the schema is unchanged otherwise.
+		$schema['properties'] = AI_Summaries::add_to_rest_schema( $schema['properties'] );
+
+		return $schema;
+	}
+
+	/**
+	 * Get the site's date format.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @return string The date format, or a default when the option is not a string.
+	 */
+	private static function get_date_format(): string {
+		$format = get_option( 'date_format' );
+
+		return is_string( $format ) && '' !== $format ? $format : 'F j, Y';
+	}
+
+	/**
+	 * Get a readable name for a group key.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param string $group_by The grouping method.
+	 * @param string $group    The group key: a date, a user ID or a list of term names.
+	 * @return string The group's name.
+	 */
+	public static function get_group_label( string $group_by, string $group ): string {
+		switch ( $group_by ) {
+			case Digest::GROUP_BY_DATE:
+				$label = '' === $group ? '' : mysql2date( self::get_date_format(), $group . ' 00:00:00' );
+
+				return is_string( $label ) && '' !== $label ? $label : __( 'Unknown date', 'revisions-digest' );
+
+			case Digest::GROUP_BY_USER:
+				$names = Digest::get_author_names( [ (int) $group ] );
+
+				return $names[ (int) $group ] ?? __( 'Unknown author', 'revisions-digest' );
+
+			case Digest::GROUP_BY_TAXONOMY:
+				return 'uncategorized' === $group ? __( 'No terms', 'revisions-digest' ) : $group;
+
+			default:
+				return $group;
+		}
 	}
 }

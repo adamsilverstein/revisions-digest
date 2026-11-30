@@ -60,8 +60,24 @@ require_once __DIR__ . '/includes/class-change-formatter.php';
 // Include the per-subscription scope helpers.
 require_once __DIR__ . '/includes/subscription-scope.php';
 
+// Include term, featured image and custom field change tracking.
+require_once __DIR__ . '/includes/class-meta-changes.php';
+Meta_Changes::init();
+
 // Include the REST controller class.
 require_once __DIR__ . '/includes/class-rest-controller.php';
+
+// Include and hook the per-user reviewed state.
+require_once __DIR__ . '/includes/class-reviewed.php';
+Reviewed::init();
+
+// Include and register the full-page digest screen.
+require_once __DIR__ . '/includes/class-digest-screen.php';
+
+Digest_Screen::register();
+
+// Include the optional AI summaries, off unless an administrator turns them on.
+require_once __DIR__ . '/includes/class-ai-summaries.php';
 
 // Include and register the Abilities API integration.
 require_once __DIR__ . '/includes/class-abilities.php';
@@ -74,6 +90,10 @@ require_once __DIR__ . '/includes/class-cli-command.php';
 if ( defined( 'WP_CLI' ) && WP_CLI ) {
 	\WP_CLI::add_command( 'revisions-digest', __NAMESPACE__ . '\CLI_Command' );
 }
+
+// Include the network-wide digest for multisite.
+require_once __DIR__ . '/includes/class-network-digest.php';
+Network_Digest::init();
 
 add_action( 'wp_dashboard_setup', __NAMESPACE__ . '\register_dashboard_widget' );
 
@@ -190,6 +210,9 @@ add_action( 'deleted_post', [ Digest::class, 'flush_cache' ] );
 
 // Record when posts become public, so digests never diff what came before.
 add_action( 'transition_post_status', [ Digest::class, 'track_status_change' ], 10, 3 );
+add_action( 'transition_post_status', [ Digest::class, 'record_publisher' ], 10, 3 );
+add_action( 'trashed_post', [ Digest::class, 'record_trasher' ] );
+add_action( 'untrashed_post', [ Digest::class, 'forget_trasher' ] );
 add_action( 'wp_after_insert_post', [ Digest::class, 'track_public_state' ], 10, 4 );
 
 // Keep the pre-edit state of posts created without a revision, so their first edit can be diffed.
@@ -221,7 +244,7 @@ function enqueue_dashboard_assets( string $hook_suffix ): void {
 	wp_enqueue_script(
 		'revisions-digest-widget',
 		$plugin_url . 'assets/js/widget.js',
-		[ 'wp-api-fetch', 'wp-i18n' ],
+		[ 'wp-a11y', 'wp-api-fetch', 'wp-i18n', 'utils' ],
 		VERSION,
 		true
 	);
@@ -334,6 +357,21 @@ function get_change_revision_url( array $change ): string {
  * @phpstan-param array<string, mixed> $meta_box
  */
 function widget( $no_idea, array $meta_box ): void {
+	$mine         = is_widget_my_content_on();
+	$view_all_url = Digest_Screen::get_url(
+		array_filter(
+			[
+				'period' => get_configured_period(),
+				'mine'   => $mine ? '1' : '',
+			]
+		)
+	);
+	$digest       = new Digest( get_configured_period(), Digest::GROUP_BY_POST, null, $mine ? [ 'mine' => get_current_user_id() ] : [] );
+	$changes      = Digest::filter_for_user( $digest->get_changes() );
+	$shown        = array_slice( $changes, 0, get_widget_limit() );
+
+	// Everything not shown: entries past the widget limit, plus what the digest left out.
+	$not_shown = count( $changes ) - count( $shown ) + $digest->get_omitted_count();
 	?>
 	<div class="revisions-digest-widget">
 		<div class="revisions-digest-period-selector">
@@ -348,6 +386,15 @@ function widget( $no_idea, array $meta_box ): void {
 			</button>
 		</div>
 
+		<p class="revisions-digest-view-filter">
+			<label>
+				<input type="checkbox" class="revisions-digest-mine-toggle" <?php checked( $mine ); ?> />
+				<?php esc_html_e( 'My content: only changes other people made to posts I wrote', 'revisions-digest' ); ?>
+			</label>
+		</p>
+
+		<?php Reviewed::render_widget_controls( Reviewed::count_reviewed( $shown ), count( $shown ), $not_shown ); ?>
+
 		<div class="revisions-digest-loading" style="display: none;">
 			<span class="spinner is-active"></span>
 			<span><?php esc_html_e( 'Loading...', 'revisions-digest' ); ?></span>
@@ -356,17 +403,44 @@ function widget( $no_idea, array $meta_box ): void {
 		<div class="revisions-digest-error" style="display: none;"></div>
 
 		<div class="revisions-digest-results">
-			<?php
-			$digest  = new Digest( get_configured_period() );
-			$changes = Digest::filter_for_user( $digest->get_changes() );
-			$shown   = array_slice( $changes, 0, get_widget_limit() );
-
-			// Everything not shown: entries past the widget limit, plus what the digest left out.
-			render_widget_content( $shown, count( $changes ) - count( $shown ) + $digest->get_omitted_count() );
-			?>
+			<?php render_widget_content( $shown, $not_shown, $mine ); ?>
 		</div>
+
+		<p class="revisions-digest-view-all">
+			<a href="<?php echo esc_url( $view_all_url ); ?>">
+				<?php esc_html_e( 'View all changes', 'revisions-digest' ); ?>
+			</a>
+		</p>
+
+		<?php
+		// Outside the results, which the period and My content buttons replace.
+		if ( current_user_can_view_digest() ) {
+			render_subscription_section();
+		}
+		?>
 	</div>
 	<?php
+}
+
+/**
+ * Name of the user setting that remembers the widget's My content choice.
+ *
+ * @since 1.2.0
+ */
+const WIDGET_MINE_SETTING = 'rdmine';
+
+/**
+ * Determine whether the current user has My content on in the widget.
+ *
+ * The choice is kept with WordPress user settings (setUserSetting() in the
+ * browser), so the widget is built for it on the first render.
+ *
+ * @since 1.2.0
+ *
+ * @return bool Whether My content is on.
+ */
+function is_widget_my_content_on(): bool {
+	return '1' === get_user_setting( WIDGET_MINE_SETTING, '0' );
 }
 
 /**
@@ -548,20 +622,26 @@ function get_omitted_changes_notice( int $omitted ): string {
  * Render the widget content from changes array.
  *
  * @since 1.1.0 Added the `$omitted` parameter.
+ * @since 1.2.0 Added the `$mine` parameter.
  *
  * @param array $changes Array of changes to render.
  * @param int   $omitted Optional. Number of changes not shown. Default 0.
+ * @param bool  $mine    Optional. Whether the changes are limited to the user's content. Default false.
  * @return void
  * @phpstan-param list<RevisionsDigestChange> $changes
  */
-function render_widget_content( array $changes, int $omitted = 0 ): void {
+function render_widget_content( array $changes, int $omitted = 0, bool $mine = false ): void {
 	if ( empty( $changes ) ) {
 		echo '<p class="revisions-digest-empty">';
-		esc_html_e( 'There have been no content changes in this period.', 'revisions-digest' );
+		if ( $mine ) {
+			esc_html_e( 'Nobody else has changed your content in this period.', 'revisions-digest' );
+		} else {
+			esc_html_e( 'There have been no content changes in this period.', 'revisions-digest' );
+		}
 		echo '</p>';
 	} else {
 		foreach ( $changes as $change ) {
-			echo '<div class="activity-block">';
+			echo Reviewed::get_block_open_tag( $change ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 
 			// Either URL can be missing, eg. for a post deleted while its cached entry is still served.
 			$post_url     = get_permalink( $change['post_id'] );
@@ -592,6 +672,7 @@ function render_widget_content( array $changes, int $omitted = 0 ): void {
 					esc_html__( 'Revisions', 'revisions-digest' )
 				);
 			}
+			echo Reviewed::get_button_html( $change ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 			echo '</h3>';
 
 			$diffstat       = get_change_diffstat( $change );
@@ -626,6 +707,8 @@ function render_widget_content( array $changes, int $omitted = 0 ): void {
 			if ( ! empty( $diffstat_parts ) ) {
 				echo '<p class="revisions-digest-diffstat">' . implode( ' ', $diffstat_parts ) . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 			}
+
+			AI_Summaries::render_summary( $change );
 
 			$authors = array_filter(
 				array_map(
@@ -678,6 +761,8 @@ function render_widget_content( array $changes, int $omitted = 0 ): void {
 				echo '</table>';
 			}
 
+			echo Meta_Changes::render_html( (array) ( $change['meta_changes'] ?? [] ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in render_html().
+
 			echo '</details>';
 			echo '</div>';
 		}
@@ -685,11 +770,6 @@ function render_widget_content( array $changes, int $omitted = 0 ): void {
 
 	if ( $omitted > 0 ) {
 		echo '<p class="revisions-digest-omitted">' . esc_html( get_omitted_changes_notice( $omitted ) ) . '</p>';
-	}
-
-	// Email subscription section.
-	if ( current_user_can_view_digest() ) {
-		render_subscription_section();
 	}
 }
 
@@ -2515,6 +2595,8 @@ function get_email_content( array $changes, string $unsubscribe_url = '', int $o
 				</p>
 				<?php endif; ?>
 
+				<?php AI_Summaries::render_summary( $change, 'background: #f0f6fc; border-left: 4px solid #72aee6; padding: 8px 12px;' ); ?>
+
 				<?php $change_type = $change['type'] ?? 'modified'; ?>
 				<?php if ( 'added' === $change_type ) : ?>
 					<p class="status"><?php esc_html_e( 'New content published in this period.', 'revisions-digest' ); ?></p>
@@ -2542,6 +2624,8 @@ function get_email_content( array $changes, string $unsubscribe_url = '', int $o
 						<?php echo $change['rendered']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
 					</table>
 				<?php endif; ?>
+
+				<?php echo Meta_Changes::render_html( (array) ( $change['meta_changes'] ?? [] ), 'h3' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in render_html(). ?>
 			</div>
 		<?php endforeach; ?>
 	<?php endif; ?>
@@ -3483,6 +3567,7 @@ function render_feed(): void {
 			<?php endforeach; ?>
 			<?php $change_type = $change['type'] ?? 'modified'; ?>
 		<description><![CDATA[
+			<?php AI_Summaries::render_summary( $change ); ?>
 			<?php if ( 'added' === $change_type ) : ?>
 				<p><?php esc_html_e( 'New content published in this period.', 'revisions-digest' ); ?></p>
 			<?php elseif ( 'removed' === $change_type ) : ?>
