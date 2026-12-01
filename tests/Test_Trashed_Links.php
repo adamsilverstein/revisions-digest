@@ -10,6 +10,7 @@ use WP_REST_Server;
 use function RevisionsDigest\build_webhook_payload;
 use function RevisionsDigest\get_change_edit_url;
 use function RevisionsDigest\get_change_post_url;
+use function RevisionsDigest\get_change_revision_url;
 use function RevisionsDigest\get_email_content;
 use function RevisionsDigest\render_widget_content;
 
@@ -106,6 +107,16 @@ class Test_Trashed_Links extends TestCase {
 		$this->assertNotSame( '', $entries[ $this->live->ID ]['link'] );
 	}
 
+	public function test_webhook_link_falls_back_to_permalink_without_a_user(): void {
+		$changes = $this->changes();
+		wp_set_current_user( 0 );
+
+		$entries = array_column( build_webhook_payload( $changes )['changes'], null, 'post_id' );
+
+		$this->assertSame( get_permalink( $this->live->ID ), $entries[ $this->live->ID ]['link'] );
+		$this->assertSame( '', $entries[ $this->trashed->ID ]['link'] );
+	}
+
 	public function test_feed_links_trashed_post_to_home(): void {
 		ob_start();
 		try {
@@ -127,5 +138,24 @@ class Test_Trashed_Links extends TestCase {
 		$this->assertStringContainsString( 'Old Promo', $html );
 		$this->assertStringNotContainsString( 'page_id=' . $this->trashed->ID, $html );
 		$this->assertStringContainsString( 'page_id=' . $this->live->ID, $html );
+	}
+
+	public function test_revision_url_is_empty_once_an_edited_post_is_trashed(): void {
+		$edited = self::post_factory(
+			[
+				'post_title'   => 'Pricing',
+				'post_content' => 'One',
+				'post_date'    => gmdate( 'Y-m-d H:i:s', strtotime( '-2 months' ) ),
+			]
+		);
+		wp_update_post( [ 'ID' => $edited->ID, 'post_content' => 'Two' ] );
+		wp_update_post( [ 'ID' => $edited->ID, 'post_content' => 'Three' ] );
+
+		$entry = array_column( $this->changes(), null, 'post_id' )[ $edited->ID ];
+		$this->assertNotSame( '', get_change_revision_url( $entry ) );
+
+		// The cached entry outlives the trashing.
+		wp_trash_post( $edited->ID );
+		$this->assertSame( '', get_change_revision_url( $entry ) );
 	}
 }

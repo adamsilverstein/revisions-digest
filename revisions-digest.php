@@ -351,6 +351,21 @@ function get_change_edit_url( int $post_id, string $context = 'raw' ): string {
 }
 
 /**
+ * Get the best link for a changed post: its edit screen, or its permalink
+ * when the current user cannot edit it, eg. in cron.
+ *
+ * @since 1.1.0
+ *
+ * @param int $post_id Post ID.
+ * @return string URL, or an empty string when the post is missing or in the trash.
+ */
+function get_change_link( int $post_id ): string {
+	$link = get_change_edit_url( $post_id );
+
+	return '' === $link ? get_change_post_url( $post_id ) : $link;
+}
+
+/**
  * Get the URL of the revisions screen for a change.
  *
  * Only edits have a revision to open: added and removed entries carry the
@@ -366,6 +381,11 @@ function get_change_edit_url( int $post_id, string $context = 'raw' ): string {
 function get_change_revision_url( array $change ): string {
 	$latest = $change['latest'] ?? null;
 	if ( ! $latest instanceof \WP_Post || ! wp_is_post_revision( $latest ) ) {
+		return '';
+	}
+
+	// A post trashed after its digest was cached has no revisions screen to open.
+	if ( 'trash' === get_post_status( $latest->post_parent ) ) {
 		return '';
 	}
 
@@ -2080,7 +2100,7 @@ function build_webhook_payload( array $changes ): array {
 		$entries[] = [
 			'post_id' => (int) $change['post_id'],
 			'title'   => $latest instanceof \WP_Post ? $latest->post_title : '',
-			'link'    => get_change_edit_url( (int) $change['post_id'] ),
+			'link'    => get_change_link( (int) $change['post_id'] ),
 			'authors' => count( Digest::get_author_names( (array) ( $change['authors'] ?? [] ) ) ),
 		];
 	}
@@ -3650,10 +3670,7 @@ function render_feed(): void {
 		<title><?php echo esc_html( get_the_title( $change['post_id'] ) ); ?></title>
 			<?php
 			// A trashed post has neither an edit screen nor a public permalink.
-			$link = get_change_edit_url( $change['post_id'] );
-			if ( '' === $link ) {
-				$link = get_change_post_url( $change['post_id'] );
-			}
+			$link = get_change_link( $change['post_id'] );
 			if ( '' === $link ) {
 				$link = home_url( '/' );
 			}
