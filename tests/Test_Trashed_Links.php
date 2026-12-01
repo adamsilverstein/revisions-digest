@@ -136,8 +136,8 @@ class Test_Trashed_Links extends TestCase {
 		$html = get_email_content( $this->changes() );
 
 		$this->assertStringContainsString( 'Old Promo', $html );
-		$this->assertStringNotContainsString( 'page_id=' . $this->trashed->ID, $html );
-		$this->assertStringContainsString( 'page_id=' . $this->live->ID, $html );
+		$this->assertStringNotContainsString( esc_url( (string) get_permalink( $this->trashed->ID ) ), $html );
+		$this->assertStringContainsString( esc_url( (string) get_permalink( $this->live->ID ) ), $html );
 	}
 
 	public function test_revision_url_is_empty_once_an_edited_post_is_trashed(): void {
