@@ -15,7 +15,7 @@
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            John Blackbourn, Adam Silverstein
- * Author URI:        https://github.com/adamsilverstein/revisions-digest
+ * Author URI:        https://profiles.wordpress.org/adamsilverstein/
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain:       revisions-digest
