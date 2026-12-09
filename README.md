@@ -28,7 +28,7 @@ For the chosen period (day, week or month) a digest lists:
 - **New content** - posts first published in the period, shown as "New content by" the post author.
 - **Removed content** - published posts moved to the trash in the period, shown as "Removed content by" the post author.
 
-Only pages are included by default. Other post types can be added in the settings.
+Posts and pages are included by default. Other post types can be added in the settings.
 
 Content made of blocks is compared block by block: the diff names the block that changed, shows only its text, and describes attribute changes in words. See [Block diffs](#block-diffs).
 
@@ -58,7 +58,7 @@ Custom code that shows a digest to a user should pass it through `Digest::filter
 | Dashboard widget | **Dashboard → Recent Changes** | Users who can edit the digest's post types, for the posts they can edit |
 | Content Changes screen | **Dashboard → Content Changes** | Users who can edit the digest's post types, for the posts they can edit |
 | Email | Subscribe from the dashboard widget | Users who can edit the digest's post types, for the posts they can edit |
-| RSS feed | `/feed/revisions-digest/` once enabled | Logged in users who can edit the digest's post types, for the posts they can edit |
+| RSS feed | `/feed/revisions-digest/` once enabled | Logged in users who can edit the digest's post types, for the posts they can edit, or a feed reader using a user's private feed URL |
 | REST API | `GET /wp-json/revisions-digest/v1/digest` | Logged in users who can edit the digest's post types, for the posts they can edit |
 | Abilities API | `revisions-digest/get-digest`, for AI agents and MCP clients (WordPress 6.9 or later) | Logged in users who can edit the digest's post types, for the posts they can edit |
 | WP-CLI | `wp revisions-digest list` | Anyone with shell access |
@@ -128,6 +128,8 @@ Emails are sent by an hourly WP-Cron event, so delivery depends on WP-Cron runni
 ### RSS feed
 
 Enable the feed under **Settings → Reading → Revisions Digest RSS Feed**. The feed URL is shown next to the setting once it is on. The feed covers the configured digest period, one item per changed post the reader can edit, and is only served to logged in users who can edit the digest's post types.
+
+Feed readers usually can't log in, so each user can optionally make a private feed URL under **Users → Profile → Revisions Digest** while the feed feature is on. The URL has a `revisions_digest_user_key` parameter holding the user's ID and a random key, eg. `revisions_digest_user_key=5-<key>`, and serves the feed as that user without a login, with the same capability check and the same posts. The URL appears as soon as you tick the option, and is turned on when you update your profile. Only a hash of the key is stored, so the URL is not shown again after that. Making a new URL replaces the old one, and the profile screen can also turn it off. Anyone with the URL can read the feed, and it can end up in server logs, so treat it like a password.
 
 ### REST API
 
@@ -275,7 +277,7 @@ All settings live under **Settings → Reading**.
 | Revisions Digest Period | How far back the dashboard widget, RSS feed and webhooks look: daily, weekly (default) or monthly. |
 | Revisions Digest Webhooks | URLs that receive the JSON summary each period. |
 | Revisions Digest Watch List | Post IDs and term IDs to watch. When set, the digest only includes those posts and any post in those terms. Leave both empty to include everything. |
-| Revisions Digest Post Types | Which public post types are included. Pages only by default. |
+| Revisions Digest Post Types | Which public post types are included. Posts and pages by default. |
 | Revisions Digest RSS Feed | Turns the RSS feed on. |
 | Revisions Digest AI Summaries | Adds an AI-generated one-sentence summary to each edited post. Off by default. See [AI summaries](#ai-summaries). |
 

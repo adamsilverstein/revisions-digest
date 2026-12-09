@@ -25,7 +25,7 @@ For the chosen period (day, week or month) a digest lists:
 * **Dashboard widget** - a Recent Changes widget with expandable diffs, the number of lines added and removed for each edit, a Mark reviewed button that hides an entry until it is edited again, Today, This Week and This Month views, and a My content filter that shows only changes other people made to your posts, for users who can edit the content in the digest.
 * **Content Changes screen** - the whole digest under Dashboard > Content Changes, with side-by-side diffs, filters for period, content type, author and My content, grouping by date, author or terms, and pagination.
 * **Email** - subscribe to a daily, weekly or monthly email from the widget, for all tracked content, only some content types, authors, posts or terms, or only changes other people made to your content. Every email has an unsubscribe link.
-* **RSS feed** - an optional feed for logged in users who can edit the content in the digest.
+* **RSS feed** - an optional feed for logged in users who can edit the content in the digest. Each user can make a private feed URL on their profile screen for a feed reader that can't log in.
 * **REST API** - `GET /wp-json/revisions-digest/v1/digest` for users who can edit the content in the digest.
 * **Abilities API** - a `revisions-digest/get-digest` ability on WordPress 6.9 or later, so AI agents and MCP clients can ask what changed, for users who can edit the content in the digest.
 * **WP-CLI** - `wp revisions-digest list` with table, JSON, CSV and YAML output.
@@ -37,7 +37,7 @@ For the chosen period (day, week or month) a digest lists:
 Settings are under Settings > Reading:
 
 * **Period** - how far back the widget, feed and webhooks look.
-* **Post types** - which public post types are included. Pages only by default.
+* **Post types** - which public post types are included. Posts and pages by default.
 * **Watch list** - limit the digest to specific posts, or to posts in specific terms.
 * **Webhooks** - the URLs that receive the summary.
 * **RSS feed** - turn the feed on or off.
@@ -58,7 +58,7 @@ The `RevisionsDigest\Digest` class returns the same data every channel uses, gro
 
 = Which content is included? =
 
-Pages only, by default. Choose other post types under Settings > Reading > Revisions Digest Post Types. Revisions must be enabled for a post type for its edits to appear.
+Posts and pages, by default. Choose other post types under Settings > Reading > Revisions Digest Post Types. Revisions must be enabled for a post type for its edits to appear.
 
 Changes to categories, tags and other public taxonomies and to the featured image are listed too, for edits saved since version 1.1.0. They are recorded with each content revision, so a change saved on its own shows once a later content edit is saved. Developers can make those saves write their own revision with the `revisions_digest_revision_on_meta_change` filter, but each one counts towards the `WP_POST_REVISIONS` limit and can push older content revisions out. Custom fields are only listed when registered with `revisions_enabled` or added with the `revisions_digest_tracked_meta_keys` filter; fields whose key starts with an underscore are never shown unless added that way.
 

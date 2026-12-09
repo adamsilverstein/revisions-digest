@@ -477,7 +477,7 @@ class Test_Hardening extends TestCase {
 	}
 
 	public function test_post_types_setting_defaults_for_non_array(): void {
-		$this->assertSame( [ 'page' ], \RevisionsDigest\sanitize_post_types_setting( 'page' ) );
+		$this->assertSame( \RevisionsDigest\DEFAULT_POST_TYPES, \RevisionsDigest\sanitize_post_types_setting( 'page' ) );
 	}
 
 	/**
@@ -799,14 +799,14 @@ class Test_Hardening extends TestCase {
 
 	/**
 	 * WP_Query treats an empty post type list as "post", so an empty result
-	 * would silently switch the digest to posts.
+	 * would silently switch the digest to posts only.
 	 *
 	 * @dataProvider data_post_types_filtered_to_nothing
 	 *
 	 * @param array<int, mixed> $submitted The submitted post types.
 	 */
 	public function test_post_types_setting_never_stores_an_empty_list( array $submitted ): void {
-		$this->assertSame( [ 'page' ], \RevisionsDigest\sanitize_post_types_setting( $submitted ) );
+		$this->assertSame( \RevisionsDigest\DEFAULT_POST_TYPES, \RevisionsDigest\sanitize_post_types_setting( $submitted ) );
 	}
 
 	/**
@@ -1127,7 +1127,7 @@ class Test_Hardening extends TestCase {
 	 *
 	 * @param mixed $stored The stored or filtered value.
 	 */
-	public function test_empty_post_types_fall_back_to_pages_when_read( $stored ): void {
+	public function test_empty_post_types_fall_back_to_the_default_when_read( $stored ): void {
 		$filter = static function () use ( $stored ) {
 			return $stored;
 		};
@@ -1152,9 +1152,9 @@ class Test_Hardening extends TestCase {
 		remove_filter( 'revisions_digest_post_types', $filter );
 
 		$this->assertContains( $page->ID, $digest_ids );
-		$this->assertNotContains( $post->ID, $digest_ids );
+		$this->assertContains( $post->ID, $digest_ids );
 		$this->assertContains( $page->ID, $legacy_ids );
-		$this->assertNotContains( $post->ID, $legacy_ids );
+		$this->assertContains( $post->ID, $legacy_ids );
 	}
 
 	/**
@@ -1315,6 +1315,7 @@ class Test_Hardening extends TestCase {
 	 * change is served a digest cached for different post types.
 	 */
 	public function test_cache_key_follows_the_filtered_post_types(): void {
+		update_option( 'revisions_digest_post_types', [ 'page' ] );
 		Digest::flush_cache();
 
 		$post = self::post_factory(
