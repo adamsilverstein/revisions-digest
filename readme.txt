@@ -4,7 +4,7 @@ Tags: revisions, digest, changes, email, notifications
 Requires at least: 6.0
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.1.0
+Stable tag: 1.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -131,6 +131,20 @@ For each edited, published post without a password, the title and the changed li
 
 == Changelog ==
 
+= 1.1.1 =
+
+**Features**
+
+* Private feed URLs: each user can make a private RSS feed URL on their profile screen, for feed readers that can't log in. It serves the same posts the user can see, only a hash of the key is stored, and it can be replaced or turned off at any time.
+
+**Changes**
+
+* The digest now includes posts as well as pages by default. Sites that saved a post type setting keep it.
+
+**Developer**
+
+* ESLint 10 with a flat config, and updated development dependencies.
+
 = 1.1.0 =
 
 **Features**
@@ -171,6 +185,10 @@ For each edited, published post without a password, the title and the changed li
 * Requires WordPress 6.0 and PHP 7.4.
 
 == Upgrade Notice ==
+
+= 1.1.1 =
+
+Adds optional private RSS feed URLs for feed readers. Posts are now included by default alongside pages, unless the post type setting was saved.
 
 = 1.1.0 =
 
