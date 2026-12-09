@@ -51,7 +51,7 @@ The plugin is contained in a single file (`revisions-digest.php`) using the `Rev
 ### Key Functions
 
 - `get_digest_changes()` - Main entry point that orchestrates fetching and diffing revisions
-- `get_updated_posts($timeframe)` - Queries posts modified since the given timestamp (currently pages only)
+- `get_updated_posts($timeframe)` - Queries posts modified since the given timestamp (posts and pages by default)
 - `get_post_revisions($post_id, $timeframe)` - Fetches revisions for a post within timeframe, plus one before
 - `get_bound_revisions($revisions)` - Returns earliest and latest revisions from array
 - `get_diff($latest, $earliest)` - Creates Text_Diff object comparing revision content

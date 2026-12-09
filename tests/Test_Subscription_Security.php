@@ -1236,7 +1236,8 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_user_who_cannot_view_the_digest_cannot_manage_subscriptions(): void {
-		// The default digest covers pages, which a contributor cannot edit.
+		// A digest of pages only, which a contributor cannot edit.
+		update_option( 'revisions_digest_post_types', [ 'page' ] );
 		$user = $this->act_as( 'contributor' );
 		$id   = $this->seed_subscription( $user->ID, $user->user_email );
 
@@ -1296,6 +1297,7 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_subscription_form_is_hidden_from_users_who_cannot_view_the_digest(): void {
+		update_option( 'revisions_digest_post_types', [ 'page' ] );
 		$this->act_as( 'contributor' );
 
 		ob_start();
@@ -1390,7 +1392,8 @@ class Test_Subscription_Security extends TestCase {
 	}
 
 	public function test_owner_who_cannot_view_the_digest_can_still_delete_their_subscription(): void {
-		// The default digest covers pages, which a contributor cannot edit.
+		// A digest of pages only, which a contributor cannot edit.
+		update_option( 'revisions_digest_post_types', [ 'page' ] );
 		$user = $this->act_as( 'contributor' );
 		$id   = $this->seed_subscription( $user->ID, $user->user_email );
 

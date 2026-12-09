@@ -50,6 +50,11 @@ use WP_Text_Diff_Renderer_Table;
  */
 const VERSION = '1.1.0';
 
+/**
+ * Post types included in the digest until the site picks its own.
+ */
+const DEFAULT_POST_TYPES = [ 'post', 'page' ];
+
 // Include the helpers that read typed values from untyped data.
 require_once __DIR__ . '/includes/type-helpers.php';
 
@@ -1060,16 +1065,16 @@ function get_updated_posts( int $timeframe ): array {
 	/**
 	 * Filters the post types included in the revisions digest.
 	 *
-	 * @param string[] $post_types Array of post type slugs. Default: array( 'page' ).
+	 * @param string[] $post_types Array of post type slugs. Default: array( 'post', 'page' ).
 	 */
-	$default_types = get_option( 'revisions_digest_post_types', [ 'page' ] );
+	$default_types = get_option( 'revisions_digest_post_types', DEFAULT_POST_TYPES );
 	$post_types    = apply_filters( 'revisions_digest_post_types', $default_types );
 
 	// A filter may return a single slug. WP_Query treats an empty list as
 	// "post", so fall back to the default when nothing usable is left.
 	$post_types = array_values( array_filter( (array) $post_types ) );
 	if ( ! $post_types ) {
-		$post_types = [ 'page' ];
+		$post_types = DEFAULT_POST_TYPES;
 	}
 
 	// Fetch IDs of all posts that have been modified within the time period.
@@ -3290,7 +3295,7 @@ function register_settings(): void {
 		[
 			'type'              => 'array',
 			'sanitize_callback' => __NAMESPACE__ . '\sanitize_post_types_setting',
-			'default'           => [ 'page' ],
+			'default'           => DEFAULT_POST_TYPES,
 		]
 	);
 	register_setting(
@@ -3378,7 +3383,7 @@ function register_settings(): void {
  */
 function sanitize_post_types_setting( $value ): array {
 	if ( ! is_array( $value ) ) {
-		return [ 'page' ];
+		return DEFAULT_POST_TYPES;
 	}
 
 	$public     = get_post_types( [ 'public' => true ] );
@@ -3395,7 +3400,7 @@ function sanitize_post_types_setting( $value ): array {
 	}
 
 	// WP_Query falls back to "post" for an empty list, so use the default instead.
-	return $post_types ? $post_types : [ 'page' ];
+	return $post_types ? $post_types : DEFAULT_POST_TYPES;
 }
 
 /**
@@ -3556,7 +3561,7 @@ function render_period_setting(): void {
  * Render the post types setting checkboxes.
  */
 function render_post_types_setting(): void {
-	$selected   = to_string_list( get_option( 'revisions_digest_post_types', [ 'page' ] ) );
+	$selected   = to_string_list( get_option( 'revisions_digest_post_types', DEFAULT_POST_TYPES ) );
 	$post_types = get_post_types( [ 'public' => true ], 'objects' );
 
 	foreach ( $post_types as $post_type ) {
