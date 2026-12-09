@@ -710,7 +710,7 @@
 			return number.toLocaleString(
 				document.documentElement.lang || undefined
 			);
-		} catch (e) {
+		} catch {
 			return String(number);
 		}
 	}

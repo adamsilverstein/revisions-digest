@@ -265,7 +265,7 @@
 				let scope = {};
 				try {
 					scope = JSON.parse(this.getAttribute('data-scope') || '{}');
-				} catch (err) {
+				} catch {
 					scope = {};
 				}
 				fillScope(
