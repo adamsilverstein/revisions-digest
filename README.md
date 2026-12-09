@@ -28,7 +28,7 @@ For the chosen period (day, week or month) a digest lists:
 - **New content** - posts first published in the period, shown as "New content by" the post author.
 - **Removed content** - published posts moved to the trash in the period, shown as "Removed content by" the post author.
 
-Only pages are included by default. Other post types can be added in the settings.
+Posts and pages are included by default. Other post types can be added in the settings.
 
 Content made of blocks is compared block by block: the diff names the block that changed, shows only its text, and describes attribute changes in words. See [Block diffs](#block-diffs).
 
@@ -275,7 +275,7 @@ All settings live under **Settings → Reading**.
 | Revisions Digest Period | How far back the dashboard widget, RSS feed and webhooks look: daily, weekly (default) or monthly. |
 | Revisions Digest Webhooks | URLs that receive the JSON summary each period. |
 | Revisions Digest Watch List | Post IDs and term IDs to watch. When set, the digest only includes those posts and any post in those terms. Leave both empty to include everything. |
-| Revisions Digest Post Types | Which public post types are included. Pages only by default. |
+| Revisions Digest Post Types | Which public post types are included. Posts and pages by default. |
 | Revisions Digest RSS Feed | Turns the RSS feed on. |
 | Revisions Digest AI Summaries | Adds an AI-generated one-sentence summary to each edited post. Off by default. See [AI summaries](#ai-summaries). |
 

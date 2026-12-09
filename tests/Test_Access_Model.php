@@ -1292,13 +1292,14 @@ class Test_Access_Model extends TestCase {
 	}
 
 	public function test_view_capability_defaults_to_edit_posts_and_is_filterable(): void {
-		$this->assertSame( [ 'edit_pages' ], \RevisionsDigest\get_view_capabilities() );
-
-		update_option( 'revisions_digest_post_types', [ 'page', 'post' ] );
-		$this->assertSame( [ 'edit_pages', 'edit_posts' ], \RevisionsDigest\get_view_capabilities() );
+		$this->assertSame( [ 'edit_posts', 'edit_pages' ], \RevisionsDigest\get_view_capabilities() );
 
 		wp_set_current_user( self::$users['contributor'] );
 		$this->assertTrue( \RevisionsDigest\current_user_can_view_digest() );
+
+		update_option( 'revisions_digest_post_types', [ 'page' ] );
+		$this->assertSame( [ 'edit_pages' ], \RevisionsDigest\get_view_capabilities() );
+		$this->assertFalse( \RevisionsDigest\current_user_can_view_digest() );
 
 		wp_set_current_user( self::$users['subscriber'] );
 		$this->assertFalse( \RevisionsDigest\current_user_can_view_digest() );

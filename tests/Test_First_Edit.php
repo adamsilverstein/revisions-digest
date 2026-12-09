@@ -238,6 +238,8 @@ class Test_First_Edit extends TestCase {
 	}
 
 	public function test_no_baseline_for_post_types_outside_the_digest(): void {
+		update_option( 'revisions_digest_post_types', [ 'page' ] );
+
 		$post = self::post_factory(
 			[
 				'post_type'    => 'post',

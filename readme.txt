@@ -37,7 +37,7 @@ For the chosen period (day, week or month) a digest lists:
 Settings are under Settings > Reading:
 
 * **Period** - how far back the widget, feed and webhooks look.
-* **Post types** - which public post types are included. Pages only by default.
+* **Post types** - which public post types are included. Posts and pages by default.
 * **Watch list** - limit the digest to specific posts, or to posts in specific terms.
 * **Webhooks** - the URLs that receive the summary.
 * **RSS feed** - turn the feed on or off.
@@ -58,7 +58,7 @@ The `RevisionsDigest\Digest` class returns the same data every channel uses, gro
 
 = Which content is included? =
 
-Pages only, by default. Choose other post types under Settings > Reading > Revisions Digest Post Types. Revisions must be enabled for a post type for its edits to appear.
+Posts and pages, by default. Choose other post types under Settings > Reading > Revisions Digest Post Types. Revisions must be enabled for a post type for its edits to appear.
 
 Changes to categories, tags and other public taxonomies and to the featured image are listed too, for edits saved since version 1.1.0. They are recorded with each content revision, so a change saved on its own shows once a later content edit is saved. Developers can make those saves write their own revision with the `revisions_digest_revision_on_meta_change` filter, but each one counts towards the `WP_POST_REVISIONS` limit and can push older content revisions out. Custom fields are only listed when registered with `revisions_enabled` or added with the `revisions_digest_tracked_meta_keys` filter; fields whose key starts with an underscore are never shown unless added that way.
 
