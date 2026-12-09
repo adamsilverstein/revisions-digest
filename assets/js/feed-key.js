@@ -35,7 +35,9 @@
 	inputs.forEach((input) => input.addEventListener('change', update));
 	update();
 
-	const success = panel.querySelector('.copy-to-clipboard-container .success');
+	const success = panel.querySelector(
+		'.copy-to-clipboard-container .success'
+	);
 	const clipboard = new ClipboardJS(
 		'#revisions-digest-new-feed-key .copy-button'
 	);
