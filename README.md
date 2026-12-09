@@ -34,7 +34,7 @@ Content made of blocks is compared block by block: the diff names the block that
 
 ## Who can see what
 
-The dashboard widget, Content Changes screen, email subscriptions, RSS feed and REST endpoint are limited to users who can edit one of the post types in the digest: `edit_pages` for pages, `edit_posts` for posts, and the matching capability for a custom post type. Each user then only sees changes to posts they are allowed to edit. The capabilities can be changed with the `revisions_digest_view_capability` filter, which receives the list and can return a single capability to require instead:
+The dashboard widget, Content Changes screen, email subscriptions, RSS feed and REST endpoint are limited to users who can edit one of the post types in the digest: `edit_pages` for pages, `edit_posts` for posts, and the matching capability for a custom post type. Each user then only sees changes to posts they are allowed to edit. A [private feed URL](#rss-feed) serves the feed as the user who made it, so the same check applies to that user. The capabilities can be changed with the `revisions_digest_view_capability` filter, which receives the list and can return a single capability to require instead:
 
 ```php
 add_filter( 'revisions_digest_view_capability', function () {
@@ -578,7 +578,7 @@ This writes `build/revisions-digest.zip`, leaving out everything listed in `.dis
 
 ### Releasing
 
-Publishing a GitHub release runs `.github/workflows/deploy-to-wordpress-org.yml`, which pushes the tagged code to the wordpress.org plugin repository along with the icon, banner and screenshots in `.wordpress-org`. Before tagging, update the version in `revisions-digest.php` (the header and the `VERSION` constant), `package.json` and the `Stable tag` in `readme.txt`.
+Publishing a GitHub release runs `.github/workflows/deploy-to-wordpress-org.yml`, which pushes the tagged code to the wordpress.org plugin repository along with the icon, banner and screenshots in `.wordpress-org`. Before tagging, update the version in `revisions-digest.php` (the header and the `VERSION` constant), `package.json`, `package-lock.json` and the `Stable tag` in `readme.txt`, replace any `@since x.y.z` placeholders with the new version, and add a changelog entry and upgrade notice to `readme.txt`.
 
 ## Credits
 

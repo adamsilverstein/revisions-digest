@@ -78,6 +78,8 @@ The widget lists the 20 most recent changes, and each digest looks at up to 100 
 
 The dashboard widget, Content Changes screen, email subscriptions, RSS feed, REST API and Abilities API need a user who can edit one of the post types in the digest, eg. pages when the digest covers pages. Each user then only sees changes to posts they are allowed to edit. Developers can change the required capabilities with the `revisions_digest_view_capability` filter.
 
+A private feed URL, made on the profile screen, serves that user's feed to anyone who has it, with the same capability check and the same posts. Treat it like a password, and make a new one or turn it off if it leaks.
+
 Password protected posts, autosaves, changes made before a post became public and trashed posts that were never published are left out of every digest, including emails and webhooks.
 
 = Who can receive the digest by email? =
